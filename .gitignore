@@ -1,0 +1,13 @@
+# Cache & generated artifacts
+.cache/
+reports/
+*.log
+__pycache__/
+*.pyc
+
+# Local tooling config (machine-specific permissions, not shareable)
+.claude/
+
+# OS
+.DS_Store
+Thumbs.db
