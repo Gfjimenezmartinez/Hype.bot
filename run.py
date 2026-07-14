@@ -61,14 +61,33 @@ SCRIPTS = {
     16: ("16_backtesting",                  "Backtesting Engine (4 Strategies)"),
     17: ("17_trade_planner",                "Trade Planner (Leverage + SL/TP)"),
     18: ("18_copula_risk",                 "Copula Correlation Risk Monitor"),
+    29: ("29_live_accuracy_check",         "Live Accuracy Check (Paper-Trade + Prediction Log)"),
     20: ("20_adaptive_forecast",           "Adaptive Forecast (Observer + MRAC)"),
     21: ("21_optimal_control",             "Optimal Position Control (LQR/H-inf)"),
     23: ("23_ml_alpha_model",              "ML Alpha Model (Ridge/Lasso, Bias-Variance Validation)"),
     24: ("24_classification_signals",      "Classification Trading Signals (Perceptron/SVM/MLP)"),
     25: ("25_ml_forecast_signal",          "ML Forecast Signal (Confidence-Gated Logistic Regression)"),
     26: ("26_walkforward_validation",      "Walk-Forward Forecast Validation (Naive/HistMean/EWMA/AR1/Ensemble/Kalman)"),
-    27: ("27_momentum_screener",           "Momentum Breakout / Exhaustion Screener (Equities)"),
+    27: ("27_momentum_screener",           "Momentum Breakout / Exhaustion Screener (Hyperliquid, wide universe)"),
     28: ("28_pairs_trading",               "Statistical Arbitrage (Cointegration + Pairs Trading)"),
+    # ── Bayesian / Statistical Methods ───────────────────────
+    31: ("31_bayesian_fundamentals",       "Bayesian Fundamentals (NIG Conjugate, Bayes Factors, Decision Theory)"),
+    32: ("32_bayesian_regression_classification", "Approximate Inference I (Laplace: Bayesian Linear/Logistic Regression)"),
+    33: ("33_variational_and_ep",          "Approximate Inference II (Variational Bayes GMM + Expectation Propagation)"),
+    34: ("34_mcmc_bayesian_garch",         "Sampling Methods I (Bayesian GARCH via Metropolis-Hastings)"),
+    35: ("35_importance_rejection_sampling", "Sampling Methods II (Importance Sampling + Rejection Sampling)"),
+    36: ("36_mixture_models_regime",       "Parametric Models (EM Gaussian Mixture vs HMM Regimes)"),
+    37: ("37_gaussian_processes",          "Nonparametric Models (Gaussian Process Regression + Classification)"),
+    38: ("38_bayesian_optimization_tuning", "Bayesian Numerical Analysis (BayesOpt Conf-Threshold Tuning + Quadrature)"),
+    39: ("39_estimator_performance_crlb",  "Estimation Theory I (Estimator Performance, Sufficiency, CRLB)"),
+    40: ("40_mle_linear_models",           "Estimation Theory II (OLS as MLE, Fisher Info vs Bootstrap)"),
+    41: ("41_noninformative_priors_asymptotics", "Estimation Theory III (Jeffreys Prior, Bernstein-von Mises)"),
+    42: ("42_kalman_smoother",             "Estimation Theory V (Kalman RTS Smoother, in-sample only)"),
+    43: ("43_bayesian_detection_chernoff", "Detection Theory I (Bayesian Detection + Chernoff Bound)"),
+    44: ("44_multiple_hypothesis_testing", "Detection Theory II (Bonferroni + Benjamini-Hochberg FDR)"),
+    45: ("45_neyman_pearson_detection",    "Detection Theory III (Neyman-Pearson + GLRT)"),
+    46: ("46_critical_transition_indicators", "Critical Transition Indicators (Early-Warning Signals, hourly)"),
+    47: ("47_lppl_bubble_model",           "Log-Periodic Power Law Bubble/Crash Model"),
 }
 # 4, 8, 11, 19, 22 retired -- superseded by 20/26 (forecasting), 14 (quantile
 # signals), 2/3 (risk), 13/20/21/23/24 (the optimizers 19 generalized), and 21
@@ -79,13 +98,35 @@ SCRIPTS = {
 # single ticker they fall back to the full universe instead of erroring.
 MULTI_ASSET_SCRIPTS = {13, 18, 28}
 
+# Trade Planner (17) synthesizes regime/vol/forecast/ML/LQR/copula outputs
+# from across the rest of the suite into one actionable sheet, and Live
+# Accuracy Check (29) in turn consumes Trade Planner's plans — both read
+# more naturally as the report's closing synthesis than sorted-by-id would
+# place them. Doesn't change correctness (each script calls the others'
+# functions directly rather than depending on run.py's execution order),
+# just where they land in the default full-run PDF.
+REPORT_TAIL = [17, 29]
+
+
+def default_report_order():
+    ids = sorted(SCRIPTS.keys())
+    tail = [sid for sid in REPORT_TAIL if sid in ids]
+    body = [sid for sid in ids if sid not in tail]
+    return body + tail
+
 
 def apply_overrides(tickers=None, days=None):
     import data_loader as dl
     if tickers:
-        ov = {t: dl.SYMBOLS[t] for t in tickers if t in dl.SYMBOLS}
+        # SYMBOLS is a DYNAMIC daily snapshot (today's top gainers/volume) --
+        # a requested ticker not in today's snapshot isn't necessarily wrong,
+        # it just didn't make today's cut. Fall back to COMMON_SYMBOLS (the
+        # fixed majors list) before giving up, so e.g. --tickers ZEC still
+        # resolves on a day ZEC isn't in the top 10 by gainers/volume.
+        lookup = {**dl.COMMON_SYMBOLS, **dl.SYMBOLS}
+        ov = {t: lookup[t] for t in tickers if t in lookup}
         if not ov:
-            print(f"[run.py] Warning: none of {tickers} in SYMBOLS — using full universe.")
+            print(f"[run.py] Warning: none of {tickers} in SYMBOLS or COMMON_SYMBOLS — using full universe.")
         else:
             dl.SYMBOLS = ov
             print(f"[run.py] Tickers overridden: {list(dl.SYMBOLS.keys())}")
@@ -239,7 +280,7 @@ def main():
 
     dl._QUIET = True
 
-    ids = sorted(args.scripts) if args.scripts else sorted(SCRIPTS.keys())
+    ids = sorted(args.scripts) if args.scripts else default_report_order()
 
     pdf_path = args.pdf or os.path.join(
         REPORTS_DIR, f"report_{time.strftime('%Y%m%d_%H%M%S')}.pdf")

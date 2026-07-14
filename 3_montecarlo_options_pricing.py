@@ -21,16 +21,16 @@ from scipy.optimize import brentq
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS
+from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
 
 # ── Config ────────────────────────────────────────────────────
 N_SIMS        = 10_000     # per-asset path count (was 20k)
 N_SIMS_GREEKS = 5_000      # finite-diff Greeks (was 10k)
-STEPS         = 252
+STEPS         = 365          # crypto trades 24/7
 TOP_N         = 8           # only run MC on the N most volatile assets
 RF            = 0.05
 T_DAYS        = 30
-T             = T_DAYS / 252
+T             = T_DAYS / 365
 MONEYNESS     = [0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15]
 SEED          = 42
 PLOT_STYLE    = "seaborn-v0_8-darkgrid"
@@ -41,10 +41,10 @@ rng = np.random.default_rng(SEED)
 # ── Parameter estimation ──────────────────────────────────────
 def estimate_params(df):
     r      = df["log_return"].dropna()
-    sigma  = float(r.std() * np.sqrt(252))
+    sigma  = float(r.std() * np.sqrt(365))   # crypto trades 24/7
     daily  = r.std()
     jumps  = r[r.abs() > 3*daily]
-    lam    = max(0.05, len(jumps)/len(r)*252)
+    lam    = max(0.05, len(jumps)/len(r)*365)
     mu_j   = float(jumps.mean())  if len(jumps) > 3 else -0.03
     sig_j  = float(jumps.std())   if len(jumps) > 3 else 0.08
     return {"S0": float(df["close"].iloc[-1]),
@@ -109,7 +109,7 @@ def bs_greeks(S0, K, r, sigma, T):
     gamma = norm.pdf(d1) / (S0*sigma*np.sqrt(T))
     vega  = S0*norm.pdf(d1)*np.sqrt(T)
     theta = (-S0*norm.pdf(d1)*sigma/(2*np.sqrt(T))
-             - r*K*np.exp(-r*T)*norm.cdf(d2)) / 252     # per day
+             - r*K*np.exp(-r*T)*norm.cdf(d2)) / 365     # per day, crypto trades 24/7
     return {"Price": price, "Delta": delta, "Gamma": gamma,
             "Vega": vega, "Theta": theta}
 
@@ -143,7 +143,7 @@ def greeks_fd(S0, K, r, sigma, T, n, eps_S=0.01, eps_v=0.01):
     v_dn = call_price(gbm_paths(S0, r, sigma-eps_v, T, STEPS, n, Z), K, r, T)
     vega = (v_up - v_dn) / (2*eps_v)
 
-    T_sh  = max(T - 1/252, 1e-6)
+    T_sh  = max(T - 1/365, 1e-6)   # crypto trades 24/7
     theta = call_price(gbm_paths(S0, r, sigma, T_sh, STEPS, n, Z), K, r, T_sh) - base
 
     out = {"Price": base, "Delta": delta, "Gamma": gamma,
@@ -256,7 +256,7 @@ def main():
     assets_data = load_all_assets(period_days=LOOKBACK_DAYS)
 
     # Rank by volatility, run MC only on top N (most useful for options)
-    vols = {t: df["log_return"].std() * np.sqrt(252) for t, df in assets_data.items()}
+    vols = {t: df["log_return"].std() * np.sqrt(365) for t, df in assets_data.items()}   # crypto trades 24/7
     ranked = sorted(vols, key=vols.get, reverse=True)[:TOP_N]
     print(f"  Running MC on top {TOP_N} by volatility: {', '.join(ranked)}\n")
     assets_subset = {t: assets_data[t] for t in ranked}
@@ -265,7 +265,7 @@ def main():
         print(f"\n{'─'*50}  {ticker}")
         p  = estimate_params(df)
         S0 = p["S0"]
-        print(f"  S0=${S0:.2f}  σ={p['sigma']:.2%}  λ={p['lam']:.2f}")
+        print(f"  S0={format_price(S0)}  σ={p['sigma']:.2%}  λ={p['lam']:.2f}")
 
         g = gbm_paths(S0, RF, p["sigma"], T, STEPS, N_SIMS)
         m = merton_paths(S0, RF, p["sigma"], T, p["lam"], p["mu_j"], p["sig_j"], STEPS, N_SIMS)

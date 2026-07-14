@@ -98,7 +98,7 @@ def plot_vol_diagnostics(returns: pd.Series, scaled: pd.Series, ticker: str):
     axes[0, 0].set_title(f"{ticker} — Log Returns")
     axes[0, 0].axhline(0, linestyle="--", color="red", alpha=0.4)
 
-    axes[0, 1].plot(returns.rolling(20).std().values * np.sqrt(252) * 100,
+    axes[0, 1].plot(returns.rolling(20).std().values * np.sqrt(365) * 100,   # crypto trades 24/7
                     color="darkorange", linewidth=1.2)
     axes[0, 1].set_title("20-day Rolling Vol (annualised %)")
 

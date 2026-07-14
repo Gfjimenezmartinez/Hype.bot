@@ -88,7 +88,7 @@ def optimize_portfolio(returns_dict: dict) -> dict:
     R      = np.column_stack([returns_dict[a].values[-T:] for a in assets])
     mu     = R.mean(axis=0)
     Sigma  = np.cov(R, rowvar=False)
-    rf     = 0.05 / 252        # daily risk-free
+    rf     = 0.05 / 365        # daily risk-free, crypto trades 24/7
 
     # Ensure Sigma is PSD
     eigvals = np.linalg.eigvalsh(Sigma)

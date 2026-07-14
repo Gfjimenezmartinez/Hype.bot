@@ -24,6 +24,7 @@ Data sources used:
 ================================================================
 """
 
+import os
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -32,7 +33,8 @@ from scipy import stats
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS, DISPLAY_NAMES
+from data_loader import (load_all_assets, LOOKBACK_DAYS, DISPLAY_NAMES,
+                          format_price, SYMBOLS, COMMON_SYMBOLS, load_all_funding)
 
 try:
     from importlib import import_module as _im
@@ -69,10 +71,18 @@ except Exception:
 
 try:
     _r25 = _im("25_ml_forecast_signal")
-    get_ml_signal = _r25.get_ml_signal
+    get_ml_signal      = _r25.get_ml_signal
+    get_best_ml_signal = _r25.get_best_ml_signal
     ML_AVAILABLE = True
 except Exception:
     ML_AVAILABLE = False
+
+try:
+    _r43 = _im("43_bayesian_detection_chernoff")
+    beta_binomial_winrate  = _r43.beta_binomial_winrate
+    BAYES_DETECT_AVAILABLE = True
+except Exception:
+    BAYES_DETECT_AVAILABLE = False
 
 try:
     from arch import arch_model
@@ -86,6 +96,9 @@ PLOT_STYLE    = "seaborn-v0_8-darkgrid"
 CAPITAL       = 100_000
 RF            = 0.05
 MAX_RISK_PCT  = 0.02       # max 2% of capital per trade
+MAX_LEVERAGE  = 15.0       # hard leverage ceiling (raised from 5x) -- vol_scale in
+                            # calc_leverage() still de-leverages high-vol/wide-stop
+                            # tickers below this automatically
 MAX_POSITION_PCT     = 20.0   # hard ceiling on any single position, % of capital
 MAX_GROSS_EXPOSURE_PCT = 100.0  # hard ceiling on sum of all position_pct across the book
 MC_PATHS      = 10_000
@@ -94,10 +107,87 @@ HORIZON_DAYS  = 21
 
 
 # ============================================================
+# Adaptive Signal Reliability — Beta-Bernoulli bandit over Script 29's
+# graded track record (predictions_log.csv). Replaces each confirmation
+# signal's fixed conviction-modulator weight with one that reflects how
+# well THAT signal has actually performed, instead of an assumed
+# constant. Beta(1,1) uninformative prior over "was this signal's call
+# correct" means the posterior naturally starts at the FIXED_MODULATOR_
+# WEIGHT fallback below and only moves once enough graded calls exist
+# to say something real -- a brand-new or thin-data signal can't swing
+# conviction on noise, and today's live behavior doesn't regress to
+# zero just because the track record is still empty.
+#
+# ADAPTIVE_SIGNAL_WEIGHTS is a module-level toggle (same pattern as
+# ML_AVAILABLE) so Script 16's walk-forward TradePlanner backtest can
+# pin every call to the fixed fallback -- using TODAY's accumulated hit
+# rate to weight a HISTORICAL bar would itself be lookahead, since that
+# hit rate wasn't known back then.
+# ============================================================
+SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
+PRED_LOG_PATH = os.path.join(SUITE_DIR, "predictions_log.csv")
+
+FIXED_MODULATOR_WEIGHT  = 0.3   # today's status-quo weight, used as fallback
+MAX_MODULATOR_WEIGHT    = 0.6   # ceiling once a signal has a genuinely proven track record
+MIN_GRADED_FOR_ADAPTIVE = 30    # below this, the empirical rate is too noisy to trust
+ADAPTIVE_SIGNAL_WEIGHTS = True  # Script 16 sets this False for its backtest
+
+_signal_hit_rate_cache = None
+
+
+def _compute_signal_hit_rates():
+    rates = {}
+    if not os.path.exists(PRED_LOG_PATH):
+        return rates
+    try:
+        log_df = pd.read_csv(PRED_LOG_PATH)
+    except Exception:
+        return rates
+    for col in ("ml_correct", "bayes_correct"):
+        if col not in log_df.columns:
+            continue
+        graded = log_df[col].dropna()
+        if graded.empty:
+            continue
+        n_correct = int(graded.astype(bool).sum())
+        n_total = len(graded)
+        a_n, b_n = 1 + n_correct, 1 + (n_total - n_correct)   # Beta(1,1) prior
+        rates[col] = {"hit_rate": a_n / (a_n + b_n), "n": n_total}
+    return rates
+
+
+def refresh_signal_weights():
+    """Force a re-read of predictions_log.csv on the next lookup -- call
+    at the top of a long --loop iteration to pick up calls Script 29
+    graded since this process started."""
+    global _signal_hit_rate_cache
+    _signal_hit_rate_cache = None
+
+
+def signal_modulator_weight(signal_col):
+    """Beta-Bernoulli posterior-derived modulator weight for `signal_col`
+    ('ml_correct' or 'bayes_correct'), falling back to
+    FIXED_MODULATOR_WEIGHT until enough graded history exists or when
+    ADAPTIVE_SIGNAL_WEIGHTS is off (Script 16's backtest)."""
+    if not ADAPTIVE_SIGNAL_WEIGHTS:
+        return FIXED_MODULATOR_WEIGHT
+    global _signal_hit_rate_cache
+    if _signal_hit_rate_cache is None:
+        _signal_hit_rate_cache = _compute_signal_hit_rates()
+    info = _signal_hit_rate_cache.get(signal_col)
+    if not info or info["n"] < MIN_GRADED_FOR_ADAPTIVE:
+        return FIXED_MODULATOR_WEIGHT
+    # hit_rate <= 0.5 (no better than chance) -> 0, not a fixed floor --
+    # a disproven signal should lose its influence entirely, not just
+    # shrink toward the old constant.
+    return max(0.0, (info["hit_rate"] - 0.5) * 2) * MAX_MODULATOR_WEIGHT
+
+
+# ============================================================
 # Volatility Estimation (GARCH or rolling)
 # ============================================================
 def estimate_volatility(returns):
-    ann_vol = float(returns.std() * np.sqrt(252))
+    ann_vol = float(returns.std() * np.sqrt(365))   # crypto trades 24/7
     daily_vol = float(returns.std())
     garch_vol = None
 
@@ -174,7 +264,7 @@ def quantile_levels(returns, price, lookback=60):
 def mc_var_levels(price, daily_vol, horizon=MC_STEPS, n_paths=MC_PATHS):
     dt  = 1.0
     Z   = np.random.default_rng(42).standard_normal((n_paths, horizon))
-    log_ret = (RF / 252 - 0.5 * daily_vol**2) * dt + daily_vol * np.sqrt(dt) * Z
+    log_ret = (RF / 365 - 0.5 * daily_vol**2) * dt + daily_vol * np.sqrt(dt) * Z
     final   = price * np.exp(np.cumsum(log_ret, axis=1)[:, -1])
 
     var_95  = float(np.percentile(final, 5))
@@ -216,8 +306,16 @@ def calc_leverage(regime_id, ann_vol, conviction, df=None):
     reflecting the controller's directional conviction, scaled via tanh
     so it never collapses to a constant floor.
     """
-    regime_cap = {0: 5.0, 1: 3.0, 2: 1.0}.get(regime_id, 1.0)
-    vol_scale  = max(0.3, min(1.0, 0.30 / max(ann_vol, 0.05)))
+    regime_cap = {0: MAX_LEVERAGE, 1: MAX_LEVERAGE * 0.6, 2: 1.0}.get(regime_id, 1.0)
+    # Floor lowered from 0.3 to 0.15: crypto's per-ticker vol spans
+    # ~29%-151% annualized in this universe (vs equities' typical 20-40%),
+    # and a 0.3 floor was pinning every ticker above ~100% vol (ZEC,
+    # PENGU, LIT all measured at the same floored multiplier despite ZEC
+    # running at 151% vol vs PENGU's 115%) -- the formula wants to
+    # de-leverage them further but the floor wouldn't let it. Given
+    # Hyperliquid's leverage ceiling is the whole reason for extra
+    # caution here, let genuinely extreme-vol names keep scaling down.
+    vol_scale  = max(0.15, min(1.0, 0.30 / max(ann_vol, 0.05)))
     conv_scale = 0.5 + conviction * 0.5
     leverage   = regime_cap * vol_scale * conv_scale
 
@@ -233,7 +331,7 @@ def calc_leverage(regime_id, ann_vol, conviction, df=None):
         except Exception:
             pass
 
-    return round(max(1.0, min(leverage, 5.0)), 1)
+    return round(max(1.0, min(leverage, MAX_LEVERAGE)), 1)
 
 
 # ============================================================
@@ -318,28 +416,86 @@ def generate_plan(ticker, df, capital=CAPITAL):
             "leverage": 1.0, "entry": "-", "sl1": "-", "sl2": "-",
             "tp1": "-", "tp2": "-", "position_pct": 0, "shares": 0,
             "rr": 0, "vol": vol, "mc": mc, "q60": q60, "q20": q20,
-            "fc_total": fc_total, "ml": None,
+            "fc_total": fc_total, "ml": None, "bayes_detect": None,
         }
 
     # ── ML confirmation (Script 25) — bounded conviction modulator ──
     # Same pattern as the LQR leverage modulator below: a validated
     # secondary signal that sharpens or softens conviction, never a
     # replacement for the regime/trend/quantile decision above and
-    # never enough on its own to flip a trade (+/-30% of its own
-    # confidence, and conviction stays capped at 1.0).
+    # never enough on its own to flip a trade. Modulator weight is
+    # adaptive (see signal_modulator_weight above) -- starts at the old
+    # fixed 30% and moves toward this signal's own proven track record
+    # once Script 29 has graded enough of its calls; conviction stays
+    # capped at 1.0.
     ml_result = None
     if ML_AVAILABLE:
         try:
-            ml_result = get_ml_signal(df)
+            symbol = SYMBOLS.get(ticker) or COMMON_SYMBOLS.get(ticker)
+            ml_result = (get_best_ml_signal(symbol, ticker_df=df) if symbol
+                         else get_ml_signal(df))
             agrees    = (ml_result["signal"] == "LONG"  and direction == "LONG") or \
                         (ml_result["signal"] == "SHORT" and direction == "SHORT")
             disagrees = (ml_result["signal"] == "LONG"  and direction == "SHORT") or \
                         (ml_result["signal"] == "SHORT" and direction == "LONG")
+            ml_weight = signal_modulator_weight("ml_correct")
             if agrees:
-                conviction = min(conviction * (1.0 + 0.3 * ml_result["confidence"]), 1.0)
+                conviction = min(conviction * (1.0 + ml_weight * ml_result["confidence"]), 1.0)
             elif disagrees:
-                conviction = conviction * (1.0 - 0.3 * ml_result["confidence"])
+                conviction = conviction * (1.0 - ml_weight * ml_result["confidence"])
             # ml_result["signal"] == "FLAT" -> model itself isn't confident, no adjustment
+        except Exception:
+            pass
+
+    # ── Bayesian detection confirmation (Script 43) — same bounded-
+    # conviction-modulator pattern as ML above, a second and differently-
+    # derived opinion. H0: return ~ N(-delta, sigma^2) vs H1 ~
+    # N(+delta, sigma^2), prior P(up) from Script 31's real Beta-Binomial
+    # win-rate posterior (not an assumed 50/50). Purely a function of
+    # this ticker's own return history -- no live/network fetch, so
+    # unlike the ML block above it's already lookahead-safe for Script
+    # 16's TradePlanner backtest.
+    #
+    # Deliberately uses SYMMETRIC (0-1 loss) costs here, not Script 43's
+    # own 2:1 asymmetric costs: that asymmetry was designed for a
+    # risk-averse standalone diagnostic, and checked against real data
+    # it makes the decision "LONG" for nearly every input (verified: on
+    # ETH, the asymmetric threshold came out at -0.26, far outside any
+    # realistic daily return, because delta -- the mean-return magnitude
+    # in the denominator of Script 43's closed-form threshold -- is
+    # intrinsically tiny). A confirmation signal feeding conviction
+    # should be a neutral second opinion, not skewed by a cost ratio
+    # that isn't about direction at all. Evaluates the posterior
+    # P(H1|x) directly from the two Gaussian likelihoods instead of
+    # Script 43's threshold-on-x formula, for the same reason -- no
+    # division by delta, so no blowup regardless of how small it is.
+    bayes_result = None
+    if BAYES_DETECT_AVAILABLE and len(returns) >= 60:
+        try:
+            delta  = float(np.abs(returns.mean()))
+            sigma2 = float(returns.var(ddof=1))
+            sigma  = np.sqrt(sigma2)
+            wr = beta_binomial_winrate(returns)
+            pi1, pi0 = wr["mean"], 1 - wr["mean"]
+            latest_return = float(returns.iloc[-1])
+
+            f0 = stats.norm.pdf(latest_return, -delta, sigma)
+            f1 = stats.norm.pdf(latest_return, delta, sigma)
+            p_up = (pi1 * f1) / (pi1 * f1 + pi0 * f0) if (f1 + f0) > 0 else pi1
+            bayes_signal = "LONG" if p_up > 0.5 else "SHORT"
+            bayes_confidence = float(abs(p_up - 0.5) * 2)   # 0 at the decision boundary, 1 at the extreme
+            bayes_result = {"signal": bayes_signal, "confidence": bayes_confidence,
+                             "p_up": p_up, "prior_p_up": pi1}
+
+            agrees    = (bayes_signal == "LONG"  and direction == "LONG") or \
+                        (bayes_signal == "SHORT" and direction == "SHORT")
+            disagrees = (bayes_signal == "LONG"  and direction == "SHORT") or \
+                        (bayes_signal == "SHORT" and direction == "LONG")
+            bayes_weight = signal_modulator_weight("bayes_correct")
+            if agrees:
+                conviction = min(conviction * (1.0 + bayes_weight * bayes_confidence), 1.0)
+            elif disagrees:
+                conviction = conviction * (1.0 - bayes_weight * bayes_confidence)
         except Exception:
             pass
 
@@ -391,8 +547,16 @@ def generate_plan(ticker, df, capital=CAPITAL):
             sl2 = min(sl2, q20[0.95])
 
     # ── Position Sizing ─────────────────────────────────────
+    # Risk-per-trade scaled by this trade's own conviction instead of a
+    # flat MAX_RISK_PCT for every ticker -- a high-conviction setup (e.g.
+    # ZEC on a strong breakout) gets up to 1.5x the base risk budget, a
+    # marginal one (e.g. a weak ETH signal) as little as 0.5x. Reuses the
+    # conviction score already computed above (regime/trend/quantile,
+    # sharpened by Script 25's ML confirmation) rather than a new metric.
     stop_pct = abs(entry - sl1) / entry
-    shares, position_pct = calc_position_size(capital, price, stop_pct, leverage)
+    risk_scale = 0.5 + conviction
+    shares, position_pct = calc_position_size(capital, price, stop_pct, leverage,
+                                               max_risk_pct=MAX_RISK_PCT * risk_scale)
 
     # ── Risk:Reward ─────────────────────────────────────────
     risk   = abs(entry - sl1)
@@ -410,8 +574,61 @@ def generate_plan(ticker, df, capital=CAPITAL):
         "position_pct": position_pct, "shares": shares,
         "rr": rr,
         "vol": vol, "mc": mc, "q60": q60, "q20": q20,
-        "fc_total": fc_total, "ml": ml_result,
+        "fc_total": fc_total, "ml": ml_result, "bayes_detect": bayes_result,
     }
+
+
+# ============================================================
+# Portfolio-Level Risk Adjustment
+# ============================================================
+def apply_portfolio_risk_adjustments(trades, assets_data=None):
+    """Gross exposure cap + copula concentration adjustment, applied
+    in-place to a list of actionable (LONG/SHORT) plans. Shared by the
+    manual sheet (main()) and Script 30's live executor so real orders
+    get the same book-wide risk treatment as the printed plan."""
+    if not trades:
+        return trades
+
+    raw_total_alloc = sum(p["position_pct"] for p in trades)
+    if raw_total_alloc > MAX_GROSS_EXPOSURE_PCT:
+        weights = [p["position_pct"] * max(p["conviction"], 0.05) for p in trades]
+        total_weight = sum(weights)
+        for p, w in zip(trades, weights):
+            new_pct = min(MAX_GROSS_EXPOSURE_PCT * w / total_weight, MAX_POSITION_PCT)
+            scale = new_pct / p["position_pct"] if p["position_pct"] > 0 else 0.0
+            p["position_pct"] = new_pct
+            p["shares"] *= scale
+        print(f"\n  !! GROSS EXPOSURE {raw_total_alloc:.1f}% exceeds "
+              f"{MAX_GROSS_EXPOSURE_PCT:.0f}% cap — redistributing by "
+              f"conviction (higher-conviction trades keep more, weaker "
+              f"ones cut more)")
+
+    if COPULA_AVAILABLE and assets_data is not None:
+        print(f"\n  {'─'*56}")
+        print(f"  CONCENTRATION RISK CHECK (Copula Tail Dependence)")
+        print(f"  {'─'*56}")
+        try:
+            positions = [(p["ticker"], p["direction"], p["position_pct"])
+                         for p in trades]
+            risk_mult, pair_risks = get_concentration_adjustment(
+                assets_data, positions)
+            print(f"  Risk multiplier: {risk_mult:.2f}x")
+            if risk_mult > 1.3:
+                adj_factor = 1.0 / risk_mult
+                print(f"  !! CONCENTRATED — reduce all positions by {(1-adj_factor)*100:.0f}%")
+                for p in trades:
+                    p["position_pct"] *= adj_factor
+                    p["shares"] *= adj_factor
+            else:
+                print(f"  Concentration OK — no adjustment needed.")
+            if pair_risks:
+                print(f"  Correlated pairs (tail dep > 15%):")
+                for pair, td in sorted(pair_risks.items(), key=lambda x: -x[1]):
+                    print(f"    {pair}: {td:.3f}")
+        except Exception as e:
+            print(f"  Copula check failed: {e}")
+
+    return trades
 
 
 # ============================================================
@@ -423,19 +640,26 @@ def print_plan(plan):
 
     icon = {"LONG": ">>", "SHORT": "<<", "NO TRADE": "--"}.get(d, "--")
     print(f"\n{'='*60}")
-    print(f"  {icon}  {t}  |  {d}  |  ${plan['price']:,.2f}")
+    print(f"  {icon}  {t}  |  {d}  |  {format_price(plan['price'])}")
     print(f"{'='*60}")
     print(f"  Regime:     {plan['regime']}")
     print(f"  Trend:      {plan['trend']}")
     print(f"  Conviction: {plan['conviction']:.0%}")
-    print(f"  5d Forecast:{plan['fc_total']:+.4f} ({plan['fc_total']*100:+.2f}%)")
+    fc_target = plan['price'] * np.exp(plan['fc_total'])
+    print(f"  5d Forecast:{plan['fc_total']:+.4f} ({plan['fc_total']*100:+.2f}%)  "
+          f"-> {format_price(fc_target)}")
     fc_src = "Adaptive (Kalman+MRAC)" if ADAPTIVE_AVAILABLE else "ARIMA fallback"
     lev_src = "LQR optimal" if CONTROL_AVAILABLE else "heuristic"
     print(f"  Sources:    forecast={fc_src}  leverage={lev_src}")
     ml = plan.get("ml")
     if ml:
         print(f"  ML confirm: {ml['signal']}  (conf={ml['confidence']:.0%}, "
-              f"recent_acc={ml['recent_test_acc']:.0%})")
+              f"recent_acc={ml['recent_test_acc']:.0%}, "
+              f"interval={ml.get('interval_used', '1d')})")
+    bd = plan.get("bayes_detect")
+    if bd:
+        print(f"  Bayes confirm: {bd['signal']}  (conf={bd['confidence']:.0%}, "
+              f"P(up|x)={bd['p_up']:.0%}, prior_P(up)={bd['prior_p_up']:.0%})")
 
     if d == "NO TRADE":
         print(f"  Action:     STAY OUT — regime/conditions unfavorable")
@@ -446,11 +670,11 @@ def print_plan(plan):
 
     print(f"  {'─'*56}")
     print(f"  Leverage:   {plan['leverage']}x")
-    print(f"  Entry:      ${plan['entry']:>12,.2f}")
-    print(f"  Stop Loss 1:${plan['sl1']:>12,.2f}  ({abs(plan['entry']-plan['sl1'])/plan['entry']*100:>+.2f}%)")
-    print(f"  Stop Loss 2:${plan['sl2']:>12,.2f}  ({abs(plan['entry']-plan['sl2'])/plan['entry']*100:>+.2f}%)")
-    print(f"  Take Profit1:${plan['tp1']:>11,.2f}  ({abs(plan['tp1']-plan['entry'])/plan['entry']*100:>+.2f}%)")
-    print(f"  Take Profit2:${plan['tp2']:>11,.2f}  ({abs(plan['tp2']-plan['entry'])/plan['entry']*100:>+.2f}%)")
+    print(f"  Entry:      {format_price(plan['entry']):>12}")
+    print(f"  Stop Loss 1:{format_price(plan['sl1']):>12}  ({abs(plan['entry']-plan['sl1'])/plan['entry']*100:>+.2f}%)")
+    print(f"  Stop Loss 2:{format_price(plan['sl2']):>12}  ({abs(plan['entry']-plan['sl2'])/plan['entry']*100:>+.2f}%)")
+    print(f"  Take Profit1:{format_price(plan['tp1']):>11}  ({abs(plan['tp1']-plan['entry'])/plan['entry']*100:>+.2f}%)")
+    print(f"  Take Profit2:{format_price(plan['tp2']):>11}  ({abs(plan['tp2']-plan['entry'])/plan['entry']*100:>+.2f}%)")
     print(f"  {'─'*56}")
     print(f"  Risk:Reward: {plan['rr']}R")
     print(f"  Position:    {plan['position_pct']:.1f}% of capital  ({plan['shares']:.4f} shares)")
@@ -461,8 +685,8 @@ def print_plan(plan):
           f"  garch={'%.2f%%' % (v['garch_vol']*100) if v['garch_vol'] else 'N/A'}")
 
     mc = plan["mc"]
-    print(f"  MC 21d:      95%ile=${mc['mc_var_95']:,.2f}–${mc['mc_up_95']:,.2f}"
-          f"  median=${mc['mc_median']:,.2f}")
+    print(f"  MC 21d:      95%ile={format_price(mc['mc_var_95'])}–{format_price(mc['mc_up_95'])}"
+          f"  median={format_price(mc['mc_median'])}")
 
 
 def plot_plan(plan):
@@ -491,7 +715,7 @@ def plot_plan(plan):
     for label, val, color, ls in levels:
         ax.axhline(val, color=color, linestyle=ls, lw=2, alpha=0.8)
         side = y_max if val > p else y_min
-        ax.text(0.02, val, f"  {label}: ${val:,.2f}", transform=ax.get_yaxis_transform(),
+        ax.text(0.02, val, f"  {label}: {format_price(val)}", transform=ax.get_yaxis_transform(),
                 va="bottom" if val < p else "top", fontsize=9, fontweight="bold", color=color)
 
     # Fill zones
@@ -526,6 +750,13 @@ def main():
     print("=" * 60)
 
     assets_data = load_all_assets(period_days=LOOKBACK_DAYS)
+    if ML_AVAILABLE:
+        # Pre-warm funding-rate cache once, in parallel, before the per-ticker
+        # loop below -- get_best_ml_signal fetches funding per-ticker, and a
+        # cold sequential fetch there (~18-80s/ticker) would multiply badly
+        # across 9-10 tickers in a live run.
+        load_all_funding(symbols={t: (SYMBOLS.get(t) or COMMON_SYMBOLS.get(t))
+                                   for t in assets_data if (SYMBOLS.get(t) or COMMON_SYMBOLS.get(t))})
     plans = []
 
     for ticker, df in assets_data.items():
@@ -541,20 +772,7 @@ def main():
     trades   = [p for p in plans if p["direction"] != "NO TRADE"]
     no_trade = [p for p in plans if p["direction"] == "NO TRADE"]
 
-    # ── Gross Exposure Cap ───────────────────────────────────
-    # Per-position sizing is risk-based (2% risk per trade) with no
-    # awareness of how many other trades are open simultaneously, so the
-    # book-wide sum can exceed 100% of capital. Scale every position down
-    # proportionally so the total never exceeds the gross cap.
-    raw_total_alloc = sum(p["position_pct"] for p in trades)
-    if raw_total_alloc > MAX_GROSS_EXPOSURE_PCT:
-        gross_scale = MAX_GROSS_EXPOSURE_PCT / raw_total_alloc
-        for p in trades:
-            p["position_pct"] *= gross_scale
-            p["shares"] *= gross_scale
-        print(f"\n  !! GROSS EXPOSURE {raw_total_alloc:.1f}% exceeds "
-              f"{MAX_GROSS_EXPOSURE_PCT:.0f}% cap — scaling all positions "
-              f"by {gross_scale:.2f}x")
+    apply_portfolio_risk_adjustments(trades, assets_data)
 
     print(f"\n\n{'='*60}")
     print("  TRADE SHEET SUMMARY")
@@ -580,34 +798,6 @@ def main():
     print(f"  Remaining cash:  {max(0, 100 - total_alloc):.1f}%")
     print(f"  Gross cap:       {MAX_GROSS_EXPOSURE_PCT:.0f}%  |  "
           f"Per-position cap: {MAX_POSITION_PCT:.0f}%")
-
-    # ── Copula Concentration Risk ──────────────────────────
-    if COPULA_AVAILABLE and trades:
-        print(f"\n  {'─'*56}")
-        print(f"  CONCENTRATION RISK CHECK (Copula Tail Dependence)")
-        print(f"  {'─'*56}")
-        try:
-            positions = [(p["ticker"], p["direction"], p["position_pct"])
-                         for p in trades]
-            risk_mult, pair_risks = get_concentration_adjustment(
-                assets_data, positions)
-            print(f"  Risk multiplier: {risk_mult:.2f}x")
-            if risk_mult > 1.3:
-                adj_factor = 1.0 / risk_mult
-                print(f"  !! CONCENTRATED — reduce all positions by {(1-adj_factor)*100:.0f}%")
-                for p in trades:
-                    p["position_pct"] *= adj_factor
-                    p["shares"] *= adj_factor
-                adjusted_alloc = sum(p["position_pct"] for p in trades)
-                print(f"  Adjusted allocation: {adjusted_alloc:.1f}% of capital")
-            else:
-                print(f"  Concentration OK — no adjustment needed.")
-            if pair_risks:
-                print(f"  Correlated pairs (tail dep > 15%):")
-                for pair, td in sorted(pair_risks.items(), key=lambda x: -x[1]):
-                    print(f"    {pair}: {td:.3f}")
-        except Exception as e:
-            print(f"  Copula check failed: {e}")
 
     print("\nTrade planner complete.")
 

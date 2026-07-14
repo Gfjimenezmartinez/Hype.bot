@@ -59,7 +59,7 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.model_selection import TimeSeriesSplit
 from sklearn.metrics import mean_squared_error, r2_score
 
-from data_loader import load_all_assets, LOOKBACK_DAYS
+from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
 
 PLOT_STYLE   = "seaborn-v0_8-darkgrid"
 TRAIN_FRAC   = 0.70
@@ -78,6 +78,18 @@ LASSO_KW     = {"max_iter": 20_000}
 RIDGE_LAMBDA_GRID = [1e5, 3e4, 1e4, 3e3, 1e3, 3e2, 1e2, 3e1, 1e1, 3.0, 1.0]
 LASSO_LAMBDA_GRID = [10.0, 3.0, 1.0, 0.3, 0.1, 0.03, 0.01, 0.003, 0.001, 3e-4, 1e-4, 3e-5, 1e-5]
 
+# Squeeze/funding features -- same construction Script 27's crypto-perps
+# screener uses for its "explosive setup" score: a compressed Bollinger
+# Band width (squeeze) and a crowded/extreme funding rate both tend to
+# precede a violent break in either direction. bb_pctile is always
+# computable from OHLCV already in df; funding_rate/funding_extreme only
+# appear when the caller merged funding via data_loader.attach_funding()
+# (most callers don't -- this degrades gracefully to skipping the
+# feature, not an error).
+SQUEEZE_VOL_WINDOW = 20
+SQUEEZE_WINDOW     = 60
+FUNDING_EXTREME_WINDOW = 60
+
 
 # ============================================================
 # Feature Engineering (causal -- shift/rolling-only, no lookahead)
@@ -95,6 +107,22 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
         lambda x: stats.percentileofscore(x, x.iloc[-1]) / 100
         if len(x.dropna()) > 1 else np.nan, raw=False
     )
+
+    # Squeeze -- compressed Bollinger-Band width often precedes an
+    # explosive break in either direction (same construction as Script
+    # 27's "explosive setup" score).
+    mid   = df["close"].rolling(SQUEEZE_VOL_WINDOW).mean()
+    std20 = df["close"].rolling(SQUEEZE_VOL_WINDOW).std()
+    bb_width = (4 * std20 / mid).replace([np.inf, -np.inf], np.nan)
+    df["bb_pctile"] = bb_width.rolling(SQUEEZE_WINDOW).rank(pct=True)
+
+    # Funding rate -- only present if the caller merged it via
+    # data_loader.attach_funding(); an extreme (very positive or very
+    # negative) funding rate means crowded, over-leveraged positioning on
+    # one side, the exact precondition for a liquidation-cascade squeeze.
+    if "funding_rate" in df.columns:
+        df["funding_extreme"] = df["funding_rate"].abs().rolling(FUNDING_EXTREME_WINDOW).rank(pct=True)
+
     return df.dropna()
 
 
@@ -118,7 +146,8 @@ def build_dataset(df):
     """
     feat = add_features(df)
     feat_cols = [c for c in feat.columns
-                 if "lag" in c or c in ("vol_20", "rsi", "vol_ratio", "roll_q")]
+                 if "lag" in c or c in ("vol_20", "rsi", "vol_ratio", "roll_q",
+                                         "bb_pctile", "funding_rate", "funding_extreme")]
     X = feat[feat_cols].copy()
     y = feat["log_return"].shift(-1).rename("target")
     data = pd.concat([X, y], axis=1).dropna()
@@ -382,7 +411,7 @@ def main():
 
     for ticker, df in assets_data.items():
         print(f"\n{'─'*50}")
-        print(f"  {ticker}   ${df['close'].iloc[-1]:.2f}")
+        print(f"  {ticker}   {format_price(df['close'].iloc[-1])}")
         print(f"{'─'*50}")
 
         try:

@@ -10,6 +10,9 @@ Strategies:
   2. Mean-Reversion (Bollinger Band bounce)
   3. Quantile Breakout (distribution-based)
   4. Regime-Conditioned (uses Script 15's regime labels)
+  5. ML Forecast (walk-forward wrapper around Script 25's confidence-
+     gated logistic regression -- puts its signal through the same
+     commission/slippage/Sharpe/drawdown gauntlet as the other 4)
 
 Metrics: total return, Sharpe, max drawdown, win rate, profit
 factor, trade count.  Equity curve + drawdown plot.
@@ -24,10 +27,12 @@ from scipy import stats
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS
+from data_loader import (load_all_assets, LOOKBACK_DAYS, format_price,
+                          fetch_intraday, SYMBOLS, COMMON_SYMBOLS)
+
+from importlib import import_module as _im
 
 try:
-    from importlib import import_module as _im
     _r15 = _im("15_regime_detection")
     detect_regime = _r15.detect_regime
     REGIME_NAMES = _r15.REGIME_NAMES
@@ -36,11 +41,61 @@ except Exception:
     REGIME_AVAILABLE = False
     REGIME_NAMES = {0: "Low-Vol Trend", 1: "Mean-Revert", 2: "Crisis"}
 
+try:
+    _r25 = _im("25_ml_forecast_signal")
+    get_ml_signal = _r25.get_ml_signal
+    ML_AVAILABLE = True
+except Exception:
+    ML_AVAILABLE = False
+
+try:
+    _r17 = _im("17_trade_planner")
+    generate_plan = _r17.generate_plan
+    TRADE_PLANNER_AVAILABLE = True
+except Exception:
+    TRADE_PLANNER_AVAILABLE = False
+
 PLOT_STYLE = "seaborn-v0_8-darkgrid"
 
 COMMISSION  = 0.001
 SLIPPAGE    = 0.0005
 INITIAL_CAP = 100_000
+
+# The ML strategy calibrates on its OWN bars rather than the daily `df` every
+# other strategy in this file trades on -- LOOKBACK_DAYS' ~300 daily rows left
+# several tickers stuck at 0-3 trades for the whole backtest (not enough
+# history to calibrate a confidence threshold reliably). Which bar interval
+# is actually best varies by asset category (majors like BTC/ETH/XRP skewed
+# toward weekly in a live sweep, younger/more volatile alts toward hourly) --
+# see Script 25's select_best_timeframe/get_cached_best_timeframe, cached
+# once/day since it's a slow-moving property, not recomputed per call.
+# Execution/measurement still happen on the daily timeline (see
+# strat_ml_forecast) so backtest()'s and calc_metrics()' sqrt(365)
+# annualization stays valid for every strategy regardless of what interval
+# the ML strategy itself calibrated on.
+ML_STRATEGY_CONFIG = {
+    "1h": {"window": 1500, "refit_every": 120, "min_history": 300},   # ~62-day
+                                                                        # window, refit
+                                                                        # every 5 days
+    "1d": {"window": 400,  "refit_every": 5,   "min_history": 150},   # ~13-month
+                                                                        # window, refit
+                                                                        # every 5 days
+    "1w": {"window": 150,  "refit_every": 2,   "min_history": 130},   # ~2.9-year
+                                                                        # window, refit
+                                                                        # every 2 weeks
+}
+# refit_every above is a FLOOR, not the actual cadence -- a fixed "every 5 days"
+# on a "1d"-selected major with ~2000 raw rows (BTC/ETH/AAVE/SOL all have that
+# much daily history) means ~370 refits/ticker, each running ~7 internal
+# logistic fits (get_ml_signal's confidence-threshold CV) -- this was the
+# actual cause of a 12.7-minute full-suite run. Scaling refit_every to the
+# available history keeps a hard ceiling per ticker regardless of how much
+# data it has, so runtime stays well inside the ~10-minute budget an
+# automated/scheduled run needs.
+ML_MAX_REFITS_PER_TICKER = 20   # was 40 -- halved again once the full suite grew to 34
+                                 # scripts (this strategy alone was ~237s of Script 16's
+                                 # 277s); still enough refit checkpoints for a meaningful
+                                 # walk-forward evaluation, just a coarser cadence
 
 
 # ============================================================
@@ -118,12 +173,145 @@ def strat_regime_conditioned(df, fast=10, slow=30, vol_window=20):
     return sig
 
 
+def strat_ml_forecast(df, ticker=None):
+    """
+    Walk-forward wrapper around Script 25's confidence-gated logistic
+    regression. Resolves `ticker`'s empirically-best bar interval (1h/1d/1w
+    -- Script 25's get_cached_best_timeframe, cached once/day) rather than
+    assuming one interval fits every crypto category, fetches ITS OWN bars
+    at that interval (not the daily `df` every other strategy trades on),
+    then refits every ML_STRATEGY_CONFIG[interval]["refit_every"] bars on a
+    sliding window (data through that bar only -- no lookahead), holding the
+    signal between refits. The resulting signal is forward-filled onto
+    `df`'s daily index, so execution/PnL/Sharpe/drawdown still run on the
+    same daily timeline as the other 4 strategies -- only the signal's
+    calibration data/interval changes.
+    """
+    n   = len(df)
+    sig = np.zeros(n)
+    if not ML_AVAILABLE or ticker is None:
+        return sig
+
+    symbol = SYMBOLS.get(ticker) or COMMON_SYMBOLS.get(ticker)
+    if not symbol:
+        return sig
+
+    interval = _r25.get_cached_best_timeframe(symbol)
+    cfg      = ML_STRATEGY_CONFIG.get(interval, ML_STRATEGY_CONFIG["1d"])
+    limit    = _r25.TIMEFRAME_CANDIDATES.get(interval, 2000)
+
+    bars = fetch_intraday(symbol, interval=interval, limit=limit)
+    if bars is None or len(bars) < cfg["min_history"]:
+        return sig
+
+    n_b = len(bars)
+    span = n_b - cfg["min_history"]
+    refit_every = max(cfg["refit_every"], span // ML_MAX_REFITS_PER_TICKER) if span > 0 else cfg["refit_every"]
+
+    signal_map = {"LONG": 1, "SHORT": -1, "FLAT": 0}
+    bar_sig = np.zeros(n_b)
+    current = 0.0
+    for i in range(cfg["min_history"], n_b):
+        if (i - cfg["min_history"]) % refit_every == 0:
+            window = bars.iloc[max(0, i + 1 - cfg["window"]):i + 1]
+            try:
+                result  = get_ml_signal(window)
+                current = signal_map.get(result["signal"], 0)
+            except Exception:
+                current = 0.0
+        bar_sig[i] = current
+
+    bar_series   = pd.Series(bar_sig, index=bars.index)
+    daily_series = bar_series.reindex(df.index, method="ffill").fillna(0.0)
+    return daily_series.values
+
+
+# generate_plan() itself runs a GARCH fit + Kalman/ARIMA forecast + regime
+# HMM + 10k-path Monte Carlo + LQR per call -- comparable cost to a single
+# ML strategy refit above, before even counting the (disabled, see below)
+# ML step. Same refit-cadence-with-a-ceiling pattern as ML_STRATEGY_CONFIG,
+# tuned separately since the per-call cost profile differs.
+TRADE_PLANNER_CONFIG = {"refit_every": 5, "min_history": 120}
+TRADE_PLANNER_MAX_REFITS_PER_TICKER = 40   # measured ~8.5s/ticker at this cap (no ML
+                                             # network fetch, unlike strat_ml_forecast) --
+                                             # ~1-2min added across the full universe
+
+
+def strat_trade_planner(df, ticker=None):
+    """
+    Walk-forward wrapper around Script 17's actual generate_plan() --
+    the same regime + trend + quantile + forecast + LQR-leverage decision
+    Script 30 executes live. Only the resulting DIRECTION (+1/-1/0) feeds
+    the shared backtest() engine below, same as every other strategy here
+    -- this measures whether the entry/exit LOGIC has historical edge, not
+    Script 17's leverage or position sizing (this backtester always trades
+    a fixed 95%-of-cash allocation, no strategy here gets to use leverage).
+
+    Script 25's ML confirmation step is deliberately DISABLED for this
+    walk-forward test: get_best_ml_signal() fetches CURRENT intraday data
+    by symbol regardless of what historical window it's handed (see
+    25_ml_forecast_signal.py's get_best_ml_signal -- it only falls back to
+    the caller's df if the live fetch comes up short), so calling it at a
+    historical bar would leak today's actual price action into that bar's
+    signal. strat_ml_forecast() above already solved this the honest way
+    for the ML strategy itself (manually fetching once and slicing
+    historical windows); reusing generate_plan() wholesale here would
+    silently reintroduce the same leak through Script 17's internal ML
+    call, so it's switched off via ML_AVAILABLE instead -- this backtests
+    the regime/trend/quantile/forecast/LQR core, not the ML-sharpened
+    conviction on top of it.
+    """
+    n   = len(df)
+    sig = np.zeros(n)
+    if not TRADE_PLANNER_AVAILABLE or ticker is None:
+        return sig
+
+    min_history = TRADE_PLANNER_CONFIG["min_history"]
+    if n < min_history:
+        return sig
+
+    span = n - min_history
+    refit_every = (max(TRADE_PLANNER_CONFIG["refit_every"], span // TRADE_PLANNER_MAX_REFITS_PER_TICKER)
+                   if span > 0 else TRADE_PLANNER_CONFIG["refit_every"])
+
+    direction_map = {"LONG": 1, "SHORT": -1, "NO TRADE": 0}
+    original_ml_available = _r17.ML_AVAILABLE
+    original_adaptive_weights = _r17.ADAPTIVE_SIGNAL_WEIGHTS
+    _r17.ML_AVAILABLE = False
+    # Same lookahead concern as ML above, different mechanism: the adaptive
+    # modulator weight (signal_modulator_weight in 17_trade_planner.py)
+    # reflects TODAY's accumulated predictions_log.csv track record, which
+    # wasn't known at any historical bar being walk-forwarded here. Pin it
+    # to the fixed fallback weight for the whole backtest instead.
+    _r17.ADAPTIVE_SIGNAL_WEIGHTS = False
+    try:
+        current = 0.0
+        for i in range(min_history, n):
+            if (i - min_history) % refit_every == 0:
+                window = df.iloc[:i + 1]   # bars up to and including i only -- no lookahead
+                try:
+                    plan = generate_plan(ticker, window)
+                    current = direction_map.get(plan["direction"], 0)
+                except Exception:
+                    current = 0.0
+            sig[i] = current
+    finally:
+        _r17.ML_AVAILABLE = original_ml_available
+        _r17.ADAPTIVE_SIGNAL_WEIGHTS = original_adaptive_weights
+
+    return sig
+
+
 STRATEGIES = {
     "MA_Cross":   strat_ma_crossover,
     "MeanRevert": strat_mean_reversion,
     "Quantile":   strat_quantile,
     "RegimeCond": strat_regime_conditioned,
 }
+if ML_AVAILABLE:
+    STRATEGIES["MLForecast"] = strat_ml_forecast
+if TRADE_PLANNER_AVAILABLE:
+    STRATEGIES["TradePlanner"] = strat_trade_planner
 
 
 # ============================================================
@@ -186,9 +374,9 @@ def calc_metrics(equity, df):
     returns  = np.diff(equity) / equity[:-1]
     returns  = returns[np.isfinite(returns)]
     total_r  = (equity[-1] / equity[0] - 1) * 100
-    ann_r    = ((equity[-1] / equity[0]) ** (252 / max(len(equity), 1)) - 1) * 100
-    vol      = float(np.std(returns) * np.sqrt(252) * 100) if len(returns) > 1 else 0
-    sharpe   = float(np.mean(returns) / np.std(returns) * np.sqrt(252)) if np.std(returns) > 0 else 0
+    ann_r    = ((equity[-1] / equity[0]) ** (365 / max(len(equity), 1)) - 1) * 100  # crypto trades 24/7
+    vol      = float(np.std(returns) * np.sqrt(365) * 100) if len(returns) > 1 else 0
+    sharpe   = float(np.mean(returns) / np.std(returns) * np.sqrt(365)) if np.std(returns) > 0 else 0
 
     peak     = np.maximum.accumulate(equity)
     dd       = (equity - peak) / peak
@@ -230,7 +418,8 @@ def plot_backtest(ticker, df, results):
     gs  = GridSpec(3, 2, figure=fig, hspace=0.40, wspace=0.30)
 
     colors = {"MA_Cross": "royalblue", "MeanRevert": "darkorange",
-              "Quantile": "teal", "RegimeCond": "purple"}
+              "Quantile": "teal", "RegimeCond": "purple", "MLForecast": "crimson",
+              "TradePlanner": "forestgreen"}
 
     # [0,0:1] Equity curves
     ax0 = fig.add_subplot(gs[0, :])
@@ -335,13 +524,13 @@ def main():
                 regime_str = f"  [{rname}]"
             except Exception:
                 pass
-        print(f"  {ticker}   ${df['close'].iloc[-1]:.2f}{regime_str}")
+        print(f"  {ticker}   {format_price(df['close'].iloc[-1])}{regime_str}")
         print(f"{'─'*50}")
 
         try:
             results = {}
             for name, strat_fn in STRATEGIES.items():
-                signals = strat_fn(df)
+                signals = strat_fn(df, ticker) if name in ("MLForecast", "TradePlanner") else strat_fn(df)
                 equity, trades = backtest(df, signals)
                 metrics = calc_metrics(equity, df)
                 tstats  = trade_stats(trades)

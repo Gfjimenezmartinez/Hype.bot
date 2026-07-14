@@ -19,7 +19,7 @@ from matplotlib.gridspec import GridSpec
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS, DISPLAY_NAMES
+from data_loader import load_all_assets, LOOKBACK_DAYS, DISPLAY_NAMES, format_price
 
 try:
     from importlib import import_module as _im
@@ -346,7 +346,7 @@ def main():
     for ticker, df in assets_data.items():
         price = float(df["close"].iloc[-1])
         print(f"\n{'─'*50}")
-        print(f"  {ticker}   ${price:,.2f}")
+        print(f"  {ticker}   {format_price(price)}")
         print(f"{'─'*50}")
 
         try:

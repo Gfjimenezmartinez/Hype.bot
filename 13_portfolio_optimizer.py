@@ -21,7 +21,7 @@ warnings.filterwarnings("ignore")
 from data_loader import load_all_assets, LOOKBACK_DAYS
 
 PLOT_STYLE = "seaborn-v0_8-darkgrid"
-ANN        = 252
+ANN        = 365   # crypto trades 24/7
 RF         = 0.045
 
 

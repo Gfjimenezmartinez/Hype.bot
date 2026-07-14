@@ -71,7 +71,7 @@ from sklearn.model_selection import GridSearchCV, RandomizedSearchCV, TimeSeries
 from sklearn.decomposition import PCA
 from sklearn.metrics import confusion_matrix, precision_score, recall_score
 
-from data_loader import load_all_assets, LOOKBACK_DAYS
+from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
 
 _r23 = _im("23_ml_alpha_model")
 build_dataset       = _r23.build_dataset
@@ -86,13 +86,17 @@ PERCEPTRON_LR     = 0.01
 SVM_C_GRID    = [0.01, 0.1, 1, 5, 10, 50]
 SVM_KERNELS   = ["linear", "poly", "rbf", "sigmoid"]
 SVM_GAMMA_GRID = [0.001, 0.01, 0.1, 1]   # unused for linear -- see svm_grid_search
-N_CV_SPLITS   = 5
+N_CV_SPLITS   = 3   # was 5 -- SVM's grid alone is ~390 fits/ticker (kernels x C x gamma x
+                     # folds), the dominant cost in a full-suite run; 3-fold TimeSeriesSplit
+                     # is still standard practice and cuts every grid-search's fit count by
+                     # 40% without changing which C/gamma/K/n_estimators values get tested
 HIDDEN_SIZES  = [5, 10, 20, 40, 80, 160]   # coarser than a 5..300 sweep -- runtime
 K_GRID        = [1, 3, 5, 10, 15, 25, 40, 60, 80]
 RF_PARAM_DIST = {"n_estimators": [50, 100, 200, 300, 500],
                   "max_depth": [3, 5, 10, 20, None],
                   "min_samples_leaf": [1, 5, 10, 20]}
-RF_N_ITER     = 15
+RF_N_ITER     = 10   # was 15 -- RandomizedSearchCV already samples this space instead of
+                     # a full grid; fewer candidates is a direct runtime cut
 CONF_THRESHOLDS = [0.50, 0.55, 0.60, 0.65, 0.70, 0.75]
 
 
@@ -209,7 +213,7 @@ def mlp_capacity_sweep(X_tr, y_tr, X_te, y_te, sizes=HIDDEN_SIZES):
         mlp = Pipeline([
             ("scaler", StandardScaler()),
             ("mlp", MLPClassifier(hidden_layer_sizes=(h,), activation="logistic",
-                                   solver="sgd", alpha=1e-2, max_iter=400,
+                                   solver="sgd", alpha=1e-2, max_iter=200,
                                    learning_rate_init=0.1, random_state=42)),
         ])
         mlp.fit(X_tr, y_tr)
@@ -591,7 +595,7 @@ def main():
     print("=" * 65)
 
     assets_data = load_all_assets(period_days=LOOKBACK_DAYS)
-    vols = {t: df["log_return"].std() * np.sqrt(252) for t, df in assets_data.items()}
+    vols = {t: df["log_return"].std() * np.sqrt(365) for t, df in assets_data.items()}   # crypto trades 24/7
     top_tickers = set(sorted(vols, key=vols.get, reverse=True)[:TOP_N])
     print(f"  Full SVM/MLP dashboard on top {TOP_N} by volatility: {sorted(top_tickers)}\n")
 
@@ -599,7 +603,7 @@ def main():
     for ticker, df in assets_data.items():
         full = ticker in top_tickers
         print(f"\n{'─'*50}")
-        print(f"  {ticker}   ${df['close'].iloc[-1]:.2f}  ({'full' if full else 'perceptron-only'})")
+        print(f"  {ticker}   {format_price(df['close'].iloc[-1])}  ({'full' if full else 'perceptron-only'})")
         print(f"{'─'*50}")
 
         try:

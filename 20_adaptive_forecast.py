@@ -33,7 +33,7 @@ from scipy import linalg
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS
+from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
 
 PLOT_STYLE = "seaborn-v0_8-darkgrid"
 
@@ -58,6 +58,37 @@ def build_state_space(alpha_trend=0.98, alpha_vol=0.95):
     G = np.eye(3) * 0.01  # process noise input
     Q = np.diag([1e-5, 5e-8, 5e-3])  # vol state needs room to adapt
     R = np.array([[2e-3]])
+    return A, C, G, Q, R
+
+
+def fit_state_space(returns, alpha_trend=0.98, alpha_vol=0.95):
+    """
+    Same AR(1) structure as build_state_space, but R (observation noise)
+    is THIS series' own realized daily return variance instead of the
+    fixed equity-tuned constant (R=2e-3, ~85% annualized vol). Confirmed
+    empirically that a single shared R is wrong for a crypto universe:
+    measured R_ratio (actual/assumed variance) ranged 0.11x-3.14x across
+    an 11-ticker set spanning 29%-151% annualized vol -- the filter was
+    either far too trusting or far too skeptical of new price data
+    depending which ticker it ran on.
+
+    Q's proportions relative to R are preserved from the original tuning
+    (Q=[1e-5,5e-8,5e-3] against R=2e-3 -> ratios 0.005 / 0.000025 / 2.5x),
+    just rescaled to this ticker's actual noise magnitude rather than
+    re-guessed -- this keeps the same relative "trust new data vs prior
+    estimate" balance that was already reasonably tuned, without carrying
+    over the wrong absolute scale.
+    """
+    daily_var = max(float(np.var(returns)), 1e-10)
+    A = np.array([
+        [1.0, 1.0, 0.0],
+        [0.0, alpha_trend, 0.0],
+        [0.0, 0.0, alpha_vol],
+    ])
+    C = np.array([[1.0, 0.0, 0.0]])
+    G = np.eye(3) * 0.01
+    R = np.array([[daily_var]])
+    Q = np.diag([daily_var * 0.005, daily_var * 0.000025, daily_var * 2.5])
     return A, C, G, Q, R
 
 
@@ -237,8 +268,9 @@ def adaptive_forecast(df, horizon=5):
     returns = df["log_return"].dropna().values
     T = len(log_prices)
 
-    # Build state-space
-    A, C, _, Q, R = build_state_space()
+    # Build state-space, calibrated to this ticker's own realized noise
+    # level (see fit_state_space docstring) rather than a fixed constant
+    A, C, _, Q, R = fit_state_space(returns)
 
     # Kalman observer — initialize vol from actual data
     actual_daily_vol = float(np.std(returns[-60:])) if len(returns) > 60 else float(np.std(returns))
@@ -376,7 +408,7 @@ def plot_adaptive(ticker, df, result):
 
     # [2,0] Realized volatility (EWMA)
     ax5 = fig.add_subplot(gs[2, 0])
-    vol = result["vol_series"] * np.sqrt(252) * 100
+    vol = result["vol_series"] * np.sqrt(365) * 100
     ax5.plot(dates, vol, color="tomato", lw=1)
     ax5.set_title("Realized Annualized Vol (EWMA)", fontsize=9)
     ax5.set_ylabel("Vol %")
@@ -419,7 +451,7 @@ def main():
 
     for ticker, df in assets_data.items():
         print(f"\n{'─'*50}")
-        print(f"  {ticker}   ${df['close'].iloc[-1]:.2f}")
+        print(f"  {ticker}   {format_price(df['close'].iloc[-1])}")
         print(f"{'─'*50}")
 
         try:
@@ -432,7 +464,7 @@ def main():
             print(f"  Eigenvalues: {['%.4f' % abs(e) for e in stab['eigenvalues']]}")
             print(f"  Current trend: {result['current_trend']:+.6f}"
                   f"  ({'UP' if result['current_trend'] > 0 else 'DOWN'})")
-            print(f"  Current vol:   {result['current_vol']*np.sqrt(252)*100:.1f}% ann")
+            print(f"  Current vol:   {result['current_vol']*np.sqrt(365)*100:.1f}% ann")
             print(f"  MRAC theta:    {result['thetas'][-1]:+.4f}")
 
             fc = result["fc_prices"]
@@ -443,7 +475,7 @@ def main():
             summary.append({
                 "Ticker": ticker,
                 "Trend": f"{result['current_trend']:+.5f}",
-                "Vol%": f"{result['current_vol']*np.sqrt(252)*100:.0f}",
+                "Vol%": f"{result['current_vol']*np.sqrt(365)*100:.0f}",
                 "MRAC_θ": f"{result['thetas'][-1]:+.4f}",
                 "5d_FC%": f"{(fc[-1]/last-1)*100:+.1f}",
                 "Stable": "Y" if stab["stable"] else "N",

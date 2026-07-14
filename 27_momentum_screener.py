@@ -7,42 +7,36 @@ Carlo, CVXPY, ...) on a small, already-known shortlist — good for
 "how risky is this position", bad for "what's about to move".
 
 This script is the opposite trade-off: no heavy stats, the full
-21-ticker equity/ETF/commodity universe (data_loader.SYMBOLS), ranked
-into two lists:
+Hyperliquid universe filtered to liquid perps (typically 40-80 names
+clearing the 24h volume floor, not just today's top 10), everything
+fetched in parallel. It runs in single-digit seconds once warm and
+ranks two lists:
 
   • EXPLOSIVE — early breakout setups: volume surge, accelerating
-    momentum, a volatility squeeze breaking out. The setup BEFORE a
-    big move, not the move itself.
+    momentum, a volatility squeeze breaking out, funding tailwind
+    (very negative funding = shorts paying longs = squeeze fuel).
+    The setup BEFORE a 50-100% move, not the move itself.
   • EXHAUSTION — parabolic-extension setups ripe for a reversal:
     extreme distance from its own mean, overbought RSI, momentum
-    decelerating even as price holds near highs, fading volume.
-    Candidates to short the top.
+    decelerating even as price holds near highs, fading volume,
+    crowded-long funding. Candidates to short the top.
 
 Every feature is rank-normalized (percentile within the current
 scan, not a hand-tuned absolute threshold) so the score adapts to
-whatever regime the whole universe is in right now.
+whatever regime the whole market is in right now.
 
-Two timeframe profiles, since a setup that plays out in hours and one
-that plays out over a week look nothing alike on the same bars:
-  • "day"   — 15m bars (60-day max via yfinance). Catches a move that
-    will mostly round-trip within a session or two.
-  • "swing" — 1h bars (730-day max via yfinance — the closest native
-    interval to a "few days to a few weeks" setup; yfinance doesn't
-    offer 4h bars the way crypto exchanges do).
+Two timeframe profiles, since a setup that plays out in 2 hours and
+one that plays out over a week look nothing alike on the same bars:
+  • "day"   — 15m bars, ~2 days of history. Catches a move that will
+    fully round-trip within a single session.
+  • "swing" — 4h bars, ~33 days of history. Catches a base/breakout
+    that takes several days to play out — 15m noise would drown out
+    a slow multi-day squeeze, and 4h bars still resolve one inside a
+    reasonable lookback window.
 The rolling-window lengths (VOL_WINDOW, RSI_WINDOW, SQUEEZE_WINDOW)
 are expressed in bar counts, not time, so they automatically mean
-"5h of context" on 15m bars and "80h of context" on 1h bars without
-needing separate tuning.
-
-Adapted from a crypto-perpetuals version of this screener: that
-version had two funding-rate-driven sub-scores ("funding_fuel" —
-very negative funding = shorts paying longs = squeeze fuel; and
-"crowded_long" — very positive funding = crowded longs, reversal
-risk). Funding rates are a perpetual-futures-specific concept with no
-equities equivalent, so both are dropped here and the remaining
-sub-score weights are rescaled to sum to 1.0, keeping the same
-relative emphasis rather than silently changing what the score
-prioritizes.
+"5h of context" on day bars and "80h of context" on swing bars
+without needing separate tuning.
 
 This is a screener, not a signal — it tells you where to point the
 deeper scripts (11, 14, 16, 17), not what size to put on.
@@ -57,19 +51,23 @@ import matplotlib.pyplot as plt
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import SYMBOLS, load_all_intraday
+from data_loader import get_all_tickers, fetch_intraday_parallel
 
 # ============================================================
 # Configuration
 # ============================================================
 PROFILES = {
     "day": {
-        "label":    "DAY TRADE",
-        "interval": "15m",     # 60-day max (data_loader.INTRADAY_INTERVALS)
+        "label":             "DAY TRADE",
+        "interval":          "15m",
+        "lookback_bars":     200,          # ~50h of 15m bars
+        "min_quote_vol_24h": 2_000_000,
     },
     "swing": {
-        "label":    "SWING TRADE",
-        "interval": "1h",      # 730-day max; closest native interval to 4h
+        "label":             "SWING TRADE",
+        "interval":          "4h",
+        "lookback_bars":     200,          # ~33 days of 4h bars
+        "min_quote_vol_24h": 2_000_000,
     },
 }
 
@@ -77,7 +75,30 @@ VOL_WINDOW     = 20
 RSI_WINDOW     = 14
 SQUEEZE_WINDOW = 60    # trailing window the Bollinger-width percentile is measured against
 TOP_N          = 15
+MAX_WORKERS    = 20
 PLOT_STYLE     = "seaborn-v0_8-darkgrid"
+
+
+# ============================================================
+# Universe
+# ============================================================
+def build_scan_universe(min_quote_vol: float) -> tuple[dict, dict]:
+    """
+    Every liquid Hyperliquid crypto perp, not just the dynamic top-10 the
+    rest of the suite uses — a token that's about to explode is by
+    definition not yet in a top-gainers list. Returns
+    (symbols {name: exchange_symbol}, ticker_info {name: raw ticker dict}).
+    """
+    tickers = get_all_tickers()
+    symbols, info = {}, {}
+    for sym, t in tickers.items():
+        qvol = t.get("quoteVolume") or 0.0
+        if qvol < min_quote_vol:
+            continue
+        name = sym.split("/")[0]
+        symbols[name] = sym
+        info[name] = t
+    return symbols, info
 
 
 # ============================================================
@@ -93,7 +114,7 @@ def compute_rsi(close: pd.Series, period: int = RSI_WINDOW) -> pd.Series:
     return 100 - (100 / (1 + rs))
 
 
-def compute_features(name: str, df: pd.DataFrame) -> dict:
+def compute_features(name: str, df: pd.DataFrame, ticker: dict) -> dict:
     close = df["close"]
     vol   = df["volume"]
     if len(close) < SQUEEZE_WINDOW + 5:
@@ -123,61 +144,59 @@ def compute_features(name: str, df: pd.DataFrame) -> dict:
     if np.isnan(rsi):
         rsi = 50.0
 
-    # Total change over whatever window got fetched -- bar-count-relative
-    # like everything else here, not a literal "24h" (equities markets
-    # aren't 24/7, so that label wouldn't mean anything consistent
-    # between the two profiles anyway).
-    chg_period = float(close.iloc[-1] / close.iloc[0] - 1) if close.iloc[0] > 0 else float("nan")
+    funding = float(ticker.get("info", {}).get("funding") or 0.0)
+    mark_px = float(ticker.get("info", {}).get("markPx") or close.iloc[-1])
+    oi_usd  = float(ticker.get("info", {}).get("openInterest") or 0.0) * mark_px
 
-    # Fractional bar-to-bar volatility -- same quantity as Script 17's
+    prev_close = ticker.get("previousClose")
+    last_px    = ticker.get("last") or float(close.iloc[-1])
+    chg_24h = (last_px - prev_close) / prev_close if prev_close else float("nan")
+
+    # Fractional bar-to-bar volatility — same quantity as Script 17's
     # vol["daily_vol"] (returns.std(), not the price-band std used for
     # z_ext above), so the SL/TP multiples below are on the same footing
     # as the trade planner's, just computed on whatever bar interval this
-    # profile scans (15m for day, 1h for swing).
+    # profile scans (15m for day, 4h for swing).
     cv = float(close.pct_change().rolling(VOL_WINDOW).std().iloc[-1])
     if not np.isfinite(cv):
         cv = 0.0
 
     return {
-        "name": name, "price": float(close.iloc[-1]), "chg_period": chg_period,
+        "name": name, "price": float(close.iloc[-1]), "chg_24h": chg_24h,
         "vol_z": vol_z, "accel": accel, "z_ext": z_ext, "rsi": rsi,
         "bb_pctile": bb_pctile, "squeeze_breakout": was_squeezed and breakout,
-        "cv": cv,
+        "funding": funding, "oi_usd": oi_usd, "cv": cv,
     }
 
 
 # ============================================================
 # Cross-sectional scoring — percentile-ranked, not hand-tuned
 # thresholds, so the score adapts to whatever regime the whole
-# universe is in right now rather than a fixed magic number.
+# market is in right now rather than a fixed magic number.
 # ============================================================
 def score_universe(rows: list[dict]) -> pd.DataFrame:
     df = pd.DataFrame(rows).set_index("name")
 
-    # Weights rescaled from the crypto-perps original after dropping the
-    # funding-rate sub-score (0.15 of explosion_score) -- see module
-    # docstring. vol_surge/accel/squeeze keep the same RELATIVE emphasis
-    # (0.35:0.30:0.20), just renormalized to sum to 1.0.
     explosion = pd.DataFrame(index=df.index)
-    explosion["vol_surge"] = df["vol_z"].rank(pct=True)
-    explosion["accel"]     = df["accel"].rank(pct=True)
-    explosion["squeeze"]   = df["squeeze_breakout"].astype(float)
+    explosion["vol_surge"]   = df["vol_z"].rank(pct=True)
+    explosion["accel"]       = df["accel"].rank(pct=True)
+    explosion["squeeze"]     = df["squeeze_breakout"].astype(float)
+    explosion["funding_fuel"] = (-df["funding"]).rank(pct=True)  # very negative funding = bullish squeeze fuel
     df["explosion_score"] = (
-        0.41 * explosion["vol_surge"] + 0.35 * explosion["accel"] +
-        0.24 * explosion["squeeze"]
+        0.35 * explosion["vol_surge"] + 0.30 * explosion["accel"] +
+        0.20 * explosion["squeeze"] + 0.15 * explosion["funding_fuel"]
     ) * 100
 
-    # Same rescaling for exhaustion_score after dropping crowded_long
-    # (0.15, the funding-rate sub-score) -- extension/overbought/decel/
-    # fading_vol keep their relative emphasis (0.30:0.20:0.20:0.15).
     exhaustion = pd.DataFrame(index=df.index)
-    exhaustion["extension"]  = df["z_ext"].rank(pct=True)
+    exhaustion["extension"] = df["z_ext"].rank(pct=True)
     exhaustion["overbought"] = df["rsi"].rank(pct=True)
-    exhaustion["decel"]      = (-df["accel"]).rank(pct=True)      # losing steam while still extended
+    exhaustion["decel"]     = (-df["accel"]).rank(pct=True)      # losing steam while still extended
+    exhaustion["crowded_long"] = df["funding"].rank(pct=True)     # very positive funding = crowded longs
     exhaustion["fading_vol"] = (-df["vol_z"]).rank(pct=True)
     df["exhaustion_score"] = (
-        0.35 * exhaustion["extension"] + 0.25 * exhaustion["overbought"] +
-        0.25 * exhaustion["decel"] + 0.15 * exhaustion["fading_vol"]
+        0.30 * exhaustion["extension"] + 0.20 * exhaustion["overbought"] +
+        0.20 * exhaustion["decel"] + 0.15 * exhaustion["crowded_long"] +
+        0.15 * exhaustion["fading_vol"]
     ) * 100
 
     return df
@@ -210,17 +229,18 @@ def compute_trade_levels(price: float, cv: float, direction: str, conviction: fl
 
 def print_table(df: pd.DataFrame, score_col: str, title: str, direction: str):
     top = df.sort_values(score_col, ascending=False).head(TOP_N)
-    print(f"\n{'='*115}\n{title}\n{'='*115}")
-    print(f"{'Name':<10}{'Score':>7}{'Price':>14}{'Period%':>9}{'VolZ':>7}"
-          f"{'Accel%':>9}{'RSI':>6}"
+    print(f"\n{'='*127}\n{title}\n{'='*127}")
+    print(f"{'Name':<8}{'Score':>7}{'Price':>14}{'24h%':>8}{'VolZ':>7}"
+          f"{'Accel%':>9}{'RSI':>6}{'Funding%':>10}"
           f"{'Entry':>14}{'SL':>14}{'TP':>14}{'R:R':>6}")
     for name, r in top.iterrows():
-        chg = f"{r['chg_period']*100:+.1f}" if pd.notna(r["chg_period"]) else "  n/a"
+        chg = f"{r['chg_24h']*100:+.1f}" if pd.notna(r["chg_24h"]) else "  n/a"
         conviction = float(r[score_col]) / 100.0
         sl, tp = compute_trade_levels(r["price"], r["cv"], direction, conviction)
         rr = abs(tp - r["price"]) / abs(r["price"] - sl) if abs(r["price"] - sl) > 1e-9 else 0.0
-        print(f"{name:<10}{r[score_col]:>7.1f}{r['price']:>14,.4f}{chg:>9}"
+        print(f"{name:<8}{r[score_col]:>7.1f}{r['price']:>14,.4f}{chg:>8}"
               f"{r['vol_z']:>7.2f}{r['accel']*100:>+9.2f}{r['rsi']:>6.1f}"
+              f"{r['funding']*100:>+10.4f}"
               f"{r['price']:>14,.4f}{sl:>14,.4f}{tp:>14,.4f}{rr:>6.2f}")
     return top
 
@@ -257,20 +277,27 @@ def plot_screener(exp_top: pd.DataFrame, exh_top: pd.DataFrame, interval: str,
 # ============================================================
 def scan_once(profile_name: str, plot: bool = True, save_path: str = None):
     profile = PROFILES[profile_name]
-    interval, label = profile["interval"], profile["label"]
+    interval, lookback, min_vol, label = (
+        profile["interval"], profile["lookback_bars"],
+        profile["min_quote_vol_24h"], profile["label"],
+    )
 
     t_start = time.time()
     print("=" * 65)
     print(f"MOMENTUM BREAKOUT / EXHAUSTION SCREENER — {label}")
-    print(f"Interval: {interval}   Universe: {len(SYMBOLS)} tickers (data_loader.SYMBOLS)")
+    print(f"Interval: {interval}   Liquidity floor: ${min_vol:,.0f} 24h volume")
     print("=" * 65)
 
-    intraday = load_all_intraday(interval=interval, symbols=SYMBOLS, verbose=False)
-    print(f"\n  Fetched {len(intraday)}/{len(SYMBOLS)} tickers.")
+    symbols, ticker_info = build_scan_universe(min_vol)
+    print(f"\n  Scan universe: {len(symbols)} liquid perpetuals "
+          f"(of the full Hyperliquid crypto book)")
+
+    intraday = fetch_intraday_parallel(symbols, interval=interval,
+                                        limit=lookback, max_workers=MAX_WORKERS)
 
     rows = []
     for name, df in intraday.items():
-        feat = compute_features(name, df)
+        feat = compute_features(name, df, ticker_info[name])
         if feat is not None:
             rows.append(feat)
 
@@ -307,12 +334,12 @@ def scan_all(profiles=None, plot: bool = True):
 
 
 # ============================================================
-# Watch mode — rescans on an interval instead of running once. Day-trade
-# setups move fast (--watch 60 is reasonable); swing setups don't change
-# minute to minute, so a much longer interval (900s+) makes more sense
-# there — pick per-profile, don't share one cadence. Equity intraday
-# data is only fresh during market hours; outside them this will just
-# keep re-serving the last cached bars from data_loader's parquet cache.
+# Watch mode — the exchange/market-list init (~20-25s) only happens
+# once per process; each rescan after that is ~2-4s, so leaving this
+# running is far faster than re-invoking the script from scratch.
+# Day-trade setups move fast (--watch 60 is reasonable); swing setups
+# don't change minute to minute, so a much longer interval (900s+)
+# makes more sense there — pick per-profile, don't share one cadence.
 # ============================================================
 def watch(profile_name: str, interval_sec: int, iterations: int = None):
     label = PROFILES[profile_name]["label"]
@@ -348,8 +375,8 @@ def main():
 def parse_args():
     p = argparse.ArgumentParser(description="Momentum breakout / exhaustion screener")
     p.add_argument("--profile", choices=["day", "swing", "both"], default="both",
-                   help="Timeframe profile: 15m for day trades, "
-                        "1h for swing trades, or both (default).")
+                   help="Timeframe profile: 15m/~2d for day trades, "
+                        "4h/~33d for swing trades, or both (default).")
     p.add_argument("--watch", type=int, default=None, metavar="SECONDS",
                    help="Run continuously, rescanning every N seconds instead of once. "
                         "Requires a single --profile (day or swing), not both.")

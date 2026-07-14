@@ -34,7 +34,7 @@ from matplotlib.gridspec import GridSpec
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS
+from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
 
 try:
     from importlib import import_module as _im
@@ -46,7 +46,8 @@ except Exception:
 PLOT_STYLE = "seaborn-v0_8-darkgrid"
 MIN_TRAIN  = 60     # minimum history before the first forecast is made
 EWMA_SPAN  = 20
-HORIZONS   = {"1d": 1, "1w": 5, "1m": 21}   # ~1 week / ~1 month in trading days
+HORIZONS   = {"1d": 1, "1w": 7, "1m": 30}   # calendar days -- crypto trades 24/7,
+                                             # no trading-day/weekend convention
 
 
 # ============================================================
@@ -98,10 +99,10 @@ def _kalman_trend_states(returns, min_train=MIN_TRAIN, vol_window=60):
     """
     Expanding-window Kalman walk-forward filter, no lookahead: at each
     step t, refits Script 20's 3-state price/trend/vol filter
-    (build_state_space/kalman_observer) on returns[:t] only. Returns the
+    (fit_state_space/kalman_observer) on returns[:t] only. Returns the
     filtered trend state at each t plus alpha_trend (the trend row's own
-    AR(1) decay from build_state_space) -- together these let both the
-    1-step forecast (trend state directly, same "log_price(k+1) =
+    AR(1) decay, fixed by fit_state_space's default) -- together these let
+    both the 1-step forecast (trend state directly, same "log_price(k+1) =
     log_price(k) + trend(k)" structure Script 20 itself relies on) and
     any h-day cumulative forecast (via _ar1_decaying_sum) be derived
     without re-running the filter per horizon.
@@ -114,18 +115,25 @@ def _kalman_trend_states(returns, min_train=MIN_TRAIN, vol_window=60):
     Script 20's own adaptive_forecast() uses) is what keeps this genuinely
     causal. O(T^2) but T~500 and each fit is cheap numpy, so this is fast
     in practice.
+
+    Uses fit_state_space (R = returns[:t]'s own realized variance) rather
+    than the fixed build_state_space -- same per-ticker noise-calibration
+    fix as Script 20's production path, still fully causal since variance
+    at each t is estimated only from data available up to t.
     """
-    A, C, _, Q, R = _r20.build_state_space()
     T = len(returns)
     log_prices = np.concatenate([[0.0], np.cumsum(returns)])
     trend = np.full(T, np.nan)
+    alpha_trend = 0.98
 
     for t in range(min_train, T):
+        A, C, _, Q, R = _r20.fit_state_space(returns[:t])
+        alpha_trend = float(A[1, 1])
         init_vol = float(np.std(returns[max(0, t - vol_window):t])) if t > 5 else 0.02
         x_hat, _, _, _ = _r20.kalman_observer(log_prices[:t + 1], A, C, Q, R, init_vol=init_vol)
         trend[t] = x_hat[-1, 1]
 
-    return trend, float(A[1, 1])
+    return trend, alpha_trend
 
 
 def _kalman_walkforward_forecasts(returns, min_train=MIN_TRAIN, vol_window=60):
@@ -397,7 +405,7 @@ def main():
             continue
 
         print(f"\n{'─'*55}")
-        print(f"  {ticker}   ${df['close'].iloc[-1]:.4f}   ({len(returns)} obs)")
+        print(f"  {ticker}   {format_price(df['close'].iloc[-1])}   ({len(returns)} obs)")
         print(f"{'─'*55}")
 
         actual, fc = walk_forward_forecasts(returns)

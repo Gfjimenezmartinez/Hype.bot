@@ -18,7 +18,7 @@ from matplotlib.gridspec import GridSpec
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS
+from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
 
 PLOT_STYLE    = "seaborn-v0_8-darkgrid"
 RF            = 0.05
@@ -162,7 +162,7 @@ def price_barrier(S, K, H, T, r, sigma, barrier_type="down-and-out", flag="call"
     return 0.0
 
 
-def price_asian_mc(S, K, T, r, sigma, n_paths=20_000, n_steps=252, flag="call"):
+def price_asian_mc(S, K, T, r, sigma, n_paths=20_000, n_steps=365, flag="call"):
     dt      = T / n_steps
     Z       = np.random.default_rng(42).standard_normal((n_paths, n_steps))
     log_ret = (r - 0.5 * sigma**2) * dt + sigma * np.sqrt(dt) * Z
@@ -355,11 +355,11 @@ def main():
 
     for ticker, df in assets_data.items():
         print(f"\n{'─'*50}")
-        print(f"  {ticker}   S=${df['close'].iloc[-1]:.2f}")
+        print(f"  {ticker}   S={format_price(df['close'].iloc[-1])}")
         print(f"{'─'*50}")
 
         spot  = float(df["close"].iloc[-1])
-        sigma = float(df["log_return"].dropna().std() * np.sqrt(252))
+        sigma = float(df["log_return"].dropna().std() * np.sqrt(365))   # crypto trades 24/7
 
         try:
             result = analyse_asset(ticker, spot, sigma)

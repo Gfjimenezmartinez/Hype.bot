@@ -37,7 +37,7 @@ from scipy import linalg
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS
+from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
 
 try:
     from importlib import import_module as _im
@@ -49,7 +49,7 @@ except Exception:
 
 PLOT_STYLE = "seaborn-v0_8-darkgrid"
 CAPITAL    = 100_000
-RF_DAILY   = 0.05 / 252
+RF_DAILY   = 0.05 / 365   # crypto trades 24/7
 
 
 # ============================================================
@@ -62,6 +62,50 @@ RF_DAILY   = 0.05 / 252
 #
 # x(k+1) = A*x(k) + B*u(k) + G*w(k)
 # y(k)   = C*x(k)
+
+def fit_ar1(series, default=0.9, lo=0.0, hi=0.99):
+    """
+    Least-squares AR(1) coefficient: x(k+1) = alpha*x(k) + noise, fit via
+    np.linalg.lstsq -- actual system identification from this ticker's
+    own forecast/vol series, in place of build_portfolio_ss's fixed
+    alpha_fc=0.85/alpha_vol=0.92 shared by every ticker. Crypto's vol
+    regimes move faster and more extremely than equities' (measured
+    29%-151% annualized vol across this suite's 11-ticker universe), so
+    a shared persistence constant is exactly the same kind of mismatch
+    Script 20's fit_state_space fixes for Q/R -- this is the same idea
+    applied to the portfolio-side state-space.
+
+    Clipped to [lo, hi]: an OLS estimate can come out negative or >=1 on
+    noisy/short series, which would hand the stability/margin checks an
+    exogenous state that's actually growing or oscillating instead of
+    decaying. `default` covers series too short to fit reliably.
+    """
+    x = np.asarray(series, dtype=float)
+    x = x[np.isfinite(x)]
+    if len(x) < 30:
+        return default
+    y_t, y_tm1 = x[1:], x[:-1]
+    alpha_hat, *_ = np.linalg.lstsq(y_tm1.reshape(-1, 1), y_t, rcond=None)
+    return float(np.clip(alpha_hat[0], lo, hi))
+
+
+def calibrate_beta_track(trend_series, target_position_ref=0.6):
+    """
+    beta_track scales a Kalman trend state into a target position
+    (target_position = beta_track * trend). A fixed beta_track=500 was
+    sized for equities' typical trend magnitude (~0.001-0.002) -- crypto's
+    trend-state std varies more than 5x across this suite's universe
+    (BTC ~0.002, ZEC ~0.0095 in the last measurement), so a shared
+    constant either saturates high-vol tickers against the max_pos clip
+    constantly, or barely moves low-vol ones. Calibrate so a 1-std trend
+    move maps to a moderate target_position_ref (0.6, comfortably inside
+    the 1.5 clip) instead.
+    """
+    trend_std = float(np.std(trend_series))
+    if trend_std < 1e-10:
+        return 500.0  # degenerate/flat series -- fall back to the old default
+    return float(target_position_ref / trend_std)
+
 
 def build_portfolio_ss(alpha_fc=0.85, alpha_vol=0.92):
     A = np.array([
@@ -355,7 +399,7 @@ def plot_controller(ticker, df, results_dict):
         peak = np.maximum.accumulate(eq)
         dd = float(((eq - peak) / peak).min() * 100)
         rets = np.diff(eq) / eq[:-1]
-        sr = float(np.mean(rets) / max(np.std(rets), 1e-8) * np.sqrt(252))
+        sr = float(np.mean(rets) / max(np.std(rets), 1e-8) * np.sqrt(365))   # crypto trades 24/7
         ctrl = results_dict[name][3] if len(results_dict[name]) > 3 else None
         stab = "Y" if ctrl and ctrl.stability["stable"] else "?"
         rows.append([name, f"{ret:+.1f}%", f"{dd:.1f}%", f"{sr:.2f}",
@@ -383,8 +427,24 @@ def get_optimal_position(df, method="lqr"):
     Returns optimal position fraction and controller diagnostics
     for use by the trade planner.
     """
-    A, B, C = build_portfolio_ss()
-    ctrl = PositionController(A, B, method=method)
+    # Per-ticker system ID -- same calibration as main()'s backtest path,
+    # so Script 17's live sizing isn't silently running a different
+    # config than what was actually validated (see fit_ar1 /
+    # calibrate_beta_track docstrings).
+    alpha_fc_hat, alpha_vol_hat, beta_track_hat = 0.85, 0.92, 500.0
+    if ADAPTIVE_AVAILABLE:
+        try:
+            fc_result = adaptive_forecast(df, horizon=1)
+            trend_series = fc_result["x_hat"][:, 1]
+            vol_series = fc_result["vol_series"]
+            alpha_fc_hat = fit_ar1(trend_series)
+            alpha_vol_hat = fit_ar1(np.log(np.maximum(vol_series, 1e-6)))
+            beta_track_hat = calibrate_beta_track(trend_series)
+        except Exception:
+            pass
+
+    A, B, C = build_portfolio_ss(alpha_fc=alpha_fc_hat, alpha_vol=alpha_vol_hat)
+    ctrl = PositionController(A, B, method=method, beta_track=beta_track_hat)
 
     returns = df["log_return"].dropna().values
     vol = float(pd.Series(returns).rolling(20).std().iloc[-1])
@@ -417,17 +477,38 @@ def main():
 
     for ticker, df in assets_data.items():
         print(f"\n{'─'*50}")
-        print(f"  {ticker}   ${df['close'].iloc[-1]:.2f}")
+        print(f"  {ticker}   {format_price(df['close'].iloc[-1])}")
         print(f"{'─'*50}")
 
         try:
-            A, B, C = build_portfolio_ss()
+            # Per-ticker system ID: fit alpha_fc/alpha_vol and calibrate
+            # beta_track from this ticker's own Kalman-filtered trend/vol
+            # series, instead of the fixed defaults shared by every ticker
+            # (see fit_ar1 / calibrate_beta_track docstrings -- crypto's
+            # per-ticker vol spans 29%-151% annualized in this universe,
+            # too wide for one shared constant to serve well).
+            alpha_fc_hat, alpha_vol_hat, beta_track_hat = 0.85, 0.92, 500.0
+            if ADAPTIVE_AVAILABLE:
+                try:
+                    fc_result = adaptive_forecast(df, horizon=1)
+                    trend_series = fc_result["x_hat"][:, 1]
+                    vol_series = fc_result["vol_series"]
+                    alpha_fc_hat = fit_ar1(trend_series)
+                    alpha_vol_hat = fit_ar1(np.log(np.maximum(vol_series, 1e-6)))
+                    beta_track_hat = calibrate_beta_track(trend_series)
+                except Exception:
+                    pass
+            print(f"  System ID: alpha_fc={alpha_fc_hat:.3f} (fixed default 0.85)  "
+                  f"alpha_vol={alpha_vol_hat:.3f} (fixed default 0.92)  "
+                  f"beta_track={beta_track_hat:.1f} (fixed default 500.0)")
+
+            A, B, C = build_portfolio_ss(alpha_fc=alpha_fc_hat, alpha_vol=alpha_vol_hat)
             results = {}
 
             for name, method, kwargs in [
-                ("LQR", "lqr", {}),
-                ("RSLQR", "rslqr", {"rho": 0.5}),
-                ("H-inf", "hinf", {"gamma": 2.0}),
+                ("LQR", "lqr", {"beta_track": beta_track_hat}),
+                ("RSLQR", "rslqr", {"beta_track": beta_track_hat, "rho": 0.5}),
+                ("H-inf", "hinf", {"beta_track": beta_track_hat, "gamma": 2.0}),
             ]:
                 ctrl = PositionController(A, B, method=method, **kwargs)
                 eq, pos, tr = simulate_controller(df, ctrl)

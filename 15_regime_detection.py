@@ -27,7 +27,7 @@ from scipy import stats
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS
+from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
 
 PLOT_STYLE = "seaborn-v0_8-darkgrid"
 N_REGIMES  = 3
@@ -160,8 +160,8 @@ def regime_stats(returns, states):
             "count":     int(mask.sum()),
             "pct":       float(mask.mean() * 100),
             "mean_ret":  float(r.mean() * 100),
-            "vol":       float(r.std() * np.sqrt(252) * 100),
-            "sharpe":    float(r.mean() / r.std() * np.sqrt(252)) if r.std() > 0 else 0,
+            "vol":       float(r.std() * np.sqrt(365) * 100),   # crypto trades 24/7
+            "sharpe":    float(r.mean() / r.std() * np.sqrt(365)) if r.std() > 0 else 0,
             "min":       float(r.min() * 100),
             "max":       float(r.max() * 100),
             "skew":      float(pd.Series(r).skew()),
@@ -278,7 +278,7 @@ def main():
 
     for ticker, df in assets_data.items():
         print(f"\n{'─'*50}")
-        print(f"  {ticker}   ${df['close'].iloc[-1]:.2f}")
+        print(f"  {ticker}   {format_price(df['close'].iloc[-1])}")
         print(f"{'─'*50}")
 
         try:

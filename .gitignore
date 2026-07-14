@@ -11,3 +11,6 @@ __pycache__/
 # OS
 .DS_Store
 Thumbs.db
+
+# Secrets — Hyperliquid wallet credentials, never commit
+.env
