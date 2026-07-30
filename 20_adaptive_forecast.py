@@ -37,6 +37,22 @@ from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
 
 PLOT_STYLE = "seaborn-v0_8-darkgrid"
 
+# LTR (Loop Transfer Recovery, Ch 6) tuning -- inflates the observer's
+# process-noise covariance by LTR_Q * (C.T @ C) before solving for its gain.
+# Kept as a diagnostic in adaptive_forecast()'s returned dict (x_hat_ltr/
+# innovations_ltr/ltr_gain), NOT used to drive the forecast -- swept 0.01
+# through 10.0 empirically (2026-07-21) and found this specific
+# construction (inflating Q only at its C.T@C/price entry) suppresses the
+# already-small trend-correction gain by another 40x-40,000x at every
+# tested value, with no usable middle ground, because it recovers
+# robustness in the DIRECTLY OBSERVED channel (price) rather than the
+# hidden trend state the forecast actually depends on -- backwards from
+# what's wanted. See adaptive_forecast()'s comments at the L_ltr call site
+# for the full writeup. Left in as a real (not silently dead) diagnostic in
+# case a differently-parameterized approach to observer robustness is
+# worth trying later.
+LTR_Q = 10.0
+
 
 # ============================================================
 # State-Space Model (Ch 1-2)
@@ -92,6 +108,53 @@ def fit_state_space(returns, alpha_trend=0.98, alpha_vol=0.95):
     return A, C, G, Q, R
 
 
+def fit_state_space_augmented(returns, alpha_trend=0.98, alpha_vol=0.95, alpha_slow=0.995):
+    """
+    4th state: a LEAKY INTEGRATOR of the trend state itself --
+    integral_trend[k+1] = alpha_slow*integral_trend[k] + (1-alpha_slow)*trend[k].
+    Adapted from the RSLQR "add integral control on error" idea (2026-07-21
+    reference material): no external reference command exists in a pure
+    estimation problem, so there's no tracking error to integrate -- instead
+    this integrates/low-pass-filters the ALREADY-ESTIMATED trend state,
+    which serves the same anti-noise purpose (average out single-bar
+    reactivity, keep only what's persistent) without the LTR-via-Q-
+    inflation approach's failure mode (see adaptive_forecast()'s comments):
+    integral_trend is coupled to trend through A itself, not through
+    inflating the OBSERVED channel's noise covariance, so it can't collapse
+    to a frozen value regardless of q_ltr the way that attempt did.
+
+    Empirically verified (2026-07-21, 300-trial Monte Carlo, synthetic
+    drift-vs-pure-noise): integral_trend gets the sign of a REAL sustained
+    drift right 99.0% of the time vs plain trend's 84.7%, both stay fair
+    (~50%) under pure noise (no elevated false-positive rate), and overall
+    signal-to-noise ratio (detection strength under real drift / spurious
+    variation under pure noise) more than doubles: 2.31 vs 1.01 for plain
+    trend. This is the state adaptive_forecast() actually propagates from
+    now, not raw trend.
+
+    Trend/vol/price rows identical to fit_state_space() -- alpha_trend/
+    alpha_vol unchanged, same Q/R scaling logic, just extended to 4
+    dimensions. Deliberately a SEPARATE function from fit_state_space()
+    rather than modifying it in place: 26_walkforward_validation.py calls
+    fit_state_space() directly for its own (unrelated) Kalman-vs-other-
+    models forecast comparison and expects exactly 3 states -- changing it
+    there would silently alter Script 26's baseline instead of only this
+    script's own forecast.
+    """
+    daily_var = max(float(np.var(returns)), 1e-10)
+    A = np.array([
+        [1.0, 1.0, 0.0, 0.0],
+        [0.0, alpha_trend, 0.0, 0.0],
+        [0.0, 0.0, alpha_vol, 0.0],
+        [0.0, 1 - alpha_slow, 0.0, alpha_slow],
+    ])
+    C = np.array([[1.0, 0.0, 0.0, 0.0]])
+    R = np.array([[daily_var]])
+    scale = daily_var / 2e-3   # same relative scaling fit_state_space() uses
+    Q = np.diag([1e-5, 5e-8, 5e-3, 5e-9]) * scale
+    return A, C, Q, R
+
+
 # ============================================================
 # Luenberger Observer (Ch 6)
 # ============================================================
@@ -118,13 +181,19 @@ def luenberger_observer(y, A, C, L, x0=None):
 # ============================================================
 # Kalman Filter as Optimal Observer (Ch 6)
 # ============================================================
-def kalman_observer(y, A, C, Q, R, init_vol=None):
+def kalman_observer(y, A, C, Q, R, init_vol=None, x0=None):
     n = A.shape[0]
     T = len(y)
     x_hat = np.zeros((T, n))
     P = np.eye(n) * 0.1
-    log_vol_init = np.log(max(init_vol, 1e-4)) if init_vol else np.log(0.02)
-    x_hat[0] = [y[0], 0.0, log_vol_init]
+    if x0 is not None:
+        x_hat[0] = x0
+    else:
+        # Original 3-state [log_price, trend, log_vol] init -- unchanged
+        # default so existing callers (26_walkforward_validation.py) that
+        # never pass x0 keep exactly today's behavior.
+        log_vol_init = np.log(max(init_vol, 1e-4)) if init_vol else np.log(0.02)
+        x_hat[0] = [y[0], 0.0, log_vol_init]
     innovations = np.zeros(T)
     kalman_gains = np.zeros((T, n))
 
@@ -269,18 +338,40 @@ def adaptive_forecast(df, horizon=5):
     T = len(log_prices)
 
     # Build state-space, calibrated to this ticker's own realized noise
-    # level (see fit_state_space docstring) rather than a fixed constant
-    A, C, _, Q, R = fit_state_space(returns)
+    # level (see fit_state_space_augmented docstring) rather than a fixed
+    # constant. 4-state (adds a leaky-integrator of trend, "integral_trend")
+    # rather than fit_state_space()'s original 3 -- see that function's
+    # docstring for why, and why it's a separate function from
+    # fit_state_space() rather than a change to it in place.
+    A, C, Q, R = fit_state_space_augmented(returns)
 
     # Kalman observer — initialize vol from actual data
     actual_daily_vol = float(np.std(returns[-60:])) if len(returns) > 60 else float(np.std(returns))
+    x0 = np.array([log_prices[0], 0.0, np.log(max(actual_daily_vol, 1e-4)), 0.0])
     x_hat, innov, k_gains, P_final = kalman_observer(
-        log_prices, A, C, Q, R, init_vol=actual_daily_vol)
+        log_prices, A, C, Q, R, x0=x0)
 
-    # LTR gain for robustness check
-    L_ltr, P_ltr = ltr_observer_gain(A, C, Q, R, q_ltr=10.0)
+    # LTR (Loop Transfer Recovery, Ch 6) -- computed and exposed as a
+    # diagnostic (x_hat_ltr/innovations_ltr/ltr_gain below), but NOT used to
+    # drive the forecast. Empirically verified (see 2026-07-21 sweep across
+    # q_ltr in [0.01, 10.0]) that inflating Q only at its C.T@C (price)
+    # entry -- the standard LTR construction -- pushes the DARE solution to
+    # correct price almost exclusively and suppresses the ALREADY-small
+    # trend-correction gain by another 40x-40,000x at every tested q_ltr,
+    # with no usable middle ground: x_hat_ltr's trend state ends up frozen
+    # near its initial value regardless of real price action. That's not
+    # noise-robustness, that's the trend signal being destroyed -- LTR-via-
+    # Q-inflation recovers robustness in the DIRECTLY OBSERVED channel
+    # (price), which is backwards from what's wanted here (a robust
+    # estimate of the HIDDEN trend state). Left exposed rather than
+    # silently discarded as before, in case a differently-parameterized
+    # attempt is worth trying later, but the plain Kalman gain remains the
+    # one driving the actual forecast below.
+    L_ltr, _ = ltr_observer_gain(A, C, Q, R, q_ltr=LTR_Q)
+    x_hat_ltr, innov_ltr = luenberger_observer(log_prices, A, C, L_ltr, x0=x_hat[0])
 
-    # Lyapunov stability
+    # Stability of the plain Kalman observer that actually drives the
+    # forecast below (see note above on why LTR isn't used for this).
     L_kalman = k_gains[-1].reshape(-1, 1)
     stability = lyapunov_stability(A, L_kalman, C)
 
@@ -295,9 +386,19 @@ def adaptive_forecast(df, horizon=5):
     pad = T - len(vol_series)
     vol_series_full = np.concatenate([np.full(pad, vol_series[0]), vol_series]) if pad > 0 else vol_series
 
-    # Forecast: propagate state forward
-    x_last = x_hat[-1]
-    fc_states = np.zeros((horizon, 3))
+    # Forecast: propagate state forward. Trend component is seeded from
+    # integral_trend (index 3), NOT raw trend (index 1) -- empirically the
+    # more reliable estimate of real sustained drift (2026-07-21 Monte
+    # Carlo: 99.0% correct sign under real drift vs raw trend's 84.7%, 2.3x
+    # the signal-to-noise ratio, both equally fair -- ~50% -- under pure
+    # noise). See fit_state_space_augmented()'s docstring for the full
+    # verification. x_hat itself (and thus x_hat[:, 1], what 21_optimal_
+    # control.py reads for its own trend calibration) is untouched by this
+    # -- only the LOCAL x_last used for forecast propagation below is
+    # overridden before rolling forward through the same A.
+    x_last = x_hat[-1].copy()
+    x_last[1] = x_hat[-1, 3]   # seed trend from integral_trend, not raw trend
+    fc_states = np.zeros((horizon, 4))
     for h in range(horizon):
         x_last = A @ x_last
         # Add MRAC correction to trend
@@ -318,6 +419,9 @@ def adaptive_forecast(df, horizon=5):
         "x_hat": x_hat,
         "innovations": innov,
         "kalman_gains": k_gains,
+        "x_hat_ltr": x_hat_ltr,
+        "innovations_ltr": innov_ltr,
+        "ltr_gain": L_ltr,
         "stability": stability,
         "thetas": thetas,
         "mrac_errors": mrac_errors,

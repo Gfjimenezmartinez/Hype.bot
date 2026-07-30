@@ -1,0 +1,628 @@
+"""
+================================================================
+new_listing_sniper.py — "Scout" — Bounded speculative bet on new Hyperliquid listings
+================================================================
+Standalone bot, its own wallet (config.scout.json), entirely separate from
+30_live_executor.py's systematic bots (Rusty/Ziggy/Pebble) -- different risk
+category, different capital source, own log, own process. Bets a flat, small
+dollar amount on brand-new Hyperliquid listings the moment they're detected,
+with a trailing stop and no fixed take-profit (the point is not capping a
+genuine moonshot early).
+
+Runs as its own independent process (python new_listing_sniper.py --profile
+scout --live --loop) -- NOT invoked from inside the systematic bots' cycles.
+Triggering it from 3 different processes each cycle would mean 3 processes
+racing on one shared bucket/log for the same wallet; a dedicated wallet and
+a single dedicated process avoids that entirely.
+
+IMPORTANT — entry is UNCONDITIONAL on detection (2026-07-24, explicit user
+choice): no momentum/volume observation window gates the entry anymore --
+detect_new_listings() finding a symbol is the entire signal. An earlier
+version required +10% momentum and a minimum volume floor over a 60-minute
+observation window first; that version correctly caught and REJECTED both
+CASHCAT and GRAM (2026-07-16) because each was actually DOWN in its first
+hour, not pumping -- proof the gate worked as designed. Removing it is a
+deliberate trade: no longer misses a fast pump that's mostly over by the
+time +10% would have cleared, at the cost of also blindly entering listings
+that dump immediately, exactly like CASHCAT/GRAM did. The flat $25 bet size
+and $50 total bucket cap are what bound the downside now -- not a pre-entry
+quality filter. There is no historical price data for a brand-new asset to
+train or pattern-match against anyway (that data doesn't exist until the
+asset has a past) -- this was never pattern recognition, just a bounded,
+honest gamble, now an even more literal one.
+
+Hyperliquid's API has no native trailing-stop order type (checked directly
+against the installed SDK) -- this simulates one client-side: tracks the
+highest price seen since entry, ratchets the stop up (never down) each
+cycle by placing the new stop BEFORE cancelling the old one (never a
+window with zero protection, same ordering reconcile_tranches() in
+30_live_executor.py already uses for its own stop replacement).
+
+Bucket-bounded: total speculative exposure across all concurrent bets is
+capped (BUCKET_CAP_USD) -- the entire feature's worst-case loss is known
+upfront regardless of how many new listings show up.
+
+Usage:
+    python new_listing_sniper.py                        # dry run, once (scout wallet)
+    python new_listing_sniper.py --live                  # PLACES REAL ORDERS, once
+    python new_listing_sniper.py --live --loop            # forever, every 5 min
+    python new_listing_sniper.py --profile testnet --live --loop
+================================================================
+"""
+
+import argparse
+import json
+import os
+import time
+from datetime import datetime, timezone
+
+import numpy as np
+import pandas as pd
+import warnings
+warnings.filterwarnings("ignore")
+
+import data_loader as dl
+from hyperliquid_broker import HyperliquidBroker
+
+# ── Bucket / bet sizing ─────────────────────────────────────
+BET_SIZE_USD = 25.0          # flat dollar size per bet -- NOT risk-% sized like
+                                # the systematic book, this is a fixed lottery-ticket
+                                # amount by design.
+BUCKET_CAP_USD = 50.0        # max total notional across ALL concurrent speculative
+                                # bets at once -- the feature's whole worst-case loss,
+                                # known upfront regardless of how many listings appear.
+
+# ── Detection / observation ─────────────────────────────────
+YOUNG_LISTING_MAX_DAYS = 7   # a symbol with fewer than this many daily bars is
+                                # treated as effectively new EVEN IF it was already
+                                # present at cold-start (see _find_young_already_known)
+                                # -- catches a listing that existed before this script
+                                # ever ran but still has almost no trading history.
+
+# ── Risk on each bet ─────────────────────────────────────────
+INITIAL_STOP_PCT = 0.30      # wide initial stop (before trailing kicks in) --
+                                # appropriate given extreme new-listing volatility;
+                                # the flat $25 size already bounds the dollar loss
+                                # regardless of how wide this is.
+TRAILING_STOP_PCT = 0.20     # once trailing, never give back more than this much
+                                # from the peak. Never ratchets down.
+ENTRY_CHASE_TOLERANCE = 0.02  # willing to pay up to this much more than the last
+                                # observed price to actually fill -- a fast-moving new
+                                # listing can run away from a plain at-the-touch limit
+                                # order (same "don't chase an unbounded price, but do
+                                # allow some tolerance" logic 30_live_executor.py uses).
+STALE_ENTRY_MINUTES = 15     # cancel a chase-limit entry that never filled after this
+                                # long (2026-07-28 fix) -- without this, an order that
+                                # never gets touched rests on the exchange forever,
+                                # status stuck "OPEN" (see try_enter()/reconcile_open_bets()),
+                                # permanently eating BUCKET_CAP_USD capacity and blocking
+                                # this symbol from ever being retried. Mirrors
+                                # 54_scalp_trader.py's own STALE_ENTRY_MINUTES.
+
+SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
+# Deliberately NOT profile-specific, unlike LOG_PATH below -- "is this symbol
+# new on Hyperliquid" is a market-wide fact, the same regardless of which of
+# the 3 wallets/profiles is asking. Only the bet log (this script's actual
+# capital/risk) differs per profile.
+KNOWN_LISTINGS_PATH = os.path.join(dl.CACHE_DIR, "known_hyperliquid_listings.json")
+LOG_PATH = os.path.join(SUITE_DIR, "new_listing_bets_log.csv")   # Scout's own log (default profile); overridden per-profile -- see main()
+LOG_COLS = ["symbol", "coin", "detected_at", "status", "entry_at", "entry_price",
+            "size", "sl_oid", "peak_price", "current_stop_px", "detail",
+            "closed", "exit_price", "realized_pnl", "exit_time"]
+
+# Delisting tracking (2026-07-23) -- a symbol disappearing from Hyperliquid's
+# own active market list, via the SAME known-listings snapshot this file
+# already maintains for new-listing detection (just the other direction of
+# the diff: known-but-no-longer-current, instead of current-but-not-known).
+# Deliberately official-API-only, not a scrape of any announcement channel
+# -- reliable, already-trusted data source, no new fragile dependency. Not
+# just a research nicety: a coin an existing bot holds a position in and
+# doesn't know just got delisted is a real live-risk gap this closes.
+DELISTING_LOG_PATH = os.path.join(SUITE_DIR, "delisted_tickers_log.csv")
+DELISTING_LOG_COLS = ["symbol", "delisted_detected_at"]
+
+# Listing-history archival (2026-07-23) -- Hyperliquid's own OHLCV candle
+# history has a hard ~208-day SERVER-SIDE retention limit (confirmed
+# directly: even an explicit since=2020-01-01 request is ignored and
+# silently clamped to ~208 days back) -- no client-side pagination can
+# retrieve data the exchange has already discarded. The only way to ever
+# have a real, growing dataset of "what a token's first days after
+# listing actually looked like" is to bank each new listing's available
+# history HERE, the moment it's first detected, before it ages out of that
+# window. Permanent (parquet, own directory) -- not subject to
+# data_loader's rolling 1h-TTL intraday cache eviction.
+LISTING_ARCHIVE_DIR = os.path.join(SUITE_DIR, "listing_archive")
+
+
+# ============================================================
+# Persistence
+# ============================================================
+def _load_known_listings() -> set:
+    if not os.path.exists(KNOWN_LISTINGS_PATH):
+        return set()
+    try:
+        with open(KNOWN_LISTINGS_PATH) as f:
+            return set(json.load(f))
+    except Exception:
+        return set()
+
+
+def _save_known_listings(known: set):
+    with open(KNOWN_LISTINGS_PATH, "w") as f:
+        json.dump(sorted(known), f)
+
+
+def _load_log() -> pd.DataFrame:
+    if os.path.exists(LOG_PATH):
+        return pd.read_csv(LOG_PATH)
+    return pd.DataFrame(columns=LOG_COLS)
+
+
+def _append_log(rows):
+    if not rows:
+        return
+    log_df = pd.concat([_load_log(), pd.DataFrame(rows)], ignore_index=True)
+    log_df.to_csv(LOG_PATH, index=False)
+
+
+def _load_delisting_log() -> pd.DataFrame:
+    if os.path.exists(DELISTING_LOG_PATH):
+        return pd.read_csv(DELISTING_LOG_PATH)
+    return pd.DataFrame(columns=DELISTING_LOG_COLS)
+
+
+def _append_delisting_log(symbols):
+    if not symbols:
+        return
+    rows = [{"symbol": s, "delisted_detected_at": datetime.now(timezone.utc).isoformat()}
+            for s in symbols]
+    log_df = pd.concat([_load_delisting_log(), pd.DataFrame(rows)], ignore_index=True)
+    log_df.to_csv(DELISTING_LOG_PATH, index=False)
+
+
+def archive_listing_history(symbol):
+    """Bank this symbol's currently-available hourly history permanently
+    (own directory, parquet, cache-bypassing fetch) before Hyperliquid's
+    ~208-day server-side retention ages it out -- see LISTING_ARCHIVE_DIR's
+    own comment for why this has to happen at first-detection time, not
+    later. Skips symbols already archived once, rather than overwriting an
+    earlier (longer-back) snapshot with a later, shorter one."""
+    os.makedirs(LISTING_ARCHIVE_DIR, exist_ok=True)
+    safe = symbol.replace("/", "_").replace(":", "_")
+    path = os.path.join(LISTING_ARCHIVE_DIR, f"{safe}.parquet")
+    if os.path.exists(path):
+        return
+    try:
+        df = dl.fetch_intraday_full_history(symbol, interval="1h", use_cache=False)
+        if df is not None and len(df) > 0:
+            df.to_parquet(path)
+            print(f"[sniper] Archived {len(df)} hourly bar(s) for {symbol} -> {path}")
+    except Exception as e:
+        print(f"[sniper] Archive failed for {symbol}: {e}")
+
+
+# ============================================================
+# Detection
+# ============================================================
+def detect_new_listings() -> list:
+    """Diffs the full current Hyperliquid perp market list (via data_loader's
+    shared ccxt exchange -- already loads it, no new fetch path needed)
+    against a persisted known-symbols set. COLD START: the very first call
+    populates the known-set with everything currently listed and returns
+    no "new" listings -- only a symbol appearing in a LATER call that
+    wasn't in an earlier snapshot is a genuine new listing, not just the
+    first time this script has ever run.
+
+    Known gap this also covers: a listing that was already live (present in
+    the very first cold-start snapshot) but still has almost no trading
+    history -- caught for real (CASHCAT, still ~0 daily bars, was already
+    in the market list before this script's first run and so never showed
+    up as "new" under the pure diff above). See _find_young_already_known().
+
+    ALSO detects delistings (2026-07-23) -- the other direction of the same
+    diff: a symbol in `known` that's no longer in `current` at all. Logged
+    to DELISTING_LOG_PATH; the known-set itself still only ever grows
+    (unchanged `known | current` union below) so a later relisting isn't
+    re-flagged as "new" -- delisting tracking is purely additive
+    bookkeeping on top of the existing persistence, not a change to it.
+    Every genuinely new symbol also gets its available history archived
+    immediately (archive_listing_history()) -- see LISTING_ARCHIVE_DIR."""
+    ex = dl._get_exchange()
+    current = {s for s, m in ex.markets.items() if m.get("swap") and m.get("active")}
+    known = _load_known_listings()
+
+    if not known:
+        _save_known_listings(current)
+        print(f"[sniper] Cold start -- recorded {len(current)} existing listings, "
+              f"nothing flagged as new this run.")
+        return []
+
+    delisted_symbols = sorted(known - current)
+    if delisted_symbols:
+        _append_delisting_log(delisted_symbols)
+        print(f"[sniper] DELISTED (no longer on Hyperliquid's active market list): {delisted_symbols}")
+
+    new_symbols = sorted(current - known)
+    if new_symbols:
+        _save_known_listings(known | current)
+
+    new_symbols += _find_young_already_known(current & known)
+    new_symbols = sorted(set(new_symbols))
+    for symbol in new_symbols:
+        archive_listing_history(symbol)
+    return new_symbols
+
+
+def _find_young_already_known(candidates: set) -> list:
+    """Secondary check for listings that were already present at cold-start
+    (so the pure known-set diff above can never catch them) but still have
+    almost no trading history -- effectively "new" for this script's
+    purposes even though they aren't new to the known-set file. Limited to
+    symbols with nonzero recent ticker volume (data_loader.get_all_tickers,
+    already ~90s-cached, cheap) so this doesn't do a full OHLCV pull across
+    every illiquid market on the exchange every cycle -- only the ones
+    actually trading are worth the check. Also skips anything already
+    tracked in our own log (WATCHING/DETECTED/etc.), so a young listing
+    that already failed its momentum check doesn't get re-flagged forever."""
+    try:
+        tickers = dl.get_all_tickers()
+    except Exception:
+        return []
+    already_tracked = set()
+    log_df = _load_log()
+    if not log_df.empty:
+        already_tracked = set(log_df["symbol"].dropna())
+
+    young = []
+    for symbol in candidates:
+        if symbol in already_tracked:
+            continue
+        t = tickers.get(symbol)
+        if not t or not t.get("quoteVolume"):
+            continue
+        try:
+            df = dl.fetch_ohlcv(symbol, period_days=10)
+        except Exception:
+            continue
+        # None means fetch_ohlcv found NO usable daily bars at all (not just
+        # "a few") -- that's even more clearly a thin/young listing than a
+        # short-but-nonzero history, not a reason to skip it.
+        if df is None or len(df) < YOUNG_LISTING_MAX_DAYS:
+            young.append(symbol)
+    return young
+
+
+# ============================================================
+# Live price lookup -- detection alone is the entry signal now (no
+# momentum/volume gate, see module docstring). Uses the cheap ~90s-
+# cached ticker snapshot (data_loader.get_all_tickers), not
+# fetch_intraday -- a brand-new listing may not have any 1m bars yet at
+# all, but Hyperliquid's own ticker feed reflects it immediately.
+# ============================================================
+def get_live_price(symbol: str):
+    """Returns last traded price, or None if the symbol isn't in the
+    current ticker snapshot yet (caller should leave it WATCHING and
+    retry next cycle)."""
+    try:
+        tickers = dl.get_all_tickers()
+    except Exception:
+        return None
+    t = tickers.get(symbol)
+    if t is None:
+        return None
+    last = t.get("last") or t.get("close")
+    return float(last) if last else None
+
+
+# ============================================================
+# Bucket accounting
+# ============================================================
+def _bucket_used_usd(log_df: pd.DataFrame) -> float:
+    if log_df.empty:
+        return 0.0
+    open_mask = (log_df["status"] == "OPEN") & (~log_df.get("closed", pd.Series(dtype=bool)).fillna(False))
+    open_rows = log_df[open_mask]
+    if open_rows.empty:
+        return 0.0
+    return float((open_rows["size"].astype(float) * open_rows["entry_price"].astype(float)).sum())
+
+
+# ============================================================
+# Reconciliation -- trailing stop ratchet + closed-position P&L
+# ============================================================
+def reconcile_open_bets(broker, args):
+    log_df = _load_log()
+    if log_df.empty:
+        return log_df
+
+    for col in ("closed", "exit_price", "realized_pnl", "exit_time"):
+        if col not in log_df.columns:
+            log_df[col] = np.nan
+    log_df["closed"] = log_df.get("closed", False)
+    log_df["closed"] = log_df["closed"].fillna(False).astype(bool)
+
+    open_mask = (log_df["status"] == "OPEN") & (~log_df["closed"])
+    if not open_mask.any():
+        return log_df
+
+    open_positions = broker.get_open_positions()
+    for idx in log_df[open_mask].index:
+        row = log_df.loc[idx]
+        coin = row["coin"]
+
+        if coin not in open_positions:
+            # Stop fired (or position closed some other way) -- compute realized P&L.
+            entry_ts_ms = int(pd.Timestamp(row["entry_at"]).timestamp() * 1000)
+            try:
+                fills = broker.get_fills_since(coin, entry_ts_ms)
+            except Exception:
+                continue
+            closes = [f for f in fills if "Close" in f.get("dir", "")]
+            if not closes:
+                # No close fills -- either this entry never filled at all
+                # (still a resting chase-limit order) or a genuine close just
+                # hasn't landed in the fills API yet (fills would be
+                # non-empty in that case, from the original open fill).
+                # `not fills` -- truly nothing has ever happened on this coin
+                # since entry_at -- isolates the "never filled" case where a
+                # stale-order timeout is actually safe to apply (2026-07-28
+                # fix, mirrors 54_scalp_trader.py's STALE_ENTRY_MINUTES; see
+                # that constant's own comment for why this mattered).
+                if not fills:
+                    age_min = (datetime.now(timezone.utc) - pd.Timestamp(row["entry_at"])).total_seconds() / 60.0
+                    if age_min >= STALE_ENTRY_MINUTES:
+                        if args.live:
+                            try:
+                                for o in broker.get_open_orders():
+                                    if o.get("coin") == coin:
+                                        broker.cancel_order(coin, int(o["oid"]))
+                            except Exception:
+                                pass
+                        log_df.loc[idx, "status"] = "EXPIRED"
+                        log_df.loc[idx, "closed"] = True
+                        print(f"  {row['symbol']}: entry never filled, cancelled after {age_min:.0f}min (stale).")
+                continue
+            total_pnl = sum(float(f["closedPnl"]) for f in closes)
+            total_sz = sum(float(f["sz"]) for f in closes)
+            exit_px = (sum(float(f["px"]) * float(f["sz"]) for f in closes) / total_sz
+                       if total_sz else None)
+            log_df.loc[idx, "exit_price"] = exit_px
+            log_df.loc[idx, "realized_pnl"] = total_pnl
+            log_df.loc[idx, "exit_time"] = pd.Timestamp(max(f["time"] for f in closes), unit="ms").isoformat()
+            log_df.loc[idx, "closed"] = True
+            print(f"  {row['symbol']}: closed -- exit~${exit_px:,.6g}  pnl=${total_pnl:+,.2f}")
+            continue
+
+        # Still open -- first correct entry_price/peak_price from the actual
+        # fill (Hyperliquid's own reported entry_px, already in hand from the
+        # get_open_positions() call above -- no extra request needed) instead
+        # of the pre-fill ESTIMATE (last_price at momentum-check time, which
+        # bracket_entry's chase tolerance means the real fill can differ from
+        # by a percent or two). Only corrects once -- an already-correct
+        # entry_price would just be reassigned the same value again.
+        real_entry_px = open_positions[coin].get("entry_px")
+        if real_entry_px:
+            real_entry_px = float(real_entry_px)
+            if abs(real_entry_px - float(row["entry_price"])) > 1e-12:
+                log_df.loc[idx, "entry_price"] = real_entry_px
+                if float(row.get("peak_price", 0) or 0) <= float(row["entry_price"]):
+                    log_df.loc[idx, "peak_price"] = real_entry_px
+                row = log_df.loc[idx]   # refreshed view for the trailing-stop check below
+
+        # Check for a new peak and ratchet the trailing stop up. Uses the
+        # cheap ~90s-cached ticker snapshot (data_loader.get_all_tickers),
+        # NOT fetch_intraday -- that has a 1-hour cache TTL, far too stale to
+        # react to a fast-moving new listing on a 5-minute loop.
+        current_price = None
+        try:
+            tickers = dl.get_all_tickers()
+            t = tickers.get(row["symbol"])
+            if t is not None:
+                last = t.get("last") or t.get("close")
+                current_price = float(last) if last is not None else None
+        except Exception:
+            pass
+        if not current_price or current_price <= 0:
+            continue
+
+        peak = max(float(row.get("peak_price", 0) or 0), current_price)
+        new_stop = peak * (1 - TRAILING_STOP_PCT)
+        current_stop = float(row.get("current_stop_px", 0) or 0)
+
+        if new_stop > current_stop:
+            if args.live:
+                try:
+                    sz = float(row["size"])
+                    broker.stop_loss(coin, False, sz, new_stop)   # place new stop FIRST
+                    if pd.notna(row.get("sl_oid")):
+                        try:
+                            broker.cancel_order(coin, int(row["sl_oid"]))
+                        except Exception:
+                            pass   # harmless if already gone -- new stop is what matters
+                except Exception as e:
+                    print(f"  {row['symbol']}: trailing stop update FAILED, keeping old stop: {e}")
+                    peak = float(row.get("peak_price", 0) or 0)   # don't record a peak we couldn't act on
+                    new_stop = current_stop
+            log_df.loc[idx, "peak_price"] = peak
+            log_df.loc[idx, "current_stop_px"] = new_stop
+
+    log_df.to_csv(LOG_PATH, index=False)
+    return log_df
+
+
+# ============================================================
+# Entry
+# ============================================================
+def _resolve_coin(symbol, broker):
+    naive_coin = symbol.split("/")[0]
+    try:
+        return broker.resolve_native_coin(naive_coin)
+    except KeyError:
+        return None
+
+
+def try_enter(broker, symbol, last_price, args, log_df):
+    coin = _resolve_coin(symbol, broker)
+    base_row = {"symbol": symbol, "coin": coin, "detected_at": datetime.now(timezone.utc).isoformat()}
+
+    if coin is None:
+        return {**base_row, "status": "SKIPPED", "detail": "no coin mapping"}
+
+    # Dedup guard (2026-07-24) -- without the momentum/volume gate, a
+    # perpetually-thin listing that never crosses YOUNG_LISTING_MAX_DAYS
+    # (confirmed happening for real: CASHCAT/GRAM keep getting re-flagged
+    # "new" by _find_young_already_known on every single cycle, since
+    # their daily-bar count never grows past the threshold) would
+    # otherwise get a fresh entry attempt every cycle -- repeatedly
+    # spending bucket capacity on the SAME symbol instead of leaving room
+    # for other, genuinely new listings. One open or already-pending bet
+    # per symbol at a time.
+    if not log_df.empty:
+        existing = log_df[(log_df["symbol"] == symbol) &
+                           (log_df["status"].isin(["OPEN", "WATCHING"]) |
+                            ((log_df["status"] == "DRY_RUN") & (~log_df.get("closed", False).fillna(False))))]
+        if not existing.empty:
+            return {**base_row, "status": "SKIPPED_ALREADY_BET",
+                    "detail": f"already has a {existing.iloc[-1]['status']} bet logged, not re-entering"}
+
+    bucket_used = _bucket_used_usd(log_df)
+    if bucket_used + BET_SIZE_USD > BUCKET_CAP_USD:
+        print(f"  {symbol}: bucket full (${bucket_used:,.2f} + ${BET_SIZE_USD:,.2f} > "
+              f"${BUCKET_CAP_USD:,.2f} cap) -- skipping.")
+        return {**base_row, "status": "SKIPPED_BUCKET_FULL",
+                "detail": f"bucket ${bucket_used:,.2f} would exceed ${BUCKET_CAP_USD:,.0f} cap"}
+
+    sz = broker.round_size(coin, BET_SIZE_USD / last_price)
+    if sz <= 0:
+        return {**base_row, "status": "SKIPPED", "detail": "size rounds to 0"}
+
+    initial_stop = last_price * (1 - INITIAL_STOP_PCT)
+    chase_px = last_price * (1 + ENTRY_CHASE_TOLERANCE)
+    print(f"  {symbol} ({coin}): LONG {sz} @ ~${last_price:,.6g} (up to ${chase_px:,.6g})  "
+          f"initial stop ${initial_stop:,.6g}")
+
+    status, detail, sl_oid, entry_price = "DRY_RUN", "no order sent", None, last_price
+    if args.live:
+        try:
+            entry_resp = broker.bracket_entry(coin, True, sz, chase_px, initial_stop)
+            # Two distinct rejection shapes, both must raise or a rejected
+            # order gets logged as a success (caught for real tonight in
+            # 30_live_executor.py: an unauthorized agent wallet returns
+            # top-level {"status": "err", "response": "<string>"}, which has
+            # no ["data"]["statuses"] at all).
+            if isinstance(entry_resp, dict) and entry_resp.get("status") == "err":
+                raise RuntimeError(str(entry_resp.get("response", "unknown top-level rejection")))
+            statuses = entry_resp.get("response", {}).get("data", {}).get("statuses", [])
+            errors = [s["error"] for s in statuses if isinstance(s, dict) and "error" in s]
+            if errors:
+                raise RuntimeError("; ".join(errors))
+            oids = [s[k]["oid"] for s in statuses if isinstance(s, dict)
+                    for k in ("resting", "filled") if k in s]
+            sl_oid = oids[1] if len(oids) > 1 else None
+            status, detail = "OPEN", str(entry_resp)
+        except Exception as e:
+            status, detail = "ERROR", f"entry failed: {e}"
+            print(f"  -> ERROR: {e}")
+
+    return {**base_row, "status": status, "detail": detail, "entry_at": datetime.now(timezone.utc).isoformat(),
+            "entry_price": entry_price, "size": sz, "sl_oid": sl_oid,
+            "peak_price": entry_price, "current_stop_px": initial_stop}
+
+
+# ============================================================
+# Main
+# ============================================================
+def run_once(broker, args):
+    print("=" * 70)
+    print(f"  SCOUT — NEW LISTING SNIPER  [{'LIVE' if args.live else 'DRY_RUN'}]  profile={args.profile}")
+    print(f"  {datetime.now():%Y-%m-%d %H:%M}")
+    print(f"  Bucket: ${BET_SIZE_USD:,.0f}/bet, ${BUCKET_CAP_USD:,.0f} total cap")
+    print("=" * 70)
+
+    print("\n  Reconciling open speculative bets (trailing stop + closed P&L)...")
+    log_df = reconcile_open_bets(broker, args)
+
+    print("\n  Checking for new listings...")
+    new_symbols = detect_new_listings()
+    log_df = _load_log()
+    if new_symbols:
+        new_rows = []
+        for symbol in new_symbols:
+            print(f"  DETECTED: {symbol}")
+            last_price = get_live_price(symbol)
+            if last_price is None:
+                # No ticker snapshot yet for a brand-new symbol -- leave it
+                # WATCHING, retried (still with no momentum/volume gate,
+                # just waiting for a price to exist at all) next cycle.
+                print(f"  {symbol}: no ticker price yet, will enter next cycle")
+                new_rows.append({"symbol": symbol, "detected_at": datetime.now(timezone.utc).isoformat(),
+                                  "status": "WATCHING", "detail": "no ticker price yet"})
+                continue
+            entry_row = try_enter(broker, symbol, last_price, args, log_df)
+            new_rows.append(entry_row)
+        _append_log(new_rows)
+        log_df = _load_log()
+
+    print("\n  Retrying listings still awaiting a first price...")
+    watching_mask = log_df["status"] == "WATCHING" if not log_df.empty else pd.Series(dtype=bool)
+    for idx in log_df[watching_mask].index if not log_df.empty else []:
+        row = log_df.loc[idx]
+        last_price = get_live_price(row["symbol"])
+        if last_price is None:
+            continue   # still no ticker snapshot -- keep watching
+
+        entry_row = try_enter(broker, row["symbol"], last_price, args, log_df)
+        log_df.loc[idx, "status"] = entry_row["status"]
+        log_df.loc[idx, "detail"] = entry_row["detail"]
+        for col in ("entry_at", "entry_price", "size", "sl_oid", "peak_price", "current_stop_px"):
+            if col in entry_row:
+                log_df.loc[idx, col] = entry_row[col]
+
+    log_df.to_csv(LOG_PATH, index=False)
+    print("\nNew listing sniper run complete.")
+
+
+def main():
+    p = argparse.ArgumentParser(description="Scout -- new-listing sniper, bounded speculative bucket, standalone bot with its own wallet")
+    # "scout" (config.scout.json) is Scout's own real wallet and the default --
+    # this script is Scout's entire identity, not a bolt-on invoked from
+    # 30_live_executor.py anymore. "main"/"aggressive"/"conservative" remain
+    # selectable here only so Scout's logic can be dry-run/tested against
+    # one of those wallets' read-only data without needing a 4th wallet
+    # funded yet; "testnet" is the sandbox. The known-listings cache stays
+    # shared across all of them (see KNOWN_LISTINGS_PATH's own docstring
+    # note -- market-wide fact, not per-wallet); only the bet log differs.
+    p.add_argument("--profile", choices=["scout", "main", "aggressive", "conservative", "testnet"], default="scout")
+    p.add_argument("--live", action="store_true", help="Actually place orders. Without this, dry-run only.")
+    p.add_argument("--loop", action="store_true", help="Run forever, sleeping --interval minutes between checks.")
+    p.add_argument("--interval", type=int, default=5, metavar="MINUTES",
+                   help="Minutes between checks in --loop mode (default 5 -- a fast-moving new "
+                        "listing's trailing stop needs to react quickly).")
+    args = p.parse_args()
+
+    if args.profile != "scout":
+        global LOG_PATH
+        LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_listing_bets_log.csv")
+
+    broker = HyperliquidBroker(profile=args.profile)
+
+    if not args.loop:
+        run_once(broker, args)
+        return
+
+    print(f"[Scout] Continuous mode -- checking every {args.interval} minute(s). Ctrl+C to stop.\n")
+    while True:
+        try:
+            run_once(broker, args)
+        except Exception:
+            import traceback
+            print(f"\n[Scout] Iteration failed, will retry next cycle:\n{traceback.format_exc()}")
+        try:
+            time.sleep(args.interval * 60)
+        except KeyboardInterrupt:
+            print("\n[Scout] Stopped.")
+            break
+
+
+if __name__ == "__main__":
+    main()

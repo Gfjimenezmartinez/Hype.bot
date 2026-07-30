@@ -30,7 +30,6 @@ except Exception:
     REGIME_AVAILABLE = False
 
 PLOT_STYLE    = "seaborn-v0_8-darkgrid"
-PROXIMITY_PCT = 0.015
 
 DISTRIBUTIONS = {
     "Normal":    stats.norm,
@@ -74,6 +73,22 @@ def quantile_prices(dist, params, current_price, returns):
     return q_returns, q_prices
 
 
+def price_percentile_rank(price, close_window):
+    """Empirical percentile rank of `price` within its own recent close
+    history -- non-circular measure of "is price near a support/resistance
+    extreme." Fixed 2026-07-28: market_position()/generate_signals() used
+    to compare `price` against q_prices built by multiplying that SAME
+    price by a return quantile (price * exp(qr)) -- a level mathematically
+    guaranteed to sit below/above price by construction, making
+    'price <= level' structurally almost unsatisfiable regardless of where
+    price actually sits in its trading range. Same bug class, same fix
+    shape as 17_trade_planner.py's quantile_extreme_signal() (2026-07-27)."""
+    vals = np.asarray(close_window, dtype=float)
+    if len(vals) == 0:
+        return 0.5
+    return float((vals <= price).mean())
+
+
 # ============================================================
 # Trend & Position Detection
 # ============================================================
@@ -90,44 +105,45 @@ def detect_trend(close, fast=20, slow=50):
     return "NEUTRAL"
 
 
-def market_position(price, q_prices):
-    if not q_prices:
-        return "UNKNOWN"
-    if price <= q_prices.get(0.05, -np.inf):
+def market_position(pct_rank):
+    if pct_rank <= 0.05:
         return "EXTREME_LOW"
-    if price <= q_prices.get(0.10, -np.inf):
+    if pct_rank <= 0.10:
         return "OVERSOLD"
-    if price <= q_prices.get(0.25, -np.inf):
+    if pct_rank <= 0.25:
         return "LOW"
-    if price >= q_prices.get(0.95, np.inf):
+    if pct_rank >= 0.95:
         return "EXTREME_HIGH"
-    if price >= q_prices.get(0.90, np.inf):
+    if pct_rank >= 0.90:
         return "OVERBOUGHT"
-    if price >= q_prices.get(0.75, np.inf):
+    if pct_rank >= 0.75:
         return "HIGH"
     return "NEUTRAL"
 
 
-def signal_strength(price, q_prices, direction):
-    score = 1
+def signal_strength(pct_rank, direction):
     if direction == "long":
-        if price <= q_prices.get(0.05, -np.inf):
+        if pct_rank <= 0.05:
             score = 5
-        elif price <= q_prices.get(0.10, -np.inf):
+        elif pct_rank <= 0.10:
             score = 4
-        elif abs(price - q_prices.get(0.10, price)) / price <= PROXIMITY_PCT:
+        elif pct_rank <= 0.15:
             score = 3
-        elif abs(price - q_prices.get(0.25, price)) / price <= PROXIMITY_PCT:
+        elif pct_rank <= 0.25:
             score = 2
+        else:
+            score = 1
     else:
-        if price >= q_prices.get(0.95, np.inf):
+        if pct_rank >= 0.95:
             score = 5
-        elif price >= q_prices.get(0.90, np.inf):
+        elif pct_rank >= 0.90:
             score = 4
-        elif abs(price - q_prices.get(0.90, price)) / price <= PROXIMITY_PCT:
+        elif pct_rank >= 0.85:
             score = 3
-        elif abs(price - q_prices.get(0.75, price)) / price <= PROXIMITY_PCT:
+        elif pct_rank >= 0.75:
             score = 2
+        else:
+            score = 1
     bars   = "#" * score + "-" * (5 - score)
     labels = {5: "EXTREME", 4: "STRONG", 3: "MODERATE", 2: "WEAK", 1: "WATCH"}
     return score, f"[{bars}] {labels[score]}"
@@ -147,7 +163,7 @@ def calc_rr(entry, stop, target, short=False):
 # ============================================================
 # Signal Generation
 # ============================================================
-def generate_signals(price, trend, entry_qp, risk_qp, bias_pos, regime=1):
+def generate_signals(price, trend, entry_qp, risk_qp, entry_pct, regime=1):
     signals = {}
 
     # Regime gating: crisis → no new entries
@@ -156,12 +172,9 @@ def generate_signals(price, trend, entry_qp, risk_qp, bias_pos, regime=1):
                 "type": "REGIME_REDUCE", "bias": trend, "entry": "-",
                 "stop": "-", "target_1": "-", "target_2": "-", "r_r": "0R"}}
 
-    near_support = (
-        price <= entry_qp.get(0.10, np.inf)
-        or abs(price - entry_qp.get(0.10, price)) / price <= PROXIMITY_PCT
-    )
+    near_support = entry_pct <= 0.15
     if trend in ("BULLISH", "NEUTRAL") and near_support:
-        score, label = signal_strength(price, entry_qp, "long")
+        score, label = signal_strength(entry_pct, "long")
         rr = calc_rr(price,
                      stop=risk_qp.get(0.05, price * 0.97),
                      target=risk_qp.get(0.75, price * 1.05))
@@ -177,12 +190,9 @@ def generate_signals(price, trend, entry_qp, risk_qp, bias_pos, regime=1):
             "r_r":       f"{rr:.1f}R",
         }
 
-    near_resistance = (
-        price >= entry_qp.get(0.90, 0)
-        or abs(price - entry_qp.get(0.90, price)) / price <= PROXIMITY_PCT
-    )
+    near_resistance = entry_pct >= 0.85
     if trend in ("BEARISH", "NEUTRAL") and near_resistance:
-        score, label = signal_strength(price, entry_qp, "short")
+        score, label = signal_strength(entry_pct, "short")
         rr = calc_rr(price,
                      stop=risk_qp.get(0.95, price * 1.03),
                      target=risk_qp.get(0.25, price * 0.95),
@@ -221,12 +231,13 @@ def analyse_asset(ticker, df):
             continue
 
         _, q_prices = quantile_prices(dist_obj, params, price, returns)
+        pct_rank = price_percentile_rank(price, sub["close"].values)
         trend    = detect_trend(close) if tf_name == "bias" else None
-        position = market_position(price, q_prices)
+        position = market_position(pct_rank)
 
         tf_results[tf_name] = {
             "lookback": lb, "dist": dist_name, "position": position,
-            "q_prices": q_prices, "trend": trend,
+            "q_prices": q_prices, "pct_rank": pct_rank, "trend": trend,
             "vol": float(returns.std()),
         }
 
@@ -236,7 +247,7 @@ def analyse_asset(ticker, df):
     trend     = tf_results["bias"]["trend"]
     entry_qp  = tf_results["entry"]["q_prices"]
     risk_qp   = tf_results["risk"]["q_prices"]
-    bias_pos  = tf_results["bias"]["position"]
+    entry_pct = tf_results["entry"]["pct_rank"]
 
     regime_id = 1
     if REGIME_AVAILABLE:
@@ -245,7 +256,7 @@ def analyse_asset(ticker, df):
         except Exception:
             pass
 
-    signals = generate_signals(price, trend, entry_qp, risk_qp, bias_pos,
+    signals = generate_signals(price, trend, entry_qp, risk_qp, entry_pct,
                                regime=regime_id)
 
     return tf_results, signals

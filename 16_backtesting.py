@@ -19,16 +19,18 @@ factor, trade count.  Equity curve + drawdown plot.
 ================================================================
 """
 
+import os
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
-from scipy import stats
+from contextlib import contextmanager
 import warnings
 warnings.filterwarnings("ignore")
 
 from data_loader import (load_all_assets, LOOKBACK_DAYS, format_price,
-                          fetch_intraday, SYMBOLS, COMMON_SYMBOLS)
+                          fetch_intraday, fetch_ohlcv, SYMBOLS, COMMON_SYMBOLS,
+                          get_or_refresh_cache, load_json_cache, CACHE_DIR)
 
 from importlib import import_module as _im
 
@@ -97,6 +99,23 @@ ML_MAX_REFITS_PER_TICKER = 20   # was 40 -- halved again once the full suite gre
                                  # 277s); still enough refit checkpoints for a meaningful
                                  # walk-forward evaluation, just a coarser cadence
 
+# Timeframe testing (2026-07-27): which of STRATEGIES is safe to run on
+# non-daily bars. MLForecast/TradePlanner both have daily-tuned internals
+# well beyond just annualization (GARCH/Kalman/regime-HMM/LQR hyperparameters
+# throughout 17_trade_planner.py and its sub-modules) that would need their
+# own separate audit before a 1h/4h backtest of either could be trusted --
+# out of scope here. The other four only use bar-count windows (fast/slow/
+# lookback/vol_window), which are already interval-agnostic by construction.
+BAR_AGNOSTIC_STRATEGIES = ("MA_Cross", "MeanRevert", "Quantile", "RegimeCond")
+
+PERIODS_PER_YEAR = {"1h": 365 * 24, "4h": 365 * 6, "1d": 365}   # for calc_metrics()
+
+QUANTILE_STRATEGY_CONFIG = {   # strat_quantile's refit_every per interval -- same
+    "1h": {"refit_every": 4},   # refit-cadence-with-a-ceiling idea as ML_STRATEGY_CONFIG/
+    "4h": {"refit_every": 2},   # TRADE_PLANNER_CONFIG above, tuned separately since the
+    "1d": {"refit_every": 1},   # quantile fit itself is much cheaper than either of those.
+}
+
 
 # ============================================================
 # Strategy Signals — each returns array of +1 / -1 / 0
@@ -132,22 +151,177 @@ def strat_mean_reversion(df, window=20, n_std=2.0):
     return sig
 
 
-def strat_quantile(df, lookback=60):
-    returns = df["log_return"].values
-    sig     = np.zeros(len(returns))
-    for i in range(lookback, len(returns)):
-        window = returns[i - lookback:i]
-        try:
-            params = stats.t.fit(window)
-            q10    = stats.t.ppf(0.10, *params)
-            q90    = stats.t.ppf(0.90, *params)
-            if returns[i] < q10:
-                sig[i] = 1
-            elif returns[i] > q90:
-                sig[i] = -1
-        except Exception:
-            pass
+QUANTILE_MAX_REFITS_PER_TICKER = 50   # same refit-cadence-with-a-ceiling idea as
+                                        # TRADE_PLANNER_MAX_REFITS_PER_TICKER/ML_MAX_REFITS_
+                                        # PER_TICKER above -- a fixed small refit_every on a
+                                        # long intraday history (e.g. 2000+ 4h bars) would
+                                        # otherwise take minutes PER TICKER. 50 refits/ticker
+                                        # keeps this strategy's contribution bounded regardless
+                                        # of history length. See _quantile_backtest_speed_guard()
+                                        # just below for the bigger cost this is paired with.
+
+
+@contextmanager
+def _quantile_backtest_speed_guard():
+    """Temporarily disables 17_trade_planner.py's DENSITY_FIT_AVAILABLE
+    for a strat_quantile() backtest run. NOT a lookahead concern like
+    trade_planner_lookahead_guard() above (Script 1's fit_distributions()
+    only ever uses the historical window already passed to it, exactly
+    like the narrow 4-distribution fallback fit does) -- purely a runtime
+    one: measured 299 4h bars at refit_every=2 taking 17-30s with the
+    richer 8-distribution fit enabled, entirely from repeated scipy MLE
+    fits (a couple of the extra candidates, GenPareto/ExpWeibull, converge
+    slowly and unpredictably on noisy return windows) -- multiplies into
+    minutes per ticker across a real intraday history even with
+    QUANTILE_MAX_REFITS_PER_TICKER capping the refit count. The live path
+    (generate_plan(), refit once per --loop cycle) pays this cost gladly
+    for the better quantile estimate; a tight per-bar backtest loop can't."""
+    original = _r17.DENSITY_FIT_AVAILABLE
+    _r17.DENSITY_FIT_AVAILABLE = False
+    try:
+        yield
+    finally:
+        _r17.DENSITY_FIT_AVAILABLE = original
+
+
+def strat_quantile(df, lookback=60, refit_every=1):
+    """Bar-agnostic backtest of Script 17's actual LIVE quantile-extreme
+    mean-reversion rule (17_trade_planner.py's generate_plan(),
+    regime_id==1 branch: this bar's REALIZED return at/beyond the
+    10th/90th percentile of the recent return distribution, vetoed by
+    detect_trend()). Reuses 17_trade_planner.py's own
+    quantile_extreme_signal() (fixed 2026-07-27: the version this replaced
+    compared PRICE against a price level built from that same price --
+    circular, structurally almost-never-true; quantile_extreme_signal()
+    compares realized return to return quantile directly, same unit both
+    sides) and detect_trend() directly rather than reimplementing either.
+    Also picks up Script 1's richer AIC/BIC distribution fit automatically
+    (inside quantile_extreme_signal() itself), same as the live path.
+
+    refit_every: FLOOR on bars between re-fitting the distribution/trend
+    (default 1 = every bar, matching today's exact granularity for existing
+    daily callers, which have far fewer bars than an intraday history) --
+    actual cadence scales up to respect QUANTILE_MAX_REFITS_PER_TICKER on
+    longer histories, same pattern as strat_trade_planner()'s
+    TRADE_PLANNER_CONFIG/TRADE_PLANNER_MAX_REFITS_PER_TICKER above."""
+    if not TRADE_PLANNER_AVAILABLE:
+        return np.zeros(len(df))
+    close   = df["close"].values
+    returns = df["log_return"].dropna()
+    n       = len(close)
+    sig     = np.zeros(n)
+    current = 0.0
+
+    span = n - lookback
+    if span > 0:
+        refit_every = max(refit_every, span // QUANTILE_MAX_REFITS_PER_TICKER)
+
+    with _quantile_backtest_speed_guard():
+        for i in range(lookback, n):
+            if (i - lookback) % refit_every == 0:
+                window_returns = returns[returns.index <= df.index[i]]   # up to and including bar i -- no lookahead
+                current = 0.0
+                try:
+                    qsig = _r17.quantile_extreme_signal(window_returns, lookback=lookback)
+                    trend, _ = _r17.detect_trend(close[:i + 1])
+                except Exception:
+                    qsig, trend = {"direction": None}, "NEUTRAL"
+                if qsig["direction"] == "LONG" and trend != "BEARISH":
+                    current = 1.0
+                elif qsig["direction"] == "SHORT" and trend != "BULLISH":
+                    current = -1.0
+            sig[i] = current
     return sig
+
+
+# ============================================================
+# Quantile rule: auto-pick each ticker's best interval (2026-07-27)
+# ============================================================
+# Mirrors 25_ml_forecast_signal.py's get_cached_best_timeframe pattern
+# exactly (same generic data_loader.get_or_refresh_cache helper, same 24h
+# TTL, same per-symbol JSON cache, same "fall back to 1d" contract) -- kept
+# HERE rather than in 17_trade_planner.py because this module already owns
+# strat_quantile/backtest/calc_metrics AND already imports 17_trade_planner
+# (_r17 above); the reverse import would be circular. Unlike Script 25's
+# evaluator (held-out classification accuracy, no backtest involved), this
+# one scores each candidate interval by actual walk-forward Sharpe -- this
+# rule already has a direct P&L simulation available via strat_quantile/
+# backtest/calc_metrics, so there's no need for an accuracy proxy.
+QUANTILE_TIMEFRAME_CANDIDATES = ("1h", "4h", "1d")
+QUANTILE_TIMEFRAME_MIN_TRADES = 5   # a Sharpe from 1-2 trades isn't trustworthy enough to crown a winner
+
+
+def evaluate_quantile_timeframe(symbol, interval):
+    """Backtest strat_quantile at one candidate interval and report its
+    walk-forward Sharpe/trade count. Returns {"available": False} on
+    insufficient data rather than raising -- same contract as Script 25's
+    evaluate_timeframe."""
+    df = fetch_ohlcv(symbol, LOOKBACK_DAYS) if interval == "1d" else fetch_intraday(symbol, interval=interval)
+    if df is None or len(df) < 90:
+        return {"available": False, "sharpe": None, "n_trades": 0}
+
+    cfg = QUANTILE_STRATEGY_CONFIG.get(interval, {"refit_every": 1})
+    sig = strat_quantile(df, refit_every=cfg["refit_every"])
+    equity, trades = backtest(df, sig)
+    metrics = calc_metrics(equity, df, periods_per_year=PERIODS_PER_YEAR.get(interval, 365))
+    return {"available": True, "sharpe": metrics["sharpe"], "n_trades": len(trades)}
+
+
+def select_best_quantile_timeframe(symbol, candidates=QUANTILE_TIMEFRAME_CANDIDATES,
+                                    min_trades=QUANTILE_TIMEFRAME_MIN_TRADES):
+    """Evaluates every candidate interval for `symbol` and returns
+    (best_interval_or_None, {interval: evaluate_quantile_timeframe(...) result}).
+    A candidate is only eligible to win if it's available AND cleared
+    min_trades -- same small-sample guard as Script 25's coverage check,
+    applied here to trade count instead of prediction coverage."""
+    results = {}
+    for interval in candidates:
+        try:
+            results[interval] = evaluate_quantile_timeframe(symbol, interval)
+        except Exception as e:
+            results[interval] = {"available": False, "sharpe": None, "n_trades": 0, "error": str(e)}
+
+    eligible = {tf: r for tf, r in results.items()
+                if r.get("available") and r.get("n_trades", 0) >= min_trades}
+    best = max(eligible, key=lambda tf: eligible[tf]["sharpe"]) if eligible else None
+    return best, results
+
+
+QUANTILE_TIMEFRAME_CACHE_PATH = os.path.join(CACHE_DIR, "quantile_best_timeframe.json")
+QUANTILE_TIMEFRAME_CACHE_TTL_HOURS = 24.0
+
+
+def get_cached_quantile_timeframe(symbol: str, ttl_hours: float = QUANTILE_TIMEFRAME_CACHE_TTL_HOURS) -> str:
+    """Cached wrapper around select_best_quantile_timeframe(). Falls back
+    to "1d" if no candidate clears the eligibility bar -- daily bars are
+    the suite's original, most-tested default. Which interval works best
+    for a ticker is a slow-moving property (driven by typical vol/listing
+    age, not today's price action), so a 24h TTL avoids re-running the
+    full 3-interval backtest sweep on every call."""
+    def _compute():
+        best, _ = select_best_quantile_timeframe(symbol)
+        return best or "1d"
+    return get_or_refresh_cache(QUANTILE_TIMEFRAME_CACHE_PATH, ttl_hours, _compute, key=symbol)
+
+
+def is_quantile_timeframe_cached(symbol: str, ttl_hours: float = QUANTILE_TIMEFRAME_CACHE_TTL_HOURS) -> bool:
+    """True if get_cached_quantile_timeframe(symbol) would return instantly
+    (a fresh cache hit) rather than trigger the full 3-interval backtest
+    sweep (measured 2026-07-28: ~15-60s per ticker). 30_live_executor.py
+    uses this to bound how many NEW (cache-miss) sweeps run per --loop
+    cycle -- caught for real: a cold cache across a ~57-ticker universe
+    blocked a live cycle for 15+ minutes before this existed, since the
+    per-ticker loop was calling get_cached_quantile_timeframe() for every
+    ticker unconditionally. Never raises -- a corrupt/missing cache file
+    just means "not cached," same as a genuine miss."""
+    try:
+        cache = load_json_cache(QUANTILE_TIMEFRAME_CACHE_PATH)
+        entry = cache.get(symbol)
+        if not entry:
+            return False
+        return (pd.Timestamp.now().timestamp() - entry.get("ts", 0)) / 3600 < ttl_hours
+    except Exception:
+        return False
 
 
 def strat_regime_conditioned(df, fast=10, slow=30, vol_window=20):
@@ -237,6 +411,33 @@ TRADE_PLANNER_MAX_REFITS_PER_TICKER = 40   # measured ~8.5s/ticker at this cap (
                                              # ~1-2min added across the full universe
 
 
+@contextmanager
+def trade_planner_lookahead_guard():
+    """Disables the four 17_trade_planner.py globals that leak live/wall-
+    clock state into a historical generate_plan() call, restoring them
+    in a finally block -- extracted 2026-07-22 out of strat_trade_planner()
+    below so 50_replay_engine.py's walk-forward loop applies the IDENTICAL
+    fix instead of a second, independently-maintained copy (exactly the
+    kind of drift that let bugs linger before). See strat_trade_planner()'s
+    own docstring for why each of the four specifically leaks lookahead:
+    ML_AVAILABLE (get_best_ml_signal() always live-fetches by symbol),
+    ADAPTIVE_SIGNAL_WEIGHTS (reflects TODAY's predictions_log.csv track
+    record), WALKFORWARD_MODEL_SELECTION / CONTROLLER_WALKFORWARD_SELECTION
+    (both reflect TODAY's walk-forward-validated cache, not what was
+    knowable at any historical bar)."""
+    original = (_r17.ML_AVAILABLE, _r17.ADAPTIVE_SIGNAL_WEIGHTS,
+                _r17.WALKFORWARD_MODEL_SELECTION, _r17.CONTROLLER_WALKFORWARD_SELECTION)
+    _r17.ML_AVAILABLE = False
+    _r17.ADAPTIVE_SIGNAL_WEIGHTS = False
+    _r17.WALKFORWARD_MODEL_SELECTION = False
+    _r17.CONTROLLER_WALKFORWARD_SELECTION = False
+    try:
+        yield
+    finally:
+        (_r17.ML_AVAILABLE, _r17.ADAPTIVE_SIGNAL_WEIGHTS,
+         _r17.WALKFORWARD_MODEL_SELECTION, _r17.CONTROLLER_WALKFORWARD_SELECTION) = original
+
+
 def strat_trade_planner(df, ticker=None):
     """
     Walk-forward wrapper around Script 17's actual generate_plan() --
@@ -275,16 +476,7 @@ def strat_trade_planner(df, ticker=None):
                    if span > 0 else TRADE_PLANNER_CONFIG["refit_every"])
 
     direction_map = {"LONG": 1, "SHORT": -1, "NO TRADE": 0}
-    original_ml_available = _r17.ML_AVAILABLE
-    original_adaptive_weights = _r17.ADAPTIVE_SIGNAL_WEIGHTS
-    _r17.ML_AVAILABLE = False
-    # Same lookahead concern as ML above, different mechanism: the adaptive
-    # modulator weight (signal_modulator_weight in 17_trade_planner.py)
-    # reflects TODAY's accumulated predictions_log.csv track record, which
-    # wasn't known at any historical bar being walk-forwarded here. Pin it
-    # to the fixed fallback weight for the whole backtest instead.
-    _r17.ADAPTIVE_SIGNAL_WEIGHTS = False
-    try:
+    with trade_planner_lookahead_guard():
         current = 0.0
         for i in range(min_history, n):
             if (i - min_history) % refit_every == 0:
@@ -295,9 +487,6 @@ def strat_trade_planner(df, ticker=None):
                 except Exception:
                     current = 0.0
             sig[i] = current
-    finally:
-        _r17.ML_AVAILABLE = original_ml_available
-        _r17.ADAPTIVE_SIGNAL_WEIGHTS = original_adaptive_weights
 
     return sig
 
@@ -370,13 +559,18 @@ def backtest(df, signals, initial_cap=INITIAL_CAP,
 # ============================================================
 # Performance Metrics
 # ============================================================
-def calc_metrics(equity, df):
+def calc_metrics(equity, df, periods_per_year=365):
+    """periods_per_year defaults to 365 (crypto trades 24/7, one bar = one
+    day) -- every existing daily caller is unaffected. A non-daily backtest
+    (see PERIODS_PER_YEAR below) passes the bar-equivalent count instead,
+    so Sharpe/vol/annualized-return stay correct at that interval instead
+    of silently assuming daily bars."""
     returns  = np.diff(equity) / equity[:-1]
     returns  = returns[np.isfinite(returns)]
     total_r  = (equity[-1] / equity[0] - 1) * 100
-    ann_r    = ((equity[-1] / equity[0]) ** (365 / max(len(equity), 1)) - 1) * 100  # crypto trades 24/7
-    vol      = float(np.std(returns) * np.sqrt(365) * 100) if len(returns) > 1 else 0
-    sharpe   = float(np.mean(returns) / np.std(returns) * np.sqrt(365)) if np.std(returns) > 0 else 0
+    ann_r    = ((equity[-1] / equity[0]) ** (periods_per_year / max(len(equity), 1)) - 1) * 100
+    vol      = float(np.std(returns) * np.sqrt(periods_per_year) * 100) if len(returns) > 1 else 0
+    sharpe   = float(np.mean(returns) / np.std(returns) * np.sqrt(periods_per_year)) if np.std(returns) > 0 else 0
 
     peak     = np.maximum.accumulate(equity)
     dd       = (equity - peak) / peak
@@ -504,15 +698,47 @@ def plot_backtest(ticker, df, results):
 # ============================================================
 # Main
 # ============================================================
-def main():
+def main(interval="1d", plot=True):
+    """interval: "1d" (default, today's exact behavior, unchanged) or a
+    non-daily ccxt timeframe string ("1h"/"4h"/...) for timeframe testing
+    (2026-07-27) -- fetches via data_loader.fetch_intraday() instead of the
+    daily load_all_assets(), and restricts to BAR_AGNOSTIC_STRATEGIES (see
+    that constant's comment for why MLForecast/TradePlanner are excluded).
+    plot=False skips the blocking plt.show() per ticker -- useful when
+    comparing several intervals back to back rather than reviewing one
+    interactively."""
+    active_strategies = (STRATEGIES if interval == "1d"
+                          else {k: v for k, v in STRATEGIES.items() if k in BAR_AGNOSTIC_STRATEGIES})
+    periods_per_year = PERIODS_PER_YEAR.get(interval, 365)
+    quantile_refit_every = QUANTILE_STRATEGY_CONFIG.get(interval, {}).get("refit_every", 1)
+
     print("=" * 65)
     print("BACKTESTING ENGINE")
-    print(f"Strategies: {', '.join(STRATEGIES.keys())}")
+    print(f"Interval: {interval}")
+    print(f"Strategies: {', '.join(active_strategies.keys())}")
+    if interval != "1d":
+        skipped = [k for k in STRATEGIES if k not in active_strategies]
+        if skipped:
+            print(f"Skipped (daily-tuned internals, not audited for non-daily bars): {', '.join(skipped)}")
     print(f"Commission: {COMMISSION*100:.2f}%  Slippage: {SLIPPAGE*100:.2f}%")
     print(f"Initial Capital: ${INITIAL_CAP:,.0f}")
     print("=" * 65)
 
-    assets_data = load_all_assets(period_days=LOOKBACK_DAYS)
+    if interval == "1d":
+        assets_data = load_all_assets(period_days=LOOKBACK_DAYS)
+    else:
+        print(f"\nFETCHING INTRADAY MARKET DATA  ({interval}, Hyperliquid / ccxt)")
+        symbols = SYMBOLS or COMMON_SYMBOLS
+        assets_data = {}
+        for name, symbol in symbols.items():
+            df = fetch_intraday(symbol, interval=interval)
+            if df is not None and len(df) >= 60:
+                assets_data[name] = df
+                print(f"  ✓ {name:<10} {symbol:<18} {len(df):>5} bars  close={format_price(df['close'].iloc[-1])}")
+            else:
+                print(f"  ✗ {name:<10} {symbol:<18} insufficient bars — skipped")
+        print(f"\n  Loaded {len(assets_data)} / {len(symbols)} assets.\n")
+
     all_summary = []
 
     for ticker, df in assets_data.items():
@@ -529,10 +755,15 @@ def main():
 
         try:
             results = {}
-            for name, strat_fn in STRATEGIES.items():
-                signals = strat_fn(df, ticker) if name in ("MLForecast", "TradePlanner") else strat_fn(df)
+            for name, strat_fn in active_strategies.items():
+                if name in ("MLForecast", "TradePlanner"):
+                    signals = strat_fn(df, ticker)
+                elif name == "Quantile" and interval != "1d":
+                    signals = strat_fn(df, refit_every=quantile_refit_every)
+                else:
+                    signals = strat_fn(df)
                 equity, trades = backtest(df, signals)
-                metrics = calc_metrics(equity, df)
+                metrics = calc_metrics(equity, df, periods_per_year=periods_per_year)
                 tstats  = trade_stats(trades)
 
                 results[name] = (equity, trades, metrics, tstats)
@@ -558,7 +789,8 @@ def main():
                 "BuyHold%": f"{bh:+.1f}",
             })
 
-            plot_backtest(ticker, df, results)
+            if plot:
+                plot_backtest(ticker, df, results)
 
         except Exception as e:
             print(f"  Error: {e}")

@@ -41,6 +41,13 @@ code anywhere in this suite.
 import os
 import numpy as np
 import pandas as pd
+import matplotlib
+matplotlib.use("Agg")   # this script saves charts to disk, never shows an
+                         # interactive window -- it's meant to be run
+                         # repeatedly/unattended, and a blocking plt.show()
+                         # would hang that
+import matplotlib.pyplot as plt
+from matplotlib.gridspec import GridSpec
 from datetime import datetime
 from importlib import import_module as _im
 import warnings
@@ -52,15 +59,34 @@ _r17 = _im("17_trade_planner")
 generate_plan = _r17.generate_plan
 HORIZON_DAYS = _r17.HORIZON_DAYS
 
+try:
+    _r28 = _im("28_pairs_trading")
+    get_cached_live_pairs_signals = _r28.get_cached_live_pairs_signals
+    ENTRY_Z_PAIRS = _r28.ENTRY_Z
+    EXIT_Z_PAIRS = _r28.EXIT_Z
+    PAIRS_AVAILABLE = True
+except Exception:
+    PAIRS_AVAILABLE = False
+
 SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH  = os.path.join(SUITE_DIR, "predictions_log.csv")
 LOG_COLS  = ["date", "ticker", "ml_signal", "ml_confidence", "close_at_call",
              "plan_direction", "next_close", "realized_return", "ml_correct",
-             "bayes_signal", "bayes_confidence", "bayes_correct"]
+             "bayes_signal", "bayes_confidence", "bayes_correct",
+             "quantile_signal", "quantile_correct",
+             "max_psi", "drift_flag"]   # PSI drift monitoring (2026-07-23, see
+                                          # 25_ml_forecast_signal.py::check_feature_drift) --
+                                          # the only place in the repo that logs any drift
+                                          # signal at all; still just the model's OUTPUT
+                                          # (a summary statistic), not raw feature values
 
 TRADE_LOG_PATH = os.path.join(SUITE_DIR, "trade_outcomes_log.csv")
 TRADE_LOG_COLS = ["ticker", "entry_date", "direction", "entry_price", "sl1", "sl2", "tp1", "tp2",
-                   "status", "exit_date", "exit_price", "return_pct", "days_held"]
+                   "status", "exit_date", "exit_price", "return_pct", "days_held",
+                   "regime", "crisis_pilot"]
+
+LIVE_LOG_PATH       = os.path.join(SUITE_DIR, "live_orders_log.csv")   # written by Script 30
+LIVE_PERF_PLOT_PATH = os.path.join(SUITE_DIR, "reports", "live_performance.png")
 
 
 # ============================================================
@@ -81,13 +107,20 @@ def fetch_live_price(symbol):
         return None
 
 
+def _load_csv_log(path, cols=None):
+    """Shared load pattern behind every CSV log this script owns
+    (predictions/trade/pairs/live) -- read if present, else an empty
+    frame (typed by `cols` when the caller expects specific columns)."""
+    if os.path.exists(path):
+        return pd.read_csv(path)
+    return pd.DataFrame(columns=cols) if cols is not None else pd.DataFrame()
+
+
 # ============================================================
 # Prediction Log
 # ============================================================
 def _load_log():
-    if os.path.exists(LOG_PATH):
-        return pd.read_csv(LOG_PATH)
-    return pd.DataFrame(columns=LOG_COLS)
+    return _load_csv_log(LOG_PATH, LOG_COLS)
 
 
 def grade_pending(log_df, assets_data):
@@ -98,6 +131,8 @@ def grade_pending(log_df, assets_data):
         return log_df
     if "bayes_correct" not in log_df.columns:
         log_df["bayes_correct"] = np.nan
+    if "quantile_correct" not in log_df.columns:
+        log_df["quantile_correct"] = np.nan
     pending = log_df["realized_return"].isna()
     for idx in log_df[pending].index:
         row = log_df.loc[idx]
@@ -127,6 +162,13 @@ def grade_pending(log_df, assets_data):
         elif bayes_signal == "SHORT":
             log_df.loc[idx, "bayes_correct"] = ret < 0
         # else: no Bayesian-detection signal was logged for this call -- leave NaN
+
+        quantile_signal = row.get("quantile_signal")
+        if quantile_signal == "LONG":
+            log_df.loc[idx, "quantile_correct"] = ret > 0
+        elif quantile_signal == "SHORT":
+            log_df.loc[idx, "quantile_correct"] = ret < 0
+        # else: this call didn't come from the quantile-extreme branch -- leave NaN
     return log_df
 
 
@@ -150,6 +192,9 @@ def append_todays_calls(log_df, plans_with_date):
             "bayes_signal": bd["signal"] if bd else np.nan,
             "bayes_confidence": bd["confidence"] if bd else np.nan,
             "bayes_correct": np.nan,
+            "quantile_signal": plan["direction"] if plan.get("quantile_signal") else np.nan,
+            "quantile_correct": np.nan,
+            "max_psi": ml.get("max_psi", np.nan), "drift_flag": ml.get("drift_flag", False),
         })
     if new_rows:
         log_df = pd.concat([log_df, pd.DataFrame(new_rows)], ignore_index=True)
@@ -160,9 +205,7 @@ def append_todays_calls(log_df, plans_with_date):
 # Full SL/TP Paper Trade Log
 # ============================================================
 def _load_trade_log():
-    if os.path.exists(TRADE_LOG_PATH):
-        return pd.read_csv(TRADE_LOG_PATH)
-    return pd.DataFrame(columns=TRADE_LOG_COLS)
+    return _load_csv_log(TRADE_LOG_PATH, TRADE_LOG_COLS)
 
 
 def log_new_trades(trade_log, plans_with_date):
@@ -180,6 +223,7 @@ def log_new_trades(trade_log, plans_with_date):
             "entry_price": plan["entry"], "sl1": plan["sl1"], "sl2": plan["sl2"],
             "tp1": plan["tp1"], "tp2": plan["tp2"], "status": "OPEN",
             "exit_date": np.nan, "exit_price": np.nan, "return_pct": np.nan, "days_held": np.nan,
+            "regime": plan.get("regime"), "crisis_pilot": plan.get("crisis_pilot", False),
         })
     if new_rows:
         trade_log = pd.concat([trade_log, pd.DataFrame(new_rows)], ignore_index=True)
@@ -259,6 +303,104 @@ def resolve_open_trades(trade_log, assets_data, max_hold_days=HORIZON_DAYS):
 
 
 # ============================================================
+# Pairs Trading Paper Log (Script 28) — same paper-trade-lifecycle
+# pattern as trade_outcomes_log.csv above, but for a market-neutral
+# two-leg spread position instead of a single-asset directional one.
+# Not wired into Script 30 -- nothing here places or sizes a real
+# order. Structurally different from Script 17's trades (two
+# correlated legs, a hedge ratio that can drift, no live SL/TP), so it
+# gets its own log rather than being forced into TRADE_LOG_COLS.
+# ============================================================
+PAIRS_LOG_PATH = os.path.join(SUITE_DIR, "pairs_outcomes_log.csv")
+PAIRS_LOG_COLS = ["pair", "ticker_a", "ticker_b", "entry_date", "direction",
+                   "entry_z", "alpha", "beta", "window", "pvalue",
+                   "status", "exit_date", "exit_z", "return_pct", "days_held"]
+PAIRS_MAX_HOLD_MULTIPLE = 4   # timeout at window * this many days if EXIT_Z is never reached
+
+
+def _load_pairs_log() -> pd.DataFrame:
+    return _load_csv_log(PAIRS_LOG_PATH, PAIRS_LOG_COLS)
+
+
+def log_new_pairs_trades(pairs_log, live_pairs_signals, assets_data):
+    """Opens a new OPEN paper row for each screened pair with an
+    actionable signal that doesn't already have an OPEN row -- same
+    dedup-by-key pattern as log_new_trades, keyed on the pair name
+    rather than (ticker, date) since a pairs position can span many
+    days before its window-scaled timeout."""
+    existing_open_pairs = (set(pairs_log.loc[pairs_log["status"] == "OPEN", "pair"])
+                            if not pairs_log.empty else set())
+    new_rows = []
+    for sig in live_pairs_signals:
+        if sig["signal"] == "FLAT" or sig["pair"] in existing_open_pairs:
+            continue
+        ta = sig["ticker_a"]
+        bar_date = assets_data[ta].index[-1] if ta in assets_data else pd.Timestamp.now()
+        new_rows.append({
+            "pair": sig["pair"], "ticker_a": sig["ticker_a"], "ticker_b": sig["ticker_b"],
+            "entry_date": str(pd.Timestamp(bar_date).date()), "direction": sig["signal"],
+            "entry_z": sig["z_today"], "alpha": sig["alpha"], "beta": sig["beta"],
+            "window": sig["window"], "pvalue": sig["pvalue"], "status": "OPEN",
+            "exit_date": np.nan, "exit_z": np.nan, "return_pct": np.nan, "days_held": np.nan,
+        })
+    if new_rows:
+        pairs_log = pd.concat([pairs_log, pd.DataFrame(new_rows)], ignore_index=True)
+    return pairs_log
+
+
+def resolve_open_pairs_trades(pairs_log, assets_data, max_hold_multiple=PAIRS_MAX_HOLD_MULTIPLE):
+    """
+    Walks forward through OPEN pairs positions using the alpha/beta/
+    window FROZEN at entry (not re-estimated) -- re-estimating the
+    hedge ratio after entry would silently change what position is
+    being held and isn't something Script 28's own backtest does
+    either. Exits on |z| < EXIT_Z (mean-reversion realized) or after
+    window * max_hold_multiple days (the spread never reverted in a
+    plausible multiple of its own estimated cycle -- treat as a
+    failed/decoupled call rather than holding indefinitely).
+    """
+    if not PAIRS_AVAILABLE or pairs_log.empty:
+        return pairs_log
+    open_mask = pairs_log["status"] == "OPEN"
+    for idx in pairs_log[open_mask].index:
+        row = pairs_log.loc[idx]
+        ta, tb = row["ticker_a"], row["ticker_b"]
+        if ta not in assets_data or tb not in assets_data:
+            continue
+        dfa, dfb = assets_data[ta], assets_data[tb]
+        common_idx = dfa.index.intersection(dfb.index)
+        entry_date = pd.Timestamp(row["entry_date"])
+        if len(common_idx) < 10 or common_idx.max() <= entry_date:
+            continue   # no new bars since entry yet
+
+        alpha, beta, window = float(row["alpha"]), float(row["beta"]), int(row["window"])
+        pa = np.log(dfa.loc[common_idx, "close"].values)
+        pb = np.log(dfb.loc[common_idx, "close"].values)
+        spread = pd.Series(pa - (alpha + beta * pb), index=common_idx)
+        roll_mean = spread.rolling(window).mean()
+        roll_std = spread.rolling(window).std().replace(0, np.nan)
+        z = (spread - roll_mean) / roll_std
+
+        direction = 1 if row["direction"] == "LONG_SPREAD" else -1
+        entry_spread = spread.asof(entry_date)
+        after = common_idx[common_idx > entry_date]
+        for dt in after:
+            days_held = (dt - entry_date).days
+            zt = z.loc[dt]
+            exit_now, reason = False, None
+            if np.isfinite(zt) and abs(zt) < EXIT_Z_PAIRS:
+                exit_now, reason = True, "EXIT_Z"
+            elif days_held >= window * max_hold_multiple:
+                exit_now, reason = True, "TIMEOUT"
+            if exit_now:
+                return_pct = direction * (spread.loc[dt] - entry_spread)   # spread units
+                pairs_log.loc[idx, ["status", "exit_date", "exit_z", "return_pct", "days_held"]] = \
+                    [reason, str(dt.date()), zt, return_pct, days_held]
+                break
+    return pairs_log
+
+
+# ============================================================
 # Live Snapshot vs Trade Plan
 # ============================================================
 def snapshot_status(plan, live_price):
@@ -277,6 +419,98 @@ def snapshot_status(plan, live_price):
         if px <= plan["tp2"]: return "TP2 HIT (full target)"
         if px <= plan["tp1"]: return "TP1 HIT"
         return "ON TRACK" if px <= plan["entry"] else "OPEN (above entry)"
+
+
+# ============================================================
+# Live Trading Performance (Script 30's live_orders_log.csv -- real
+# money only. Separate from the paper-trade/prediction tracking above,
+# which is simulated). This is the report to check "how are we
+# actually doing" and "what needs fixing" -- everything else in this
+# suite is signal generation or paper simulation, nothing else reads
+# real fills back into a performance summary.
+# ============================================================
+def _load_live_log():
+    return _load_csv_log(LIVE_LOG_PATH)
+
+
+def summarize_live_performance(live_log):
+    """Win rate / P&L / per-ticker breakdown from Script 30's real fills,
+    plus counts of anything that needs attention (UNPROTECTED positions,
+    entry errors, still-open positions). Returns None if there's no live
+    trading history yet."""
+    if live_log.empty or "mode" not in live_log.columns:
+        return None
+    live = live_log[live_log["mode"] == "LIVE"].copy()
+    if live.empty or "closed" not in live.columns:
+        return None
+
+    live["closed"] = live["closed"].fillna(False).astype(bool)
+    closed = live[live["closed"]].copy()
+    if len(closed):
+        closed["realized_pnl"] = closed["realized_pnl"].astype(float)
+    # TP_FAILED included: a real, SL-protected position with no profit target
+    # attached is still an open position -- omitting it here would make it
+    # invisible to this report even while it's live on Hyperliquid.
+    open_positions = live[live["status"].isin(["PLACED", "SL_ONLY", "TP_FAILED"]) & (~live["closed"])]
+    unprotected = live[live["status"] == "UNPROTECTED"]
+    errors = live[live["status"] == "ERROR"]
+
+    summary = {
+        "n_closed": len(closed), "n_open": len(open_positions),
+        "n_unprotected": len(unprotected), "n_errors": len(errors),
+    }
+    if len(closed):
+        wins = closed["realized_pnl"] > 0
+        summary["win_rate"]   = float(wins.mean())
+        summary["total_pnl"]  = float(closed["realized_pnl"].sum())
+        summary["avg_pnl"]    = float(closed["realized_pnl"].mean())
+        summary["best"]       = closed.loc[closed["realized_pnl"].idxmax()]
+        summary["worst"]      = closed.loc[closed["realized_pnl"].idxmin()]
+        summary["per_ticker"] = (closed.groupby("ticker")["realized_pnl"]
+                                  .agg(trades="count", total_pnl="sum", avg_pnl="mean")
+                                  .sort_values("total_pnl"))
+
+    return summary, closed, open_positions, unprotected, errors
+
+
+def plot_live_performance(closed):
+    """Equity curve + drawdown + per-ticker P&L, saved to disk (see the
+    matplotlib.use('Agg') note at the top of this file -- never a
+    blocking plt.show(), this needs to survive an unattended run)."""
+    if closed.empty:
+        return
+    plt.style.use("seaborn-v0_8-darkgrid")
+    closed = closed.sort_values("exit_time")
+    cum_pnl = closed["realized_pnl"].cumsum()
+    drawdown = cum_pnl - cum_pnl.cummax()
+
+    fig = plt.figure(figsize=(14, 8))
+    gs = GridSpec(2, 2, figure=fig, hspace=0.35, wspace=0.28)
+
+    ax0 = fig.add_subplot(gs[0, :])
+    ax0.plot(range(len(cum_pnl)), cum_pnl.values, lw=1.8, color="steelblue")
+    ax0.axhline(0, color="gray", lw=1, ls="--")
+    ax0.set_title("Live Trading — Cumulative Realized P&L ($)", fontsize=11)
+    ax0.set_xlabel("Closed trade #")
+    ax0.grid(alpha=0.3)
+
+    ax1 = fig.add_subplot(gs[1, 0])
+    ax1.fill_between(range(len(drawdown)), drawdown.values, 0, color="crimson", alpha=0.4)
+    ax1.set_title("Drawdown ($)", fontsize=10)
+    ax1.grid(alpha=0.3)
+
+    ax2 = fig.add_subplot(gs[1, 1])
+    per_ticker = closed.groupby("ticker")["realized_pnl"].sum().sort_values()
+    colors = ["crimson" if v < 0 else "seagreen" for v in per_ticker.values]
+    ax2.barh(per_ticker.index, per_ticker.values, color=colors, alpha=0.85)
+    ax2.set_title("P&L by Ticker ($)", fontsize=10)
+    ax2.grid(axis="x", alpha=0.3)
+
+    fig.suptitle("Live Trading Performance", fontsize=13, fontweight="bold")
+    plt.tight_layout()
+    os.makedirs(os.path.dirname(LIVE_PERF_PLOT_PATH), exist_ok=True)
+    plt.savefig(LIVE_PERF_PLOT_PATH, dpi=120)
+    plt.close(fig)
 
 
 # ============================================================
@@ -308,6 +542,12 @@ def main():
         print(f"  Running Bayes-detect signal hit rate: {bayes_hit_rate:.1%}  "
               f"({int(bayes_graded['bayes_correct'].astype(bool).sum())}/{len(bayes_graded)} graded calls)")
 
+    quantile_graded = log_df.dropna(subset=["quantile_correct"]) if not log_df.empty else log_df
+    if len(quantile_graded):
+        quantile_hit_rate = quantile_graded["quantile_correct"].astype(bool).mean()
+        print(f"  Running Quantile mean-reversion signal hit rate: {quantile_hit_rate:.1%}  "
+              f"({int(quantile_graded['quantile_correct'].astype(bool).sum())}/{len(quantile_graded)} graded calls)")
+
     trade_log = _load_trade_log()
     print("\n  Resolving open paper trades against realized daily High/Low...")
     trade_log = resolve_open_trades(trade_log, assets_data)
@@ -321,6 +561,62 @@ def main():
               f"avg return={avg_return:+.2%}")
     else:
         print("  No resolved paper trades yet -- run this again after SL/TP has time to hit.")
+
+    if len(resolved) and "crisis_pilot" in resolved.columns:
+        pilot_resolved = resolved[resolved["crisis_pilot"].fillna(False).astype(bool)]
+        if len(pilot_resolved):
+            pilot_wins = pilot_resolved["status"].isin(["TP1_HIT", "TP2_HIT"])
+            pilot_avg_return = pilot_resolved["return_pct"].astype(float).mean()
+            print(f"  Crisis-regime pilot (H-inf-only, paper trades): "
+                  f"win rate={pilot_wins.mean():.1%} "
+                  f"({int(pilot_wins.sum())}/{len(pilot_resolved)} resolved)  "
+                  f"avg return={pilot_avg_return:+.2%}  "
+                  f"-- review before flipping LIVE_EXECUTE_CRISIS_PILOT in Script 30")
+        else:
+            print("  Crisis-regime pilot: no resolved paper trades yet.")
+
+    pairs_log = _load_pairs_log()
+    if PAIRS_AVAILABLE:
+        print("\n  Resolving open pairs-trading paper positions...")
+        pairs_log = resolve_open_pairs_trades(pairs_log, assets_data)
+        pairs_resolved = pairs_log[pairs_log["status"] != "OPEN"] if not pairs_log.empty else pairs_log
+        if len(pairs_resolved):
+            pairs_wins = pairs_resolved["return_pct"].astype(float) > 0
+            print(f"  Pairs-trading pilot (paper trades, not in Script 30): "
+                  f"win rate={pairs_wins.mean():.1%} "
+                  f"({int(pairs_wins.sum())}/{len(pairs_resolved)} resolved)  "
+                  f"avg return={pairs_resolved['return_pct'].astype(float).mean():+.4f} spread units "
+                  f"-- paper-track only until reviewed")
+        else:
+            print("  Pairs-trading pilot: no resolved paper trades yet.")
+
+    print("\n" + "=" * 70)
+    print("  LIVE TRADING PERFORMANCE (real orders only -- Script 30)")
+    print("=" * 70)
+    live_result = summarize_live_performance(_load_live_log())
+    if live_result is None:
+        print("  No live trades yet -- nothing to report until Script 30 runs with --live.")
+    else:
+        live_summary, live_closed, live_open, live_unprotected, live_errors = live_result
+        if live_summary["n_closed"]:
+            print(f"  Closed trades: {live_summary['n_closed']}  win rate={live_summary['win_rate']:.1%}  "
+                  f"total P&L=${live_summary['total_pnl']:+,.2f}  avg P&L=${live_summary['avg_pnl']:+,.2f}")
+            print(f"  Best:  {live_summary['best']['ticker']}  ${live_summary['best']['realized_pnl']:+,.2f}")
+            print(f"  Worst: {live_summary['worst']['ticker']}  ${live_summary['worst']['realized_pnl']:+,.2f}")
+            print("\n  Per-ticker:")
+            print(live_summary["per_ticker"].to_string())
+            plot_live_performance(live_closed)
+            print(f"\n  Chart saved to {LIVE_PERF_PLOT_PATH}")
+        else:
+            print("  No closed live trades yet -- positions are still open or none have been placed.")
+        if live_summary["n_open"]:
+            print(f"\n  Currently open live positions: {live_summary['n_open']} "
+                  f"({', '.join(live_open['ticker'].tolist())})")
+        if live_summary["n_unprotected"]:
+            print(f"\n  !! {live_summary['n_unprotected']} UNPROTECTED row(s) in live_orders_log.csv "
+                  f"-- check Hyperliquid directly, these may have no live stop-loss.")
+        if live_summary["n_errors"]:
+            print(f"  {live_summary['n_errors']} ERROR row(s) logged -- entries that failed to place.")
 
     print("\n  Building today's trade plan + fetching live prices...")
     rows, plans_with_date = [], []
@@ -355,6 +651,25 @@ def main():
     trade_log = log_new_trades(trade_log, plans_with_date)
     trade_log.to_csv(TRADE_LOG_PATH, index=False)
     print(f"  Paper trades logged to {TRADE_LOG_PATH} for SL/TP resolution on future runs.")
+
+    if PAIRS_AVAILABLE:
+        print("\n  Screening pairs-trading universe (Script 28, FFT-estimated windows)...")
+        try:
+            live_pairs_signals = get_cached_live_pairs_signals(assets_data)
+        except Exception as e:
+            print(f"  Pairs screen error -- {e}")
+            live_pairs_signals = []
+        actionable_pairs = [s for s in live_pairs_signals if s["signal"] != "FLAT"]
+        if actionable_pairs:
+            print(f"  {len(actionable_pairs)} actionable pair signal(s): " +
+                  ", ".join(f"{s['pair']} {s['signal']} (z={s['z_today']:+.2f})"
+                            for s in actionable_pairs))
+        else:
+            print("  No actionable pair signals today.")
+        pairs_log = log_new_pairs_trades(pairs_log, live_pairs_signals, assets_data)
+        pairs_log.to_csv(PAIRS_LOG_PATH, index=False)
+        print(f"  Pairs paper trades logged to {PAIRS_LOG_PATH} -- not sent to Script 30.")
+
     print("\nLive accuracy check complete.")
 
 

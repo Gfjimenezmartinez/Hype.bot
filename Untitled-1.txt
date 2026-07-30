@@ -1,0 +1,73 @@
+data_loader.py (Hyperliquid/ccxt OHLCV)
+        │
+        ▼
+17_trade_planner.py :: generate_plan()   ← THE decision core, called live
+   ├─ regime gate ........... 15_regime_detection (HMM)
+   ├─ volatility ............ GARCH (arch) or rolling std
+   ├─ forecast .............. 26 walk-forward-selected model → 20 Kalman/MRAC → ARIMA → hist-mean
+   │                          (2026-07-28: ranked by directional HitRate, not RMSE; kept only if
+   │                           it beats a 50% CHANCE baseline via bootstrap CI, not "beat the
+   │                           runner-up" -- a magnitude-close/direction-wrong model no longer wins
+   │                           over a direction-right/magnitude-off one)
+   ├─ quantile levels ....... own scipy.stats fit (t/laplace/logistic/norm, or Script 1's richer
+   │                          8-distribution AIC/BIC fit when they agree) for SL/TP/support-resistance
+   ├─ quantile-extreme signal  quantile_extreme_signal() -- mean-reversion regime (regime_id==1)
+   │                          direction call: THIS bar's realized return vs. the return-distribution's
+   │                          10th/90th percentile (fixed 2026-07-28: was comparing price against a
+   │                          price level built FROM that same price -- circular, almost never fired;
+   │                          now return-vs-return-quantile, dimensionally sound), trend-vetoed.
+   │                          Auto-picks its OWN best interval per ticker (1h/4h/1d, 16_backtesting.py
+   │                          get_cached_quantile_timeframe, 24h-cached walk-forward Sharpe sweep) --
+   │                          cold-start sweeps budget-capped at 3 NEW tickers/cycle so a cache-cold
+   │                          universe can't block a live --loop cycle for 15-20+ minutes.
+   ├─ trend confirmation .... 10/30-bar Butterworth low-pass crossover (own detect_trend())
+   ├─ Monte Carlo + EVT ..... 10,000-path Gaussian-GBM SL2 bound, now ALSO combined (2026-07-28) with
+   │                          an EVT/GPD Peaks-Over-Threshold fit (2_extreme_value_analysis.py) on
+   │                          rolling 21-bar cumulative returns -- Gaussian GBM alone understates
+   │                          crypto's fat left tail; sl2 = most-defensible-of-{MC, GPD, ATR-multiple}.
+   │                          NOTE: sl2 is diagnostic/display only, doesn't drive the real order (sl1 does).
+   ├─ ML confirmation ....... 25_ml_forecast_signal: logistic vs MLP vs HistGradientBoostingClassifier
+   │                          (2026-07-28, 3-way now -- tree-based candidate, held-out accuracy picks
+   │                          winner per-ticker, own timeframe auto-selected + budget-capped same as
+   │                          quantile above), bounded conviction modulator
+   ├─ Bayesian confirmation . 43_bayesian_detection_chernoff, bounded conviction modulator
+   ├─ leverage .............. regime/vol/conviction heuristic × 21_optimal_control tanh-modulator
+   │                          (LQR/RSLQR/H-inf walk-forward Sharpe-selected per regime per ticker,
+   │                          own timeframe budget-capped same as above;
+   │                          Crisis-regime H-inf pilot now ALSO gated on gain-margin floor, not Sharpe alone;
+   │                          "projective" controller built + verified, excluded from live selection -- inert for this plant)
+   └─ portfolio risk ........ 18_copula_risk: empirical tail-dependence blended w/ t-copula (less noisy) +
+                              amplified if current returns look like a historical correlation-breakdown/crisis day
+                              → gross-exposure/concentration cut
+        │
+        ▼
+27_momentum_screener.py :: explosion/exhaustion scores   ← SEPARATE signal path, own strategy
+   ├─ percentile-ranked composite: volume-surge, price-accel, squeeze-breakout, funding-fuel (LONG)
+   │                              / band-extension, RSI, deceleration, crowded-funding, fading-vol (SHORT)
+   ├─ dual-timeframe confirm (15m day + 4h swing, both must clear score≥65)
+   └─ trend veto (2026-07-28): LONG requires trend≠BEARISH, SHORT requires trend≠BULLISH -- same
+                              incident class/fix as the quantile-extreme trend veto above (caught
+                              live: KAITO/LIT/AAVE/BNB were all shorted as "exhausted" while still
+                              genuinely bullish-trending)
+        │
+        ▼
+30_live_executor.py :: run_once()   ← only script that can send real orders (--enable-momentum folds
+│                                      the momentum path above into the SAME wallet/book)
+   ├─ imports generate_plan + apply_portfolio_risk_adjustments straight from 17
+   ├─ momentum plans get position_pct/shares/leverage stamped on BEFORE apply_portfolio_risk_adjustments
+   │  (2026-07-28 fix -- they never had these keys before, crashed with KeyError every cycle momentum
+   │   had an actionable candidate, silently blocking ALL new entries, meanrevert included)
+   ├─ sizes against REAL Hyperliquid equity (broker.get_equity())
+   ├─ entry price anchored to a fresh live mid (broker.get_live_mids(), 1 bulk call/cycle) + tightened
+   │  toward the real order book (broker.get_best_bid_ask()) when better than the flat tolerance band
+   ├─ sends GTC bracket (entry + reduce-only SL) atomically, attaches TP1/TP2 once filled
+   └─ logs to live_orders_log.csv; reconciles fills every --loop cycle
+
+54_scalp_trader.py   ← NEW (2026-07-28), standalone bot/wallet/log, own $20/scalp $100-cap bucket
+   ├─ same quantile_extreme_signal() as above, on fast bars (default 5m), trend-vetoed
+   ├─ deliberately skips the Crisis-regime HMM gate (unaudited at 5m resolution)
+   └─ bounded max-hold (default 20min) -- force-closes a filled scalp that hasn't resolved via SL/TP,
+      a mechanism no other bot in this suite has
+
+dashboard/app.py :: Open positions table -- now reads log columns via .get(), not [] (2026-07-28 fix;
+                    a profile's log predating a schema change used to crash this page outright)

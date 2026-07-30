@@ -1,0 +1,5 @@
+{
+    "comments": "Copy this file to config.scout.json and fill in a SEPARATE Hyperliquid wallet's secret key/account -- this is Scout's (new_listing_sniper.py) own dedicated wallet, deliberately distinct from config.json/config.aggressive.json/config.conservative.json, so its bounded speculative bucket never shares capital or a wallet with the systematic bots. Same format as config.json.example: secret_key is 0x + 64 hex chars (66 characters total); if using an Agent/API Wallet, account_address must be the main account's address, not the agent wallet's own address. Never reuse another profile's secret_key here.",
+    "secret_key": "",
+    "account_address": ""
+}

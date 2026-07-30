@@ -161,11 +161,33 @@ def compute_features(name: str, df: pd.DataFrame, ticker: dict) -> dict:
     if not np.isfinite(cv):
         cv = 0.0
 
+    # Trend direction (2026-07-28) -- reuses roc_slow (already computed
+    # above for `accel`, no extra fetch/dependency) as a cheap directional
+    # read, deliberately NOT folded into exhaustion_score/explosion_score
+    # themselves (those stay pure "how extended/explosive" metrics; a
+    # caller decides whether to act on a score against the prevailing
+    # trend, same separation 17_trade_planner.py's detect_trend() +
+    # quantile_extreme_signal() already keep). Exists because the
+    # exhaustion score alone has no way to distinguish "genuinely
+    # overbought, about to reverse" from "still early in a real uptrend" --
+    # caught for real: KAITO/LIT/AAVE/BNB were all shorted as "exhausted"
+    # while trend was actually still bullish, all four kept running, same
+    # class of incident that got 17_trade_planner.py's own quantile branch
+    # a trend veto back on 2026-07-24 (see its own comment). A deadband
+    # (not a bare sign check) avoids flip-flopping on roc_slow noise near
+    # zero the way a strict >0/<0 split would.
+    if roc_slow > 0.005:
+        trend = "BULLISH"
+    elif roc_slow < -0.005:
+        trend = "BEARISH"
+    else:
+        trend = "NEUTRAL"
+
     return {
         "name": name, "price": float(close.iloc[-1]), "chg_24h": chg_24h,
         "vol_z": vol_z, "accel": accel, "z_ext": z_ext, "rsi": rsi,
         "bb_pctile": bb_pctile, "squeeze_breakout": was_squeezed and breakout,
-        "funding": funding, "oi_usd": oi_usd, "cv": cv,
+        "funding": funding, "oi_usd": oi_usd, "cv": cv, "trend": trend,
     }
 
 

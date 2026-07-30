@@ -61,6 +61,26 @@ from sklearn.metrics import mean_squared_error, r2_score
 
 from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
 
+from importlib import import_module as _im
+try:
+    _r15 = _im("15_regime_detection")
+    detect_regime = _r15.detect_regime
+    REGIME_AVAILABLE = True
+except Exception:
+    REGIME_AVAILABLE = False
+try:
+    _r20 = _im("20_adaptive_forecast")
+    adaptive_forecast = _r20.adaptive_forecast
+    ADAPTIVE_AVAILABLE = True
+except Exception:
+    ADAPTIVE_AVAILABLE = False
+try:
+    _r17 = _im("17_trade_planner")
+    bayes_posterior = _r17.bayes_posterior
+    BAYES_AVAILABLE = True
+except Exception:
+    BAYES_AVAILABLE = False
+
 PLOT_STYLE   = "seaborn-v0_8-darkgrid"
 TRAIN_FRAC   = 0.70
 N_CV_SPLITS  = 5
@@ -89,6 +109,30 @@ LASSO_LAMBDA_GRID = [10.0, 3.0, 1.0, 0.3, 0.1, 0.03, 0.01, 0.003, 0.001, 3e-4, 1
 SQUEEZE_VOL_WINDOW = 20
 SQUEEZE_WINDOW     = 60
 FUNDING_EXTREME_WINDOW = 60
+
+# Causal ensemble features (regime state, Bayesian posterior, adaptive/Kalman
+# forecast) -- see add_causal_ensemble_features() docstring for why these
+# three specifically (not momentum screener or copula concentration) and why
+# the refit-every-N-bars-with-forward-fill cadence, not a per-bar refit, is
+# required for this to be lookahead-safe AND tractable. Mirrors 16_
+# backtesting.py's TRADE_PLANNER_CONFIG/TRADE_PLANNER_MAX_REFITS_PER_TICKER
+# pattern (same reasoning: HMM refits are the expensive part, cap the total
+# refit COUNT per ticker rather than using a fixed cadence that blows up on
+# long histories).
+ENSEMBLE_MIN_HISTORY   = 120   # detect_regime/adaptive_forecast/bayes_posterior
+                                # all want a reasonable amount of history before
+                                # their first checkpoint (bayes_posterior's own
+                                # floor is 60; regime detection degrades to a
+                                # fixed Mean-Revert fallback below 60 internally
+                                # too -- 120 gives all three real room before the
+                                # first refit rather than starting right at
+                                # either one's own minimum).
+ENSEMBLE_REFIT_EVERY   = 5     # floor cadence, same as TRADE_PLANNER_CONFIG's
+                                # own daily-bar refit_every
+ENSEMBLE_MAX_REFITS_PER_TICKER = 40   # same cap Script 16 uses for the trade
+                                # planner walk-forward loop -- keeps a long
+                                # history's total refit count bounded instead
+                                # of scaling linearly with row count
 
 
 # ============================================================
@@ -123,7 +167,116 @@ def add_features(df: pd.DataFrame) -> pd.DataFrame:
     if "funding_rate" in df.columns:
         df["funding_extreme"] = df["funding_rate"].abs().rolling(FUNDING_EXTREME_WINDOW).rank(pct=True)
 
+    ensemble = add_causal_ensemble_features(df)
+    for col in ensemble.columns:
+        df[col] = ensemble[col]
+
     return df.dropna()
+
+
+def add_causal_ensemble_features(df, min_history=ENSEMBLE_MIN_HISTORY,
+                                  refit_every=ENSEMBLE_REFIT_EVERY,
+                                  max_refits=ENSEMBLE_MAX_REFITS_PER_TICKER):
+    """
+    Regime state (Script 15), Bayesian posterior (17_trade_planner.bayes_
+    posterior), and adaptive/Kalman forecast (Script 20) as ML features --
+    the three techniques found to be cheap, self-contained (single-ticker df
+    in, refit fresh every call), and genuinely causal to recompute on a
+    TRUNCATED window. Deliberately excludes: the momentum screener (Script
+    27, no historical archive exists anywhere in the repo -- it's a live
+    cross-sectional scan, not reconstructable at a past bar) and copula
+    concentration risk (Script 18, needs the whole portfolio's history at
+    once, a portfolio-level not per-ticker feature). Also excludes the LQR/
+    optimal-control controller (Script 21): its underlying gains are causal
+    too, but WHICH controller method wins is cached per-ticker for 24h and
+    reused regardless of history (21_optimal_control.py's
+    _get_or_refresh_controller_cache) -- unsafe to use directly as a
+    historical feature.
+
+    CRITICAL SAFETY NOTE: detect_regime() fits an HMM/KMeans on the WHOLE
+    dataframe it's handed and returns the LAST row's state -- calling it
+    once on the full df and treating the internal per-row states array as a
+    historical label series would leak future information into every row
+    (the model saw rows past any given training example during fitting).
+    The only causal way to get a per-row historical value is to refit
+    repeatedly on a GROWING window ending at each checkpoint, exactly
+    mirroring 16_backtesting.py's strat_trade_planner loop shape
+    (`window = df.iloc[:i+1]`, refit every `refit_every` bars, forward-fill
+    between checkpoints, refit count capped by `max_refits` so a long
+    history doesn't blow up runtime). The same discipline is applied here
+    to the Bayesian detector and adaptive-forecast, even though both are
+    individually cheap enough to refit more often -- consistency matters
+    more than shaving compute on the cheaper two.
+
+    Returns a DataFrame (same index as `df`) with columns: regime_trend,
+    regime_meanrevert, regime_crisis (one-hot), bayes_p_up, bayes_confidence,
+    adaptive_fc_total. All-NaN (safely dropped by add_features()'s final
+    dropna()) for rows before `min_history`.
+    """
+    n = len(df)
+    cols = {
+        "regime_trend": np.full(n, np.nan), "regime_meanrevert": np.full(n, np.nan),
+        "regime_crisis": np.full(n, np.nan), "bayes_p_up": np.full(n, np.nan),
+        "bayes_confidence": np.full(n, np.nan), "adaptive_fc_total": np.full(n, np.nan),
+    }
+    if n < min_history:
+        return pd.DataFrame(cols, index=df.index)
+
+    regime_vals = (np.nan, np.nan, np.nan)
+    bayes_vals = (np.nan, np.nan)
+    adaptive_val = np.nan
+    checkpoints_done = 0
+
+    for i in range(min_history, n):
+        # Checkpoint bars are an ABSOLUTE, fixed set (min_history, min_history +
+        # refit_every, min_history + 2*refit_every, ...), capped at max_refits
+        # checkpoints total -- deliberately NOT scaled by len(df) (span // max_
+        # refits, as 16_backtesting.py's own version does). That relative
+        # scaling is fine for a backtest that always processes one fixed-length
+        # series once, but this function must also be safe to call on a
+        # TRUNCATED df (that's the whole causal-safety point) -- if the cadence
+        # depended on the current call's total length, the same historical bar
+        # would get a different (and increasingly stale, the longer the future
+        # tail) feature value depending on how much MORE data exists beyond it,
+        # which is itself a lookahead leak even though no future data VALUES
+        # are read. An absolute cadence makes every bar's value depend only on
+        # data up to and including that bar, regardless of what comes after.
+        if (i - min_history) % refit_every == 0 and checkpoints_done < max_refits:
+            checkpoints_done += 1
+            window = df.iloc[:i + 1]   # growing window through bar i only -- no lookahead
+
+            if REGIME_AVAILABLE:
+                try:
+                    regime_id, _, _ = detect_regime(window)
+                    regime_vals = (1.0 if regime_id == 0 else 0.0,
+                                   1.0 if regime_id == 1 else 0.0,
+                                   1.0 if regime_id == 2 else 0.0)
+                except Exception:
+                    pass
+
+            if BAYES_AVAILABLE:
+                w_returns = window["log_return"].dropna()
+                if len(w_returns) >= 60:
+                    try:
+                        br = bayes_posterior(w_returns)
+                        bayes_vals = (br["p_up"], br["confidence"])
+                    except Exception:
+                        pass
+
+            if ADAPTIVE_AVAILABLE:
+                try:
+                    result = adaptive_forecast(window, horizon=5)
+                    last_price = float(window["close"].iloc[-1])
+                    fc_rets = np.diff(np.log(np.concatenate([[last_price], result["fc_prices"]])))
+                    adaptive_val = float(np.sum(fc_rets))
+                except Exception:
+                    pass
+
+        cols["regime_trend"][i], cols["regime_meanrevert"][i], cols["regime_crisis"][i] = regime_vals
+        cols["bayes_p_up"][i], cols["bayes_confidence"][i] = bayes_vals
+        cols["adaptive_fc_total"][i] = adaptive_val
+
+    return pd.DataFrame(cols, index=df.index)
 
 
 def _rsi(price: pd.Series, period=14) -> pd.Series:
@@ -147,7 +300,9 @@ def build_dataset(df):
     feat = add_features(df)
     feat_cols = [c for c in feat.columns
                  if "lag" in c or c in ("vol_20", "rsi", "vol_ratio", "roll_q",
-                                         "bb_pctile", "funding_rate", "funding_extreme")]
+                                         "bb_pctile", "funding_rate", "funding_extreme",
+                                         "regime_trend", "regime_meanrevert", "regime_crisis",
+                                         "bayes_p_up", "bayes_confidence", "adaptive_fc_total")]
     X = feat[feat_cols].copy()
     y = feat["log_return"].shift(-1).rename("target")
     data = pd.concat([X, y], axis=1).dropna()

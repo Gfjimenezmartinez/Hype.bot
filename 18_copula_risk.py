@@ -257,6 +257,30 @@ def get_concentration_adjustment(assets_data, positions):
     Called by trade planner to adjust position sizes.
     positions: list of (ticker, direction, weight_pct)
     Returns: risk_multiplier, pair_risks_dict
+
+    Two pieces of this file were computed nowhere except its own main()
+    dashboard until now (2026-07-21 dead-code audit) -- both wired in here:
+
+    1. fit_t_copula()'s analytical lambda_tail blended 50/50 into the
+       empirical lower_td estimate. The empirical rank-counting estimator
+       is noisy at q=10% with the ~200-365 day histories typical here
+       (~20-36 "tail" observations per pair) -- the parametric t-copula
+       estimate was already being fit for the dashboard and smooths that
+       noise out, but was never used to stabilize the live score.
+    2. correlation_breakdown()'s crisis-vs-normal split, checked against
+       whether the portfolio's OWN recent trailing return already looks
+       like a historical "crisis day" for this universe (same threshold
+       correlation_breakdown() uses internally). If so, the unconditional
+       tail-dependence estimate above understates the real risk --
+       correlations historically spike further exactly when concentrated
+       positions become most dangerous -- so the risk multiplier is scaled
+       up by how much correlation has historically spiked in such
+       stretches for this specific asset set, rather than left flat.
+
+    Both fall back silently to the prior (empirical-only, no crisis
+    amplification) behavior if either fit fails -- this is a risk
+    ADJUSTMENT, not a hard gate, so a fit failure shouldn't block a trade
+    plan that was working before this change.
     """
     names   = list(assets_data.keys())
     min_len = min(len(df) for df in assets_data.values())
@@ -266,8 +290,29 @@ def get_concentration_adjustment(assets_data, positions):
     ])
     mat = mat[np.isfinite(mat).all(axis=1)]
 
-    lower_td, _, _ = tail_dependence_matrix(mat, names)
-    return concentration_score(positions, lower_td, names)
+    lower_td, _, U = tail_dependence_matrix(mat, names)
+
+    try:
+        _, _, t_lambda = fit_t_copula(U)
+        lower_td = (lower_td + t_lambda) / 2
+    except Exception:
+        pass
+
+    crisis_amplification = 1.0
+    try:
+        corr_normal, corr_crisis, breakdown = correlation_breakdown(mat, names)
+        port_r = mat.mean(axis=1)
+        threshold = np.percentile(port_r, TAIL_THRESHOLD * 100)
+        recent_r = float(np.mean(port_r[-5:]))
+        if recent_r <= threshold:
+            avg_breakdown = float(np.mean(breakdown[np.triu_indices(len(names), k=1)]))
+            crisis_amplification = 1.0 + max(avg_breakdown, 0.0)
+    except Exception:
+        pass
+
+    risk_mult, pair_risks = concentration_score(positions, lower_td, names)
+    risk_mult = round(min(risk_mult * crisis_amplification, 3.0), 2)
+    return risk_mult, pair_risks
 
 
 # ============================================================

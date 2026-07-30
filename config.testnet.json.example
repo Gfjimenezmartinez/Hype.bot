@@ -1,0 +1,5 @@
+{
+    "comments": "Copy this file to config.testnet.json and fill in a Hyperliquid TESTNET secret key/account -- get a testnet wallet and faucet USDC from Hyperliquid's own testnet app (app.hyperliquid-testnet.xyz), not your mainnet account. Same format as config.json.example: secret_key is 0x + 64 hex chars (66 characters total); if using an Agent/API Wallet, account_address must be the main testnet account's address, not the agent wallet's own address. Never reuse a mainnet secret_key here or a testnet one in config.json.",
+    "secret_key": "",
+    "account_address": ""
+}

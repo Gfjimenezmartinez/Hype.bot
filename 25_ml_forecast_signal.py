@@ -28,7 +28,6 @@ than re-deriving any of it.
 """
 
 import os
-import json
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -39,14 +38,18 @@ warnings.filterwarnings("ignore")
 from sklearn.model_selection import TimeSeriesSplit
 
 from data_loader import (load_all_assets, LOOKBACK_DAYS, format_price,
-                          fetch_intraday, fetch_funding_history, attach_funding, CACHE_DIR)
+                          fetch_intraday, fetch_funding_history, attach_funding, CACHE_DIR,
+                          get_or_refresh_cache, load_json_cache)
 
 _r23 = _im("23_ml_alpha_model")
 _r24 = _im("24_classification_signals")
 chronological_split          = _r23.chronological_split
 build_classification_dataset = _r24.build_classification_dataset
 fit_logistic                 = _r24.fit_logistic
+fit_mlp                      = _r24.fit_mlp
+fit_hgb                      = _r24.fit_hgb
 confidence_threshold_curve   = _r24.confidence_threshold_curve
+permutation_test_accuracy    = _r24.permutation_test_accuracy
 
 PLOT_STYLE = "seaborn-v0_8-darkgrid"
 DEFAULT_CONF_THRESHOLD = 0.60   # fallback only -- used when calibration can't run
@@ -61,6 +64,178 @@ MIN_CV_COVERAGE = 0.15   # crypto tickers vary widely in how often the model is
                           # clear at least 15% of CV validation folds before its
                           # accuracy is trusted enough to select it.
 MIN_ROWS = 120
+PERM_TEST_MIN_N = 15    # min confident held-out test points before a permutation
+                         # p-value is even attempted -- same small-n concern
+                         # MIN_CV_COVERAGE guards against for threshold selection
+PERM_TEST_ALPHA = 0.10   # signal is suppressed to FLAT unless its held-out
+                          # confident accuracy beats this many chance-level trials
+
+PSI_SIGNIFICANT = 0.25   # standard PSI interpretation: <0.1 no significant shift,
+                          # 0.1-0.25 moderate, >=0.25 significant -- reused as a
+                          # FLOOR only (see calibrate_drift_flags below), not as
+                          # the live threshold -- confirmed empirically
+                          # (2026-07-23) that this textbook cutoff is USELESS
+                          # here: a 54-asset scan showed every single ticker's
+                          # max_psi in the 4.8-12.0 range, 20-40x this threshold,
+                          # because several features (bayes_p_up, adaptive_fc_total,
+                          # bayes_confidence) are Bayesian-posterior/accumulator
+                          # state variables that move together across the WHOLE
+                          # correlated crypto universe (confirmed against a
+                          # ticker-by-ticker breakdown -- BTC/ETH and the broader
+                          # altcoin complex all shifted the same way the same day),
+                          # not per-ticker anomalies an absolute cutoff can catch.
+PSI_BUCKETS = 10         # deciles of the EXPECTED (train) sample
+PSI_DRIFT_TOP_PCT = 0.10   # flag the top 10% most-drifted tickers THIS cycle,
+                            # relative to the live universe, instead of an
+                            # absolute cutoff -- see calibrate_drift_flags()
+PSI_MIN_UNIVERSE_FOR_CALIBRATION = 10   # below this many tickers in a cycle,
+                                          # a percentile isn't meaningful --
+                                          # leave drift_flag at its per-ticker
+                                          # absolute-floor value instead
+
+
+# ============================================================
+# PSI drift monitoring (2026-07-23) -- get_ml_signal() refits from
+# scratch on a ROLLING 365-day window every single call (confirmed: no
+# cached/persisted model anywhere in this file), so the classic PSI
+# framing ("does live input look like what a frozen model was trained
+# on") doesn't map directly here -- there's no frozen model to drift
+# away from. What DOES map directly: chronological_split() already
+# splits every call's window into X_tr (fits the validation models) and
+# X_te (this function's own docstring already frames it as "numbers the
+# live model hasn't seen" -- an implicit assumption that X_te is drawn
+# from a distribution X_tr actually represents). PSI(X_tr, X_te),
+# computed fresh inside the SAME call using the split already computed,
+# directly tests that assumption -- no new persisted baseline needed.
+# If it's high, recent_test_acc itself was measured under different
+# conditions than what it's being used to justify trusting today.
+# ============================================================
+def compute_psi(expected, actual, buckets=PSI_BUCKETS):
+    """
+    Standard Population Stability Index between two 1-D samples.
+    Buckets by EXPECTED's own quantile edges (deciles by default) so
+    each expected-bucket starts with ~equal weight, then checks how
+    ACTUAL's mass redistributes across those same edges.
+    PSI = sum[(actual_pct - expected_pct) * ln(actual_pct / expected_pct)]
+
+    INTERIOR edges are computed from a Tukey/IQR-fenced ("core") slice of
+    `expected`, not the raw sample. A PERCENTILE trim (e.g. 2nd-98th) was
+    tried first and confirmed empirically (2026-07-23, BTC's bayes_p_up)
+    to NOT work: with only 170 training rows and a single extreme low
+    outlier (0.119 vs. a tight cluster in [0.39, 0.61]), quantile(expected,
+    0.02) landed almost exactly ON that one outlier value -- the "trim"
+    excluded nothing because the outlier itself defined the trim boundary.
+    Tukey fences (Q1 - 1.5*IQR to Q3 + 1.5*IQR) don't have this failure
+    mode: the fence is defined by the middle 50% of the data, which a
+    single extreme point can't shift, so it reliably excludes true
+    outliers regardless of how small the sample is. Verified on the same
+    BTC data: Tukey fences correctly dropped 0.119/0.306/0.606 while the
+    percentile trim kept all of them. The outer histogram edges stay
+    -inf/+inf below, so no expected/actual value is ever excluded from the
+    histogram, only the outlier-sensitive interior boundary POSITIONS are
+    made robust.
+
+    BUCKET COUNT is adapted down from `buckets` to the smaller of
+    (expected's, actual's) number of DISTINCT values -- a feature that's
+    naturally "sticky" over a stretch (e.g. a slow-moving Bayesian
+    posterior repeating the same handful of values for many consecutive
+    days) can occupy at most as many buckets as it has distinct values;
+    forcing more buckets than that guarantees structurally-empty buckets
+    and inflates PSI regardless of whether the underlying distribution
+    actually moved.
+    """
+    expected = np.asarray(expected, dtype=float)
+    actual = np.asarray(actual, dtype=float)
+    expected = expected[np.isfinite(expected)]
+    actual = actual[np.isfinite(actual)]
+    if len(expected) < buckets or len(actual) == 0:
+        return float("nan")
+
+    q1, q3 = np.quantile(expected, [0.25, 0.75])
+    iqr = q3 - q1
+    if iqr > 0:
+        lo, hi = q1 - 1.5 * iqr, q3 + 1.5 * iqr
+        core = expected[(expected >= lo) & (expected <= hi)]
+    else:
+        core = expected   # zero IQR (>=50% of values tied) -- fencing is meaningless, use the raw sample
+    if len(core) < buckets:
+        core = expected   # fencing left too little to define deciles from -- fall back to the raw sample
+
+    eff_buckets = int(max(2, min(buckets, len(np.unique(core)), len(np.unique(actual)))))
+
+    edges = np.quantile(core, np.linspace(0, 1, eff_buckets + 1))
+    edges[0], edges[-1] = -np.inf, np.inf   # catch any actual values outside expected's observed range
+    edges = np.unique(edges)   # degenerate (constant) features collapse duplicate quantiles
+    if len(edges) < 3:
+        return 0.0   # feature has ~no spread in the training sample -- nothing to compare
+
+    eps = 1e-6   # avoids log(0)/div-by-0 on an empty bucket, same style as this
+                  # file's other small-epsilon guards
+    exp_counts, _ = np.histogram(expected, bins=edges)
+    act_counts, _ = np.histogram(actual, bins=edges)
+    exp_pct = exp_counts / max(exp_counts.sum(), 1) + eps
+    act_pct = act_counts / max(act_counts.sum(), 1) + eps
+
+    return float(np.sum((act_pct - exp_pct) * np.log(act_pct / exp_pct)))
+
+
+def check_feature_drift(X_tr, X_te, feat_cols, buckets=PSI_BUCKETS):
+    """Per-feature PSI between this call's own train/test split. Returns
+    {"feature_psi": {col: psi}, "max_psi": float, "max_psi_feature": str,
+    "drift_flag": bool}. NaN PSI values (e.g. a feature with no spread)
+    are excluded from the max -- can't call something "the worst drift"
+    when it couldn't be measured."""
+    feature_psi = {}
+    for col in feat_cols:
+        if col not in X_tr.columns or col not in X_te.columns:
+            continue
+        feature_psi[col] = compute_psi(X_tr[col].values, X_te[col].values, buckets=buckets)
+
+    scored = {k: v for k, v in feature_psi.items() if v == v}   # drop NaN
+    if scored:
+        max_psi_feature = max(scored, key=scored.get)
+        max_psi = scored[max_psi_feature]
+    else:
+        max_psi_feature, max_psi = None, float("nan")
+
+    return {"feature_psi": feature_psi, "max_psi": max_psi, "max_psi_feature": max_psi_feature,
+            "drift_flag": bool(max_psi == max_psi and max_psi >= PSI_SIGNIFICANT)}
+
+
+def calibrate_drift_flags(ml_results, top_pct=PSI_DRIFT_TOP_PCT,
+                           min_universe=PSI_MIN_UNIVERSE_FOR_CALIBRATION):
+    """
+    Recompute drift_flag across a WHOLE CYCLE's worth of get_ml_signal()
+    results (one per ticker), in place, replacing the absolute
+    PSI_SIGNIFICANT-only flag each result shipped with.
+
+    Confirmed empirically (2026-07-23) that an absolute PSI cutoff can't
+    discriminate here -- see PSI_SIGNIFICANT's comment. What DOES carry
+    information is each ticker's max_psi RELATIVE TO ITS PEERS this same
+    cycle: if the whole universe just moved together (a real, correlated
+    market-wide shift), that's not something a single ticker's drift_flag
+    should treat as an anomaly; if one ticker stands out well above the
+    rest, that's a per-ticker signal worth flagging. Flags the top
+    `top_pct` of this cycle's cross-sectional max_psi distribution, AND
+    requires max_psi >= PSI_SIGNIFICANT as a floor -- so if the whole
+    universe ever genuinely calms down (all max_psi well under 0.25),
+    the top decile of an already-quiet distribution doesn't get flagged
+    just for being relatively worse than equally-quiet peers.
+
+    ml_results: dict or list of get_ml_signal()-shaped dicts, mutated in place.
+    Below `min_universe` tickers, a percentile isn't meaningful -- results
+    are left with whatever drift_flag check_feature_drift() already set.
+    """
+    values = ml_results.values() if isinstance(ml_results, dict) else ml_results
+    psi_vals = [r["max_psi"] for r in values if r.get("max_psi") == r.get("max_psi")]
+    if len(psi_vals) < min_universe:
+        return ml_results
+
+    cutoff = np.quantile(psi_vals, 1 - top_pct)
+    for r in values:
+        psi = r.get("max_psi")
+        r["drift_flag"] = bool(psi == psi and psi >= cutoff and psi >= PSI_SIGNIFICANT)
+    return ml_results
 
 
 # ============================================================
@@ -133,20 +308,63 @@ def get_ml_signal(df, conf_threshold=None):
     X, y, feat_cols = build_classification_dataset(df)
     if len(X) < MIN_ROWS:
         return {"signal": "FLAT", "proba_up": 0.5, "confidence": 0.0,
-                "recent_test_acc": np.nan, "recent_coverage": 0.0, "top_features": [],
-                "conf_threshold": DEFAULT_CONF_THRESHOLD}
+                "recent_test_acc": np.nan, "recent_coverage": 0.0,
+                "perm_p_value": np.nan, "perm_significant": False, "top_features": [],
+                "conf_threshold": DEFAULT_CONF_THRESHOLD, "model_used": None,
+                "feature_psi": {}, "max_psi": np.nan, "max_psi_feature": None, "drift_flag": False}
 
     X_tr, X_te, y_tr, y_te = chronological_split(X, y)
+    drift = check_feature_drift(X_tr, X_te, feat_cols)
 
     if conf_threshold is None:
         conf_threshold = calibrate_conf_threshold(X_tr, y_tr)
 
-    clf_val = fit_logistic(X_tr, y_tr)
-    coverage, accuracy = confidence_threshold_curve(clf_val, X_te, y_te, thresholds=[conf_threshold])
-    recent_coverage = float(coverage[0])
-    recent_test_acc = float(accuracy[0])   # NaN if nothing crossed the threshold
+    # Fit logistic, MLP, AND a gradient-boosted-tree candidate (2026-07-28,
+    # HistGradientBoostingClassifier -- see 24_classification_signals.py's
+    # fit_hgb) on the same train split and let held-out accuracy decide
+    # which one actually earns the live call -- same "prove it, don't
+    # assume it" standard as everything else added this session (LTR,
+    # integral_trend, projective control). Not a bigger ensemble, just
+    # letting evidence pick between candidates, same spirit as this
+    # module's own docstring re: staying a "simple model."
+    def _fit_and_score(fit_fn):
+        clf = fit_fn(X_tr, y_tr)
+        coverage, accuracy = confidence_threshold_curve(clf, X_te, y_te, thresholds=[conf_threshold])
+        return clf, float(coverage[0]), float(accuracy[0])
 
-    clf_live = fit_logistic(X, y)
+    candidates = {"logistic": fit_logistic, "mlp": fit_mlp, "hgb": fit_hgb}
+    scored = {name: _fit_and_score(fit_fn) for name, fit_fn in candidates.items()}
+
+    # NaN (nothing crossed the confidence threshold on the held-out split)
+    # loses to any real number -- can't validate what was never gradeable.
+    # Ties broken by dict insertion order (logistic, mlp, hgb) via max()'s
+    # stable first-wins-on-tie behavior -- same tie-break direction the
+    # original 2-way `acc_logistic >= acc_mlp` comparison already had.
+    def _acc_key(name):
+        acc = scored[name][2]
+        return acc if not np.isnan(acc) else -np.inf
+
+    model_used = max(scored, key=_acc_key)
+    clf_val, recent_coverage, recent_test_acc = scored[model_used]   # recent_test_acc stays NaN if nothing crossed the threshold
+
+    # Permutation test: is recent_test_acc actually distinguishable from
+    # chance, or just a lucky point estimate over a modest held-out
+    # sample? Same confident subset the accuracy above was computed on.
+    up_idx_val = list(clf_val.classes_).index(1)
+    proba_te = clf_val.predict_proba(X_te)[:, up_idx_val]
+    y_te_v = y_te.values
+    confident_te = (proba_te >= conf_threshold) | (proba_te <= 1 - conf_threshold)
+    n_confident_te = int(confident_te.sum())
+    perm_p_value = float("nan")
+    perm_significant = False
+    if n_confident_te >= PERM_TEST_MIN_N:
+        y_true_conf = y_te_v[confident_te]
+        y_pred_conf = np.where(proba_te[confident_te] >= 0.5, 1, -1)
+        _, perm_p_value = permutation_test_accuracy(y_true_conf, y_pred_conf)
+        perm_significant = perm_p_value <= PERM_TEST_ALPHA
+
+    fit_live_fn = candidates[model_used]
+    clf_live = fit_live_fn(X, y)
     # X.iloc[[-1]] is NOT today -- build_classification_dataset dropna's off
     # the most recent date (its target, tomorrow's return, doesn't exist yet),
     # so the last surviving row is yesterday, whose "next-day" outcome is
@@ -165,14 +383,34 @@ def get_ml_signal(df, conf_threshold=None):
         signal = "FLAT"
     confidence = abs(proba_up - 0.5) * 2
 
-    coef = clf_live.named_steps["logreg"].coef_.flatten()
-    top_idx = np.argsort(np.abs(coef))[::-1][:3]
-    top_features = [feat_cols[i] for i in top_idx]
+    # Held-out validation couldn't tell this ticker's confident calls apart
+    # from chance (either too few confident test points, or a permutation
+    # p-value above PERM_TEST_ALPHA) -- suppress the live call rather than
+    # act on an accuracy number that doesn't survive resampling.
+    if signal != "FLAT" and not perm_significant:
+        signal = "FLAT"
+        confidence = 0.0
+
+    # Per-feature coefficients only mean something for logistic's linear
+    # decision boundary -- MLPClassifier's/HistGradientBoostingClassifier's
+    # weights aren't directly comparable feature-by-feature the same way,
+    # so top_features is only populated when logistic actually won the
+    # comparison above (unchanged behavior for the mlp case, same now for hgb).
+    if model_used == "logistic":
+        coef = clf_live.named_steps["logreg"].coef_.flatten()
+        top_idx = np.argsort(np.abs(coef))[::-1][:3]
+        top_features = [feat_cols[i] for i in top_idx]
+    else:
+        top_features = []
 
     return {
         "signal": signal, "proba_up": proba_up, "confidence": confidence,
         "recent_test_acc": recent_test_acc, "recent_coverage": recent_coverage,
+        "perm_p_value": perm_p_value, "perm_significant": perm_significant,
         "top_features": top_features, "conf_threshold": conf_threshold,
+        "model_used": model_used,
+        "feature_psi": drift["feature_psi"], "max_psi": drift["max_psi"],
+        "max_psi_feature": drift["max_psi_feature"], "drift_flag": drift["drift_flag"],
     }
 
 
@@ -270,41 +508,37 @@ TIMEFRAME_CACHE_PATH = os.path.join(CACHE_DIR, "ml_best_timeframe.json")
 TIMEFRAME_CACHE_TTL_HOURS = 24.0
 
 
-def _load_timeframe_cache() -> dict:
-    if not os.path.exists(TIMEFRAME_CACHE_PATH):
-        return {}
-    try:
-        with open(TIMEFRAME_CACHE_PATH) as f:
-            return json.load(f)
-    except Exception:
-        return {}
-
-
-def _save_timeframe_cache(cache: dict):
-    try:
-        with open(TIMEFRAME_CACHE_PATH, "w") as f:
-            json.dump(cache, f)
-    except Exception:
-        pass   # best-effort -- worst case, every call re-sweeps instead of caching
-
-
 def get_cached_best_timeframe(symbol: str, ttl_hours: float = TIMEFRAME_CACHE_TTL_HOURS) -> str:
     """
     Cached wrapper around select_best_timeframe(). Falls back to "1d" if no
     candidate clears the eligibility bar (see select_best_timeframe) --
     daily bars are the suite's original, most-tested default.
     """
-    cache = _load_timeframe_cache()
-    entry = cache.get(symbol)
-    now = pd.Timestamp.now().timestamp()
-    if entry and (now - entry.get("ts", 0)) / 3600 < ttl_hours:
-        return entry["interval"]
+    def _compute():
+        best, _ = select_best_timeframe(symbol)
+        return best or "1d"
+    return get_or_refresh_cache(TIMEFRAME_CACHE_PATH, ttl_hours, _compute, key=symbol)
 
-    best, _ = select_best_timeframe(symbol)
-    interval = best or "1d"
-    cache[symbol] = {"interval": interval, "ts": now}
-    _save_timeframe_cache(cache)
-    return interval
+
+def is_ml_timeframe_cached(symbol: str, ttl_hours: float = TIMEFRAME_CACHE_TTL_HOURS) -> bool:
+    """True if get_cached_best_timeframe(symbol) would return instantly
+    (a fresh cache hit) rather than trigger select_best_timeframe()'s full
+    3-interval sweep -- 3 fresh fetches + 3 full get_ml_signal fits
+    (RandomizedSearchCV + a 2000-iteration permutation test EACH). Mirrors
+    16_backtesting.py's is_quantile_timeframe_cached(), same reason:
+    30_live_executor.py uses this to bound how many NEW (cache-miss)
+    sweeps run per --loop cycle across the whole per-ticker meanrevert
+    loop (2026-07-28 -- confirmed this is comparable-or-worse cost than
+    the quantile-timeframe sweep that motivated the original budget cap).
+    Never raises -- a corrupt/missing cache file just means "not cached."""
+    try:
+        cache = load_json_cache(TIMEFRAME_CACHE_PATH)
+        entry = cache.get(symbol)
+        if not entry:
+            return False
+        return (pd.Timestamp.now().timestamp() - entry.get("ts", 0)) / 3600 < ttl_hours
+    except Exception:
+        return False
 
 
 def get_best_ml_signal(symbol: str, ticker_df=None):

@@ -15,8 +15,10 @@ set instead.
 """
 
 import os
+import sys
 import time
 import math
+import json
 import hashlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import numpy as np
@@ -26,10 +28,76 @@ warnings.filterwarnings("ignore")
 
 import ccxt
 
+# Windows' default console codepage (cp1252) can't encode the Unicode
+# symbols (checkmarks, em-dashes, box-drawing) used in print statements
+# throughout this suite -- without this, an error message trying to
+# print e.g. a checkmark crashes with UnicodeEncodeError and masks
+# whatever the ACTUAL error was. Every script imports this module first,
+# so fixing stdout/stderr encoding here covers the whole suite. Wrapped
+# in try/except since reconfigure() can fail on some redirected streams
+# (e.g. certain CI/pipe setups) -- not worth hard-failing over.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+
 # ── Cache directory (same folder as this file) ─────────────────
 _DIR      = os.path.dirname(os.path.abspath(__file__))
 CACHE_DIR = os.path.join(_DIR, ".cache")
 os.makedirs(CACHE_DIR, exist_ok=True)
+
+
+# ============================================================
+# Generic JSON TTL Cache -- shared by every "which X won walk-forward
+# validation, re-check at most once per ttl_hours" cache in this suite
+# (Script 21's controller selection, Script 25's timeframe selection,
+# Script 26's model selection, Script 28's pairs screen). These all had
+# the same load-check-recompute-save shape independently copy-pasted
+# once per script; centralized here since every script already imports
+# this module for CACHE_DIR anyway.
+# ============================================================
+def load_json_cache(path: str) -> dict:
+    """Best-effort JSON cache load -- returns {} on missing/corrupt file."""
+    if not os.path.exists(path):
+        return {}
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def save_json_cache(path: str, cache: dict):
+    """Best-effort JSON cache save -- worst case, a later call just gets
+    a miss and recomputes instead of failing outright."""
+    try:
+        with open(path, "w") as f:
+            json.dump(cache, f)
+    except Exception:
+        pass
+
+
+def get_or_refresh_cache(path: str, ttl_hours: float, compute_fn, key: str = None):
+    """
+    Generic TTL-cached compute. `key=None` treats the whole file as one
+    entry (e.g. Script 28's universe-wide pairs screen); otherwise
+    `cache[key]` is a per-item entry (e.g. per-ticker). Calls
+    `compute_fn()` and caches its return value at most once per
+    ttl_hours per key; every other call within that window returns the
+    cached value without invoking `compute_fn`.
+    """
+    cache = load_json_cache(path)
+    now = pd.Timestamp.now().timestamp()
+    entry = cache if key is None else cache.get(key)
+    if entry and (now - entry.get("ts", 0)) / 3600 < ttl_hours:
+        return entry["value"]
+
+    value = compute_fn()
+    new_entry = {"ts": now, "value": value}
+    cache = new_entry if key is None else {**cache, key: new_entry}
+    save_json_cache(path, cache)
+    return value
 
 # ============================================================
 # CONFIG
@@ -39,6 +107,10 @@ LOOKBACK_DAYS = 365
 N_GAINERS     = 5
 N_VOLUME      = 5
 MIN_QUOTE_VOL = 1_000_000   # filter out illiquid/dead perp markets
+ALL_LIQUID_UNIVERSE = True  # scan every perp clearing MIN_QUOTE_VOL (~58 of
+                             # 232 markets), not just today's top gainers/volume.
+                             # Set False to fall back to the narrower N_GAINERS +
+                             # N_VOLUME selection.
 _QUIET        = False
 
 # Well-known majors — used to resolve --tickers overrides even when a
@@ -73,21 +145,30 @@ DISPLAY_NAMES = {
     "SUI":   "Sui",
 }
 
-def format_price(price: float) -> str:
+def price_decimals(price: float) -> int:
     """
-    Format a price with enough decimals to stay meaningful for sub-$1
-    crypto assets — e.g. $0.02166 (PROMPT) rather than rounding to $0.02.
-    Majors like BTC/ETH stay at the usual 2 decimals; sub-$1 tokens get
-    enough decimals for ~4 significant figures (capped at 8).
+    Decimal places needed to keep a price meaningful for sub-$1 crypto
+    assets -- e.g. 5 decimals for $0.02166 (PROMPT) rather than rounding
+    to $0.02. Majors like BTC/ETH stay at the usual 2 decimals; sub-$1
+    tokens get enough decimals for ~4 significant figures (capped at 8).
+
+    A plain int (not a formatted string) so it can round an actual float
+    used downstream -- e.g. Script 17's entry/SL/TP levels, not just a
+    printed display. A fixed round(x, 2) on a sub-cent token like CHIP
+    ($0.0316) collapses entry AND stop-loss to the same $0.03, putting
+    the real stop at the entry price -- every fill then trips the stop
+    on the very next tick.
     """
     ap = abs(price)
-    if ap == 0:
-        decimals = 2
-    elif ap >= 1:
-        decimals = 2
-    else:
-        decimals = min(int(-math.floor(math.log10(ap) + 1e-12)) + 3, 8)
-    return f"${price:,.{decimals}f}"
+    if ap == 0 or ap >= 1:
+        return 2
+    return min(int(-math.floor(math.log10(ap) + 1e-12)) + 3, 8)
+
+
+def format_price(price: float) -> str:
+    """Format a price with enough decimals to stay meaningful for sub-$1
+    crypto assets -- see price_decimals()."""
+    return f"${price:,.{price_decimals(price)}f}"
 
 
 _exchange = None
@@ -99,6 +180,26 @@ def _get_exchange():
         _exchange = ccxt.hyperliquid()
         _exchange.load_markets()
     return _exchange
+
+
+def _fetch_with_retry(fn, *args, max_retries=4, base_delay=3.0, **kwargs):
+    """Retry a ccxt call with exponential backoff on ccxt.NetworkError
+    (covers RateLimitExceeded/DDoSProtection/RequestTimeout/
+    ExchangeNotAvailable -- all subclasses in ccxt's hierarchy). Without
+    this, a single transient 429 permanently drops that ticker's data for
+    the rest of the 12h cache window and every script that calls
+    load_all_assets() in the meantime silently runs one ticker short --
+    observed happening in practice during a full run.py pass across ~37
+    scripts' worth of sequential fetches."""
+    last_exc = None
+    for attempt in range(1, max_retries + 1):
+        try:
+            return fn(*args, **kwargs)
+        except ccxt.NetworkError as e:
+            last_exc = e
+            if attempt < max_retries:
+                time.sleep(base_delay * attempt)
+    raise last_exc
 
 
 # ============================================================
@@ -182,19 +283,29 @@ def get_all_tickers(ttl: float = 90.0) -> dict:
     # without having to enumerate (and keep re-discovering) every prefix.
     swap_symbols = [s for s, m in ex.markets.items()
                     if m.get("swap") and "-" not in s.split("/")[0]]
-    tickers = ex.fetch_tickers(swap_symbols)
+    tickers = _fetch_with_retry(ex.fetch_tickers, swap_symbols)
     _ticker_cache["data"] = tickers
     _ticker_cache["ts"] = now
     return tickers
 
 
 def get_top_universe(n_gainers: int = N_GAINERS, n_volume: int = N_VOLUME,
-                      min_quote_vol: float = MIN_QUOTE_VOL) -> dict:
+                      min_quote_vol: float = MIN_QUOTE_VOL, all_liquid: bool = ALL_LIQUID_UNIVERSE) -> dict:
     """
     Rank Hyperliquid perpetuals by 24h % change (previousClose -> last)
-    and by 24h notional volume (quoteVolume). Returns top n_gainers +
-    top n_volume, deduped and backfilled from the volume ranking to
-    reach n_gainers+n_volume total when there's overlap.
+    and by 24h notional volume (quoteVolume).
+
+    If all_liquid (default, see ALL_LIQUID_UNIVERSE below): returns every
+    perp clearing min_quote_vol -- the full liquid tradeable universe
+    (~58 markets as of this writing out of 232 total; the other ~174
+    don't clear the $1M/24h liquidity bar and are excluded on purpose --
+    thin books mean wide spreads, poor fills, and easier manipulation,
+    not a real opportunity).
+
+    Otherwise: top n_gainers + top n_volume, deduped and backfilled from
+    the volume ranking to reach n_gainers+n_volume total when there's
+    overlap (the original, narrower default).
+
     Returns dict {display_name: exchange_symbol}.
     """
     tickers = get_all_tickers()
@@ -216,6 +327,10 @@ def get_top_universe(n_gainers: int = N_GAINERS, n_volume: int = N_VOLUME,
         raise RuntimeError("No valid Hyperliquid tickers returned — check connectivity.")
 
     df = pd.DataFrame(rows)
+
+    if all_liquid:
+        return {row.symbol.split("/")[0]: row.symbol for row in df.itertuples()}
+
     gainers   = df.sort_values("pct_change", ascending=False)
     by_volume = df.sort_values("quote_volume", ascending=False)
 
@@ -233,12 +348,54 @@ def get_top_universe(n_gainers: int = N_GAINERS, n_volume: int = N_VOLUME,
 # --tickers flag (or a direct assignment) can replace this with a fixed
 # subset; load_all_assets() falls back to this module global whenever it
 # isn't given an explicit symbols dict.
+#
+# LAST_UNIVERSE_CACHE_PATH persists the last successfully-fetched dynamic
+# universe to disk. Confirmed happening in practice, twice, on 2026-07-24
+# during a live --loop run: a transient Hyperliquid 429 at import time
+# used to fall straight back to the 11-name COMMON_SYMBOLS list -- a
+# silent, much narrower universe than intended for the rest of that
+# process's life (import only runs once per process; a 429 that clears
+# 30 seconds later never gets retried). Falling back to YESTERDAY'S REAL
+# universe instead is a far smaller behavior change than falling back to
+# 11 fixed majors, and self-heals the next time the process restarts
+# with the exchange reachable again.
+LAST_UNIVERSE_CACHE_PATH = os.path.join(CACHE_DIR, "last_universe.json")
+
+
+def _save_last_universe(symbols: dict):
+    try:
+        with open(LAST_UNIVERSE_CACHE_PATH, "w") as f:
+            json.dump({"symbols": symbols, "ts": time.time()}, f)
+    except Exception:
+        pass   # best-effort -- a failed cache write shouldn't block startup
+
+
+def _load_last_universe():
+    """Returns (symbols, age_hours) or (None, None) if no cache exists /
+    it's unreadable."""
+    try:
+        with open(LAST_UNIVERSE_CACHE_PATH) as f:
+            saved = json.load(f)
+        age_hours = (time.time() - saved["ts"]) / 3600
+        return saved["symbols"], age_hours
+    except Exception:
+        return None, None
+
+
 try:
     SYMBOLS = get_top_universe()
+    _save_last_universe(SYMBOLS)
 except Exception as e:
-    print(f"[data_loader] Could not fetch live universe at import ({e}) — "
-          f"falling back to common majors.")
-    SYMBOLS = dict(COMMON_SYMBOLS)
+    _cached_symbols, _cache_age_h = _load_last_universe()
+    if _cached_symbols:
+        print(f"[data_loader] Could not fetch live universe at import ({e}) — "
+              f"falling back to the last successfully-fetched universe "
+              f"({len(_cached_symbols)} tickers, {_cache_age_h:.1f}h old).")
+        SYMBOLS = _cached_symbols
+    else:
+        print(f"[data_loader] Could not fetch live universe at import ({e}) — "
+              f"no prior cached universe exists yet, falling back to common majors.")
+        SYMBOLS = dict(COMMON_SYMBOLS)
 
 
 # ============================================================
@@ -268,7 +425,7 @@ def fetch_ohlcv(symbol: str, period_days: int = LOOKBACK_DAYS,
     # ── Fresh download ───────────────────────────────────────
     try:
         ex  = _get_exchange()
-        raw = ex.fetch_ohlcv(symbol, timeframe=TIMEFRAME, limit=period_days + 30)
+        raw = _fetch_with_retry(ex.fetch_ohlcv, symbol, timeframe=TIMEFRAME, limit=period_days + 30)
         if not raw or len(raw) < 30:
             print(f"  ✗ {symbol}: insufficient data")
             return None
@@ -371,7 +528,7 @@ def fetch_intraday(symbol: str, interval: str = "5m",
         if limit is None:
             minutes = _INTERVAL_MINUTES.get(interval, 5)
             limit = min(int(max_days * 24 * 60 / minutes), 5000)
-        raw = ex.fetch_ohlcv(symbol, timeframe=interval, limit=limit)
+        raw = _fetch_with_retry(ex.fetch_ohlcv, symbol, timeframe=interval, limit=limit)
         if not raw or len(raw) < 20:
             return None
 
@@ -390,6 +547,85 @@ def fetch_intraday(symbol: str, interval: str = "5m",
         return df
     except Exception as e:
         print(f"  [intraday] {symbol} {interval}: {e}")
+        return None
+
+
+INTRADAY_FULL_HISTORY_MAX_CALLS = 60   # safety cap; at limit=1000/call for 1h
+                                         # bars, 60 calls = 60,000 bars =~ 6.8yrs
+                                         # -- comfortably covers any Hyperliquid-
+                                         # listed token's full lifetime
+
+
+def fetch_intraday_full_history(symbol: str, interval: str = "1h", use_cache: bool = True,
+                                 since_days_ago: int = 730,
+                                 max_calls: int = INTRADAY_FULL_HISTORY_MAX_CALLS) -> "pd.DataFrame":
+    """
+    Paginated fetch reaching back to a token's ACTUAL first available bar
+    (its real listing date on Hyperliquid) -- unlike fetch_intraday()'s
+    single ex.fetch_ohlcv() call, which is capped at ~5000 bars per
+    request (~208 days for 1h bars) REGARDLESS of how much history the
+    exchange actually has for that symbol. Confirmed empirically
+    (2026-07-23): every ticker older than ~208 days returns the exact
+    same earliest timestamp from fetch_intraday(interval="1h", limit=5000)
+    -- the fetch cap truncating the window, not the token's real listing
+    date -- which made a "first days after listing" dataset impossible to
+    assemble for anything older than ~208 days (HYPE, PENGU, FARTCOIN,
+    TRUMP, etc. all hit this).
+
+    Walks FORWARD via `since`-cursor pagination starting `since_days_ago`
+    in the past (default 730 days -- comfortably before Hyperliquid
+    itself existed as a perps venue), same pagination pattern this file's
+    own fetch_funding_history() already uses (see that function): the
+    exchange naturally returns nothing before a token's real listing, so
+    starting far enough back and walking forward finds the true first bar
+    without needing to already know the listing date in advance.
+
+    Only worth calling when you specifically need FULL history for a
+    ticker (e.g. building a new-listing behavior dataset) -- for routine
+    use, fetch_intraday()'s single-call fetch is cheaper and sufficient.
+    """
+    ckey  = hashlib.md5(f"{symbol}_{interval}_full_intra".encode()).hexdigest()[:10]
+    safe  = symbol.replace("/", "_").replace(":", "_")
+    cpath = os.path.join(CACHE_DIR, f"{safe}_{ckey}.parquet")
+
+    if use_cache and _cache_valid(cpath, max_age_hours=6.0):
+        try:
+            return pd.read_parquet(cpath)
+        except Exception:
+            pass
+
+    try:
+        ex = _get_exchange()
+        since = int((pd.Timestamp.now().timestamp() - since_days_ago * 86400) * 1000)
+        records = []
+        for _ in range(max_calls):
+            batch = _fetch_with_retry(ex.fetch_ohlcv, symbol, timeframe=interval, since=since, limit=1000)
+            if not batch:
+                break
+            records.extend(batch)
+            last_ts = batch[-1][0]
+            if len(batch) < 1000 or last_ts <= since:
+                break   # caught up to "now", or the exchange has nothing more
+            since = last_ts + 1
+
+        if not records:
+            return None
+
+        df = pd.DataFrame(records, columns=["timestamp", "open", "high", "low", "close", "volume"])
+        df["timestamp"] = pd.to_datetime(df["timestamp"], unit="ms")
+        df = df.drop_duplicates(subset="timestamp").set_index("timestamp")
+        df.index.name = "timestamp"
+        df = df[df["close"] > 0].copy()
+
+        df["log_return"]    = np.log(df["close"]).diff()
+        df["simple_return"] = df["close"].pct_change()
+        df["vwap"]          = (df["close"] * df["volume"]).cumsum() / df["volume"].cumsum()
+        df.dropna(subset=["log_return"], inplace=True)
+
+        _try_cache_write(df, cpath)
+        return df
+    except Exception as e:
+        print(f"  [intraday-full] {symbol} {interval}: {e}")
         return None
 
 

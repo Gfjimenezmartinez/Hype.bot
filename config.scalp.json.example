@@ -1,0 +1,5 @@
+{
+    "comments": "Copy this file to config.scalp.json and fill in a SEPARATE Hyperliquid wallet's secret key/account -- this is the scalp bot's (54_scalp_trader.py) own dedicated wallet, deliberately distinct from config.json/config.aggressive.json/config.conservative.json/config.scout.json/config.momentum.json, so its bounded scalp bucket never shares capital or a wallet with any other bot. Same format as config.json.example: secret_key is 0x + 64 hex chars (66 characters total); if using an Agent/API Wallet, account_address must be the main account's address, not the agent wallet's own address. Never reuse another profile's secret_key here.",
+    "secret_key": "",
+    "account_address": ""
+}

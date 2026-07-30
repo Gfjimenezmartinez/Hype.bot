@@ -30,11 +30,12 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
 from scipy import stats
+from scipy.signal import butter, lfilter, lfilter_zi, freqz, group_delay
 import warnings
 warnings.filterwarnings("ignore")
 
 from data_loader import (load_all_assets, LOOKBACK_DAYS, DISPLAY_NAMES,
-                          format_price, SYMBOLS, COMMON_SYMBOLS, load_all_funding)
+                          format_price, price_decimals, SYMBOLS, COMMON_SYMBOLS, load_all_funding)
 
 try:
     from importlib import import_module as _im
@@ -65,9 +66,17 @@ except Exception:
 try:
     _r21 = _im("21_optimal_control")
     get_optimal_position = _r21.get_optimal_position
+    crisis_pilot_eligible = _r21.crisis_pilot_eligible
     CONTROL_AVAILABLE = True
 except Exception:
     CONTROL_AVAILABLE = False
+
+# Same lookahead concern as WALKFORWARD_MODEL_SELECTION below: which
+# controller (LQR/RSLQR/H-inf) wins, and whether the Crisis pilot is
+# eligible, both reflect TODAY's walk-forward-validated cache -- not what
+# was knowable at any historical bar Script 16 backtests. Pinned off during
+# backtesting (see 16_backtesting.py's strat_trade_planner).
+CONTROLLER_WALKFORWARD_SELECTION = True
 
 try:
     _r25 = _im("25_ml_forecast_signal")
@@ -85,6 +94,82 @@ except Exception:
     BAYES_DETECT_AVAILABLE = False
 
 try:
+    _r52 = _im("52_control_noise_filtering")
+    ControlFilteredForecast = _r52.ControlFilteredForecast
+    CONTROL_FILTER_AVAILABLE = True
+except Exception:
+    CONTROL_FILTER_AVAILABLE = False
+
+try:
+    _r1 = _im("1_density_distribution_analysis")
+    fit_distributions = _r1.fit_distributions
+    DENSITY_DISTRIBUTIONS = _r1.DISTRIBUTIONS   # name -> scipy.stats dist object
+    DENSITY_FIT_AVAILABLE = True
+except Exception:
+    DENSITY_FIT_AVAILABLE = False
+
+try:
+    _r2 = _im("2_extreme_value_analysis")
+    fit_gpd = _r2.fit_gpd
+    tail_risk_gpd = _r2.tail_risk_gpd
+    EVT_AVAILABLE = True
+except Exception:
+    EVT_AVAILABLE = False
+
+
+def bayes_posterior(returns):
+    """
+    H0: return ~ N(-delta, sigma^2) vs H1 ~ N(+delta, sigma^2), prior P(up)
+    from Script 31/43's real Beta-Binomial win-rate posterior (not an assumed
+    50/50). Purely a function of `returns` -- no live/network fetch, so it's
+    lookahead-safe to call on any truncated historical window, same as
+    15_regime_detection.py's detect_regime() and 20_adaptive_forecast.py's
+    adaptive_forecast(). Extracted from generate_plan()'s inline Bayesian
+    confirmation block so the SAME formula backs both the live conviction
+    modulator and (see 23_ml_alpha_model.py's add_causal_ensemble_features())
+    the ML model's training features -- the two can never drift apart.
+
+    Deliberately SYMMETRIC (0-1 loss) costs, not Script 43's own 2:1
+    asymmetric costs: that asymmetry was designed for a risk-averse
+    standalone diagnostic, and checked against real data it makes the
+    decision "LONG" for nearly every input (verified: on ETH, the asymmetric
+    threshold came out at -0.26, far outside any realistic daily return,
+    because delta -- the mean-return magnitude in the denominator of Script
+    43's closed-form threshold -- is intrinsically tiny). A confirmation
+    signal feeding conviction should be a neutral second opinion, not skewed
+    by a cost ratio that isn't about direction at all. Evaluates the
+    posterior P(H1|x) directly from the two Gaussian likelihoods instead of
+    Script 43's threshold-on-x formula, for the same reason -- no division
+    by delta, so no blowup regardless of how small it is.
+
+    Caller's responsibility: only call with len(returns) >= 60 (same floor
+    generate_plan() applies) -- no internal length check here so this stays
+    a pure function callers can also use in a tight historical-refit loop
+    without extra branching.
+    """
+    delta  = float(np.abs(returns.mean()))
+    sigma2 = float(returns.var(ddof=1))
+    sigma  = np.sqrt(sigma2)
+    wr = beta_binomial_winrate(returns)
+    pi1, pi0 = wr["mean"], 1 - wr["mean"]
+    latest_return = float(returns.iloc[-1])
+
+    f0 = stats.norm.pdf(latest_return, -delta, sigma)
+    f1 = stats.norm.pdf(latest_return, delta, sigma)
+    p_up = (pi1 * f1) / (pi1 * f1 + pi0 * f0) if (f1 + f0) > 0 else pi1
+    signal = "LONG" if p_up > 0.5 else "SHORT"
+    confidence = float(abs(p_up - 0.5) * 2)   # 0 at the decision boundary, 1 at the extreme
+    return {"signal": signal, "confidence": confidence, "p_up": p_up, "prior_p_up": pi1}
+
+try:
+    _r26 = _im("26_walkforward_validation")
+    get_cached_best_model = _r26.get_cached_best_model
+    wf_single_forecast    = _r26.single_forecast
+    WALKFORWARD_AVAILABLE = True
+except Exception:
+    WALKFORWARD_AVAILABLE = False
+
+try:
     from arch import arch_model
     ARCH_AVAILABLE = True
 except ImportError:
@@ -95,12 +180,29 @@ from statsmodels.tsa.arima.model import ARIMA
 PLOT_STYLE    = "seaborn-v0_8-darkgrid"
 CAPITAL       = 100_000
 RF            = 0.05
-MAX_RISK_PCT  = 0.02       # max 2% of capital per trade
+MAX_RISK_PCT  = 0.08       # max 8% of capital per trade (raised from 5%, itself
+                            # raised from 2% -- small accounts were sizing risk-based
+                            # positions under Hyperliquid's $10 minimum notional;
+                            # see MIN_TRADE_NOTIONAL_FLOOR in 30_live_executor.py)
 MAX_LEVERAGE  = 15.0       # hard leverage ceiling (raised from 5x) -- vol_scale in
                             # calc_leverage() still de-leverages high-vol/wide-stop
                             # tickers below this automatically
-MAX_POSITION_PCT     = 20.0   # hard ceiling on any single position, % of capital
+MAX_POSITION_PCT     = 50.0   # hard ceiling on any single position, % of capital
+                                # (raised from 20.0 -- this, not leverage, is what
+                                # actually caps position notional in practice; every
+                                # trade so far has hit this cap, not MAX_RISK_PCT)
 MAX_GROSS_EXPOSURE_PCT = 100.0  # hard ceiling on sum of all position_pct across the book
+FORECAST_SANITY_CLIP_SIGMAS = 4.0   # bounds forecast_return()'s output to this many
+                                    # standard deviations of recent realized volatility
+                                    # over the forecast horizon -- none of its four
+                                    # fallback layers (walk-forward model, Kalman/MRAC,
+                                    # ARIMA, hist-mean) bound their own output, so an
+                                    # unstable fit or a regime-shift-lagged model
+                                    # selection could otherwise produce an implausible
+                                    # return that still flips generate_plan()'s
+                                    # direction call. Doesn't affect quantile_levels()
+                                    # (SL/TP) at all -- that's a separate fit over raw
+                                    # returns, never reads fc_total.
 MC_PATHS      = 10_000
 MC_STEPS      = 21         # ~1 month of trading days
 HORIZON_DAYS  = 21
@@ -131,6 +233,12 @@ FIXED_MODULATOR_WEIGHT  = 0.3   # today's status-quo weight, used as fallback
 MAX_MODULATOR_WEIGHT    = 0.6   # ceiling once a signal has a genuinely proven track record
 MIN_GRADED_FOR_ADAPTIVE = 30    # below this, the empirical rate is too noisy to trust
 ADAPTIVE_SIGNAL_WEIGHTS = True  # Script 16 sets this False for its backtest
+
+# Same lookahead concern as ADAPTIVE_SIGNAL_WEIGHTS above, different
+# mechanism: get_cached_best_model() reflects TODAY's walk-forward
+# validation, which wasn't known at any historical bar. Script 16 pins
+# this False for its backtest too.
+WALKFORWARD_MODEL_SELECTION = True
 
 _signal_hit_rate_cache = None
 
@@ -210,9 +318,48 @@ def estimate_volatility(returns):
 
 
 # ============================================================
-# Forecast — adaptive (Script 20) with ARIMA fallback
+# Forecast — Script 26's walk-forward-validated best model, falling
+# back to the fixed adaptive (Script 20) -> ARIMA -> historical-mean
+# order if walk-forward selection is unavailable/off or its chosen
+# model can't produce a number this call.
 # ============================================================
-def forecast_return(returns, horizon=5, df=None):
+def forecast_return(returns, horizon=5, df=None, ticker=None):
+    """Thin wrapper around _raw_forecast_return() that bounds its output to
+    FORECAST_SANITY_CLIP_SIGMAS standard deviations of recent realized
+    volatility over the horizon -- see that constant's comment for why.
+    Doesn't change which fallback layer wins or how, only clamps the final
+    number (and tags the source string when a clip actually fires)."""
+    fc_total, fc_arr, source = _raw_forecast_return(returns, horizon, df, ticker)
+
+    recent = returns.iloc[-30:] if len(returns) >= 30 else returns
+    recent_vol = float(recent.std())
+    max_plausible = FORECAST_SANITY_CLIP_SIGMAS * recent_vol * np.sqrt(horizon)
+    if max_plausible > 0 and abs(fc_total) > max_plausible:
+        scale = max_plausible / abs(fc_total)
+        fc_total = float(np.sign(fc_total) * max_plausible)
+        fc_arr = fc_arr * scale
+        source = f"{source} (clipped)"
+
+    return fc_total, fc_arr, source
+
+
+def _raw_forecast_return(returns, horizon=5, df=None, ticker=None):
+    # Walk-forward-validated model selection (Script 26) — replaces the
+    # fixed "always try Kalman first" assumption below with whichever
+    # model has actually been winning for THIS ticker recently. "Naive"
+    # winning is meaningful too: it means nothing tested beats a
+    # no-change forecast right now, so fc_total correctly comes back ~0
+    # instead of leaning on a forecast that has no real edge.
+    if (WALKFORWARD_AVAILABLE and WALKFORWARD_MODEL_SELECTION
+            and ticker is not None and len(returns) >= 90):
+        try:
+            best_model = get_cached_best_model(ticker, returns, horizon_days=horizon)
+            fc_total = wf_single_forecast(best_model, returns, horizon_days=horizon, df=df)
+            if fc_total is not None:
+                return float(fc_total), np.full(horizon, fc_total / horizon), f"WalkForward:{best_model}"
+        except Exception:
+            pass
+
     # Try adaptive observer + MRAC first
     if ADAPTIVE_AVAILABLE and df is not None:
         try:
@@ -220,25 +367,26 @@ def forecast_return(returns, horizon=5, df=None):
             last_price = float(df["close"].iloc[-1])
             fc_prices = result["fc_prices"]
             fc_rets = np.diff(np.log(np.concatenate([[last_price], fc_prices])))
-            return float(np.sum(fc_rets)), fc_rets
+            return float(np.sum(fc_rets)), fc_rets, "Adaptive (Kalman+MRAC)"
         except Exception:
             pass
     # ARIMA fallback
     try:
         res = ARIMA(returns.values, order=(1, 0, 1)).fit()
         fc  = np.asarray(res.forecast(horizon))
-        return float(np.sum(fc)), fc
+        return float(np.sum(fc)), fc, "ARIMA fallback"
     except Exception:
-        return float(returns.mean() * horizon), np.full(horizon, returns.mean())
+        return float(returns.mean() * horizon), np.full(horizon, returns.mean()), "HistMean fallback"
 
 
 # ============================================================
 # Quantile Levels
 # ============================================================
-def quantile_levels(returns, price, lookback=60):
-    r = returns.iloc[-lookback:].values
-    best_dist, best_params = None, None
-    best_aic = np.inf
+def _narrow_dist_fit(r):
+    """Original 4-distribution, AIC-only fit -- the fallback used when
+    Script 1's fuller fit is unavailable, or when its AIC/BIC winners
+    disagree (see quantile_levels() below for why a disagreement matters)."""
+    best_dist, best_params, best_aic = None, None, np.inf
     for name, dist in [("t", stats.t), ("laplace", stats.laplace),
                        ("logistic", stats.logistic), ("norm", stats.norm)]:
         try:
@@ -249,6 +397,72 @@ def quantile_levels(returns, price, lookback=60):
                 best_aic, best_dist, best_params = aic, dist, params
         except Exception:
             continue
+    return best_dist, best_params
+
+
+def _fit_return_distribution(r):
+    """Shared distribution fit behind both quantile_levels() (price-level
+    SL/TP/support-resistance) and quantile_extreme_signal() (direction
+    decision) -- one fit, two consumers, so they can never silently drift
+    to different distributions for the same window.
+
+    Prefers Script 1's richer 8-distribution AIC/BIC fit when available,
+    but only trusts it when AIC and BIC agree on the same winner -- BIC's
+    stronger complexity penalty disagreeing with AIC is a sign of a
+    marginal/overfit pick, which matters more here than in Script 1's own
+    report since a couple of its extra candidates (Cauchy, Pareto,
+    GenPareto) can produce extreme quantile levels on a bad fit.
+    Disagreement (or Script 1 being unavailable) falls back to the
+    narrower, more conservative 4-distribution fit."""
+    best_dist, best_params = None, None
+
+    if DENSITY_FIT_AVAILABLE:
+        try:
+            results, best_aic_name, best_bic_name = fit_distributions(r)
+            if best_aic_name and best_aic_name == best_bic_name:
+                best_dist = DENSITY_DISTRIBUTIONS[best_aic_name]
+                best_params = results[best_aic_name]["params"]
+        except Exception:
+            pass
+
+    if best_dist is None:
+        best_dist, best_params = _narrow_dist_fit(r)
+
+    return best_dist, best_params
+
+
+def quantile_extreme_signal(returns, lookback=60):
+    """Was this bar's REALIZED return itself extreme, relative to the
+    recent return distribution? Compares like-to-like (return vs. return
+    quantile, both in log-return space) -- unlike a price-vs-price-level
+    check anchored to today's own price (which is circular: a price level
+    built by multiplying today's price by a negative return quantile is
+    mathematically guaranteed to sit below today's price, making a
+    'price <= that level' check structurally almost unsatisfiable; fixed
+    2026-07-27 after this was caught live-testing generate_plan(), where
+    it meant the quantile-extreme branch essentially never fired).
+
+    Returns {"direction": "LONG"/"SHORT"/None, "last_return": float,
+    "threshold": float or None}."""
+    r = returns.iloc[-lookback:].values
+    best_dist, best_params = _fit_return_distribution(r)
+    last_return = float(returns.iloc[-1])
+
+    if best_dist is None:
+        return {"direction": None, "last_return": last_return, "threshold": None}
+
+    q10 = float(best_dist.ppf(0.10, *best_params))
+    q90 = float(best_dist.ppf(0.90, *best_params))
+    if last_return < q10:
+        return {"direction": "LONG", "last_return": last_return, "threshold": q10}
+    if last_return > q90:
+        return {"direction": "SHORT", "last_return": last_return, "threshold": q90}
+    return {"direction": None, "last_return": last_return, "threshold": None}
+
+
+def quantile_levels(returns, price, lookback=60):
+    r = returns.iloc[-lookback:].values
+    best_dist, best_params = _fit_return_distribution(r)
 
     levels = {}
     if best_dist:
@@ -279,14 +493,110 @@ def mc_var_levels(price, daily_vol, horizon=MC_STEPS, n_paths=MC_PATHS):
 
 
 # ============================================================
-# Trend Detection
+# EVT/GPD Disaster Levels (2026-07-28)
 # ============================================================
+def gpd_var_levels(returns, price, horizon=MC_STEPS, quantile=0.95):
+    """Peaks-Over-Threshold/GPD disaster bound (2_extreme_value_analysis.py's
+    fit_gpd/tail_risk_gpd), fit on ACTUAL historical returns rather than
+    mc_var_levels()'s Gaussian-shock Monte Carlo simulation -- crypto
+    returns are fat-tailed, so a Gaussian GBM structurally understates how
+    bad the 1st/5th percentile outcome really is, right when a disaster
+    stop needs it most.
+
+    Fits on ROLLING `horizon`-bar cumulative returns (default MC_STEPS,
+    same ~21-bar horizon mc_var_levels() simulates forward), not single-bar
+    returns -- fitting the tail of single-bar moves and comparing that
+    directly against a 21-bar-ahead Monte Carlo simulation would be an
+    apples-to-oranges horizon mismatch (confirmed empirically: a single-bar
+    fit produced a materially TIGHTER, less protective bound than the
+    horizon-matched MC estimate, the opposite of the intended "fat-tail-
+    aware, at least as conservative" effect).
+
+    Returns {"gpd_down": price_level, "gpd_up": price_level} (both
+    directions computed, since either could be needed depending on
+    LONG/SHORT), or None if the fit isn't possible (too little history,
+    EVT_AVAILABLE False, or the fit itself raises) -- the caller falls
+    back to today's existing MC+ATR ensemble either way, this never blocks
+    a plan."""
+    if not EVT_AVAILABLE:
+        return None
+    r = returns.values if hasattr(returns, "values") else np.asarray(returns)
+    if len(r) < horizon + 90:   # real headroom above fit_gpd's own min_exceedances=30
+        return None
+    try:
+        cum = pd.Series(r).rolling(horizon).sum().dropna().values   # rolling horizon-bar cumulative log return
+
+        # Downside (LONG risk): big negative cumulative moves are the "loss".
+        threshold_d, excesses_d, params_d = fit_gpd(-cum, quantile)
+        var_d, _, _ = tail_risk_gpd(threshold_d, params_d, quantile, excesses_d, len(cum))
+        gpd_down = price * float(np.exp(-var_d))
+
+        # Upside (SHORT risk): big positive cumulative moves are the "loss".
+        threshold_u, excesses_u, params_u = fit_gpd(cum, quantile)
+        var_u, _, _ = tail_risk_gpd(threshold_u, params_u, quantile, excesses_u, len(cum))
+        gpd_up = price * float(np.exp(var_u))
+
+        return {"gpd_down": gpd_down, "gpd_up": gpd_up}
+    except Exception:
+        return None
+
+
+# ============================================================
+# Trend Detection — causal Butterworth low-pass filters, not SMA
+# ============================================================
+# fast/slow are now filter cutoff PERIODS in bars (attenuate oscillations
+# faster than this many bars, pass slower/trend components), designed via
+# scipy.signal.butter with an explicit, characterized frequency response
+# (see trend_filter_response) -- rather than an arbitrary averaging window.
+# An SMA(N) is itself just a boxcar FIR filter with well-known drawbacks
+# (poor stopband attenuation, (N-1)/2-bar lag); a low-order Butterworth
+# gets a comparable passband with an explicit, inspectable lag (group
+# delay) and roll-off instead of an implicit one from the window length.
+TREND_FILTER_ORDER = 3
+
+
+def _butter_lowpass(cutoff_period, order=TREND_FILTER_ORDER, fs=1.0):
+    """Design coefficients for a low-pass filter with cutoff period
+    `cutoff_period` bars at sample rate fs=1 bar/sample."""
+    nyq = fs / 2.0
+    wn = min(1.0 / cutoff_period / nyq, 0.99)
+    return butter(order, wn, btype="low")
+
+
+def _butter_lowpass_causal(x, cutoff_period, order=TREND_FILTER_ORDER):
+    """Causal filtering (lfilter, not filtfilt) -- a live trend read may
+    never incorporate future bars, matching every other signal in this
+    script. Initial conditions come from lfilter_zi scaled to x[0] so the
+    filter starts near steady-state instead of ramping up from zero,
+    which would otherwise bias early-window reads low."""
+    b, a = _butter_lowpass(cutoff_period, order=order)
+    zi = lfilter_zi(b, a) * x[0]
+    y, _ = lfilter(b, a, x, zi=zi)
+    return y
+
+
+def trend_filter_response(fast=10, slow=30, order=TREND_FILTER_ORDER, worN=512, fs=1.0):
+    """Bode-style diagnostic for the two trend filters: magnitude (dB),
+    phase, and group delay (bars) at each cutoff -- the fast/slow lag
+    tradeoff this filter makes is inspectable here rather than implicit
+    in an SMA window-length choice."""
+    out = {}
+    for label, period in [("fast", fast), ("slow", slow)]:
+        b, a = _butter_lowpass(period, order=order, fs=fs)
+        w, h = freqz(b, a, worN=worN, fs=fs)
+        _, gd = group_delay((b, a), w=worN, fs=fs)
+        out[label] = {"freq": w, "mag_db": 20 * np.log10(np.abs(h) + 1e-12),
+                      "phase": np.angle(h), "group_delay_bars": gd}
+    return out
+
+
 def detect_trend(close, fast=10, slow=30):
     if len(close) < slow:
         return "NEUTRAL", 0.0
-    ma_f = float(close.rolling(fast).mean().iloc[-1])
-    ma_s = float(close.rolling(slow).mean().iloc[-1])
-    c    = float(close.iloc[-1])
+    c_arr = np.asarray(close, dtype=float)
+    ma_f = float(_butter_lowpass_causal(c_arr, fast)[-1])
+    ma_s = float(_butter_lowpass_causal(c_arr, slow)[-1])
+    c    = float(c_arr[-1])
     if c > ma_f > ma_s:
         strength = (c - ma_s) / ma_s
         return "BULLISH", strength
@@ -299,14 +609,23 @@ def detect_trend(close, fast=10, slow=30):
 # ============================================================
 # Leverage — LQR optimal + regime scaling
 # ============================================================
-def calc_leverage(regime_id, ann_vol, conviction, df=None):
+def calc_leverage(regime_id, ann_vol, conviction, df=None, ticker=None, max_leverage=MAX_LEVERAGE):
     """
     Base leverage from regime + vol + conviction (always meaningful).
-    LQR optimal-control signal (Script 21) acts as a secondary modulator
+    Optimal-control signal (Script 21) acts as a secondary modulator
     reflecting the controller's directional conviction, scaled via tanh
-    so it never collapses to a constant floor.
+    so it never collapses to a constant floor. Which controller
+    (LQR/RSLQR/H-inf) is used is walk-forward validated per regime by
+    Script 21 itself when `ticker` is given -- see
+    get_cached_best_controller there; falls back to plain LQR otherwise.
+
+    `max_leverage` defaults to this module's own MAX_LEVERAGE (today's
+    single-tier behavior, unchanged) -- 30_live_executor.py passes a
+    per-profile override so the SAME controller stack gets a different
+    ceiling to work within per risk tier (see its RISK_PROFILES), without
+    changing how the controller itself decides anything.
     """
-    regime_cap = {0: MAX_LEVERAGE, 1: MAX_LEVERAGE * 0.6, 2: 1.0}.get(regime_id, 1.0)
+    regime_cap = {0: max_leverage, 1: max_leverage * 0.6, 2: 1.0}.get(regime_id, 1.0)
     # Floor lowered from 0.3 to 0.15: crypto's per-ticker vol spans
     # ~29%-151% annualized in this universe (vs equities' typical 20-40%),
     # and a 0.3 floor was pinning every ticker above ~100% vol (ZEC,
@@ -318,20 +637,24 @@ def calc_leverage(regime_id, ann_vol, conviction, df=None):
     vol_scale  = max(0.15, min(1.0, 0.30 / max(ann_vol, 0.05)))
     conv_scale = 0.5 + conviction * 0.5
     leverage   = regime_cap * vol_scale * conv_scale
+    method_used = "heuristic"
 
     if CONTROL_AVAILABLE and df is not None:
         try:
-            ctrl = get_optimal_position(df, method="lqr")
+            wf_ticker = ticker if CONTROLLER_WALKFORWARD_SELECTION else None
+            wf_regime = regime_id if CONTROLLER_WALKFORWARD_SELECTION else None
+            ctrl = get_optimal_position(df, method="lqr", ticker=wf_ticker, regime_id=wf_regime)
             # Raw LQR pull is tiny by construction (heavily cost-penalized);
             # tanh-squash it into a [0.7, 1.0] modulator instead of letting
             # it dominate or collapse to a useless floor.
             lqr_pull = abs(ctrl["position_frac"])
             ctrl_mod = 0.7 + 0.3 * np.tanh(lqr_pull * 200)
             leverage *= ctrl_mod
+            method_used = ctrl["method"]   # whichever of lqr/rslqr/hinf actually sized this
         except Exception:
             pass
 
-    return round(max(1.0, min(leverage, MAX_LEVERAGE)), 1)
+    return round(max(1.0, min(leverage, max_leverage)), 1), method_used
 
 
 # ============================================================
@@ -339,6 +662,8 @@ def calc_leverage(regime_id, ann_vol, conviction, df=None):
 # ============================================================
 def calc_position_size(capital, price, stop_pct, leverage, max_risk_pct=MAX_RISK_PCT,
                         max_position_pct=MAX_POSITION_PCT):
+    if capital <= 0:
+        return 0.0, 0.0   # nothing to size a position with -- e.g. live equity is genuinely $0
     risk_amount = capital * max_risk_pct
     risk_per_share = price * abs(stop_pct)
     if risk_per_share < 0.001:
@@ -357,9 +682,29 @@ def calc_position_size(capital, price, stop_pct, leverage, max_risk_pct=MAX_RISK
 # ============================================================
 # Core: Generate Trade Plan
 # ============================================================
-def generate_plan(ticker, df, capital=CAPITAL):
+def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
+                   max_leverage=MAX_LEVERAGE, max_position_pct=MAX_POSITION_PCT,
+                   quantile_returns_override=None):
+    """`max_risk_pct`/`max_leverage`/`max_position_pct` default to this
+    module's own constants (today's single-tier behavior, every existing
+    caller -- 16_backtesting.py, 29_live_accuracy_check.py, run.py's manual
+    sheet -- unaffected). 30_live_executor.py passes per-profile overrides
+    (see its RISK_PROFILES) so the identical signal/controller stack runs
+    at a different risk-tier ceiling per bot, without duplicating this
+    function three times.
+
+    `quantile_returns_override`: an alternate log-return Series (e.g. 1h/4h
+    bars) for ONLY the quantile-extreme direction check
+    (quantile_extreme_signal() calls below) -- lets 30_live_executor.py
+    feed in a ticker's own best-backtested interval (see 16_backtesting.py's
+    get_cached_quantile_timeframe) without changing what `df`/`returns`
+    everything else in this function (regime, vol, forecast, SL/TP
+    quantile_levels) still runs on. None (every existing caller) means
+    today's exact behavior -- the quantile check uses the same daily
+    `returns` as everything else."""
     price   = float(df["close"].iloc[-1])
     returns = df["log_return"].dropna()
+    quantile_returns = quantile_returns_override if quantile_returns_override is not None else returns
 
     # 1. Regime
     regime_id, regime_name, regime_strat = detect_regime(df)
@@ -367,15 +712,20 @@ def generate_plan(ticker, df, capital=CAPITAL):
     # 2. Volatility
     vol = estimate_volatility(returns)
 
-    # 3. Forecast (adaptive observer + MRAC → ARIMA fallback)
-    fc_total, fc_daily = forecast_return(returns, horizon=5, df=df)
+    # 3. Forecast (walk-forward-validated best model → adaptive → ARIMA fallback)
+    fc_total, fc_daily, fc_source = forecast_return(returns, horizon=5, df=df, ticker=ticker)
 
     # 4. Quantile levels (60-day and 20-day)
     q60 = quantile_levels(returns, price, lookback=60)
     q20 = quantile_levels(returns, price, lookback=20)
 
-    # 5. Monte Carlo
+    # 5. Monte Carlo + EVT/GPD disaster bounds (two independent estimates
+    # of the same "how bad can this get" question -- MC assumes Gaussian
+    # shocks, GPD fits actual historical tail behavior; sl2 combines both
+    # further down, same "combine multiple independent estimates" pattern
+    # q60/q20 already use for SL/TP clamps).
     mc = mc_var_levels(price, vol["current_vol"])
+    gpd = gpd_var_levels(returns, price)
 
     # 6. Trend
     trend, trend_strength = detect_trend(df["close"])
@@ -383,10 +733,50 @@ def generate_plan(ticker, df, capital=CAPITAL):
     # ── Direction Decision ──────────────────────────────────
     direction = "NO TRADE"
     conviction = 0.0
+    crisis_pilot = False
+    # True only for the two quantile-extreme branches below (regime_id==1,
+    # price at/beyond the 10th/90th percentile) -- NOT the fc_total fallback
+    # branches in the same regime, and not the crisis-pilot quantile check
+    # above (that one's already separately tagged via crisis_pilot). Lets
+    # 30_live_executor.py/29_live_accuracy_check.py track this specific
+    # signal's own hit rate, same as ml_signal/bayes_signal already are.
+    quantile_signal = False
 
     if regime_id == 2:
         direction = "NO TRADE"
         conviction = 0.0
+        # Narrow pilot: Crisis is otherwise a blanket no-trade regime.
+        # Only take a (heavily capped) trade here if Script 21's
+        # walk-forward validation has specifically found H-inf -- not
+        # LQR/RSLQR -- to win this ticker's Crisis regime, backed by
+        # enough out-of-sample days to trust it (see crisis_pilot_eligible).
+        # Entry logic mirrors the mean-reversion regime below: extreme
+        # quantile levels are the same "is this overextended" signal,
+        # just gated far more strictly before it's allowed to fire here.
+        if CONTROL_AVAILABLE and CONTROLLER_WALKFORWARD_SELECTION:
+            try:
+                eligible, _ = crisis_pilot_eligible(ticker, df)
+            except Exception:
+                eligible = False
+            if eligible:
+                crisis_qsig = quantile_extreme_signal(quantile_returns, lookback=60)
+                # Trend veto added 2026-07-28 -- this branch had NO check
+                # against `trend` at all, the exact gap already found and
+                # fixed (2026-07-24) on the regime_id==1 quantile-extreme
+                # branch below. Currently dormant (LIVE_EXECUTE_CRISIS_PILOT
+                # is False in 30_live_executor.py, paper-tracked only via
+                # Script 29), but fixed now rather than left as a live
+                # landmine for whenever that flag is flipped. Same bar as
+                # the regime_id==1 branch: NEUTRAL still passes, only a
+                # direct contradiction with the confirmed trend is blocked.
+                if crisis_qsig["direction"] == "LONG" and trend != "BEARISH":
+                    direction = "LONG"
+                    conviction = min(0.4 + abs(crisis_qsig["last_return"] - crisis_qsig["threshold"]) * 10, 1.0)
+                    crisis_pilot = True
+                elif crisis_qsig["direction"] == "SHORT" and trend != "BULLISH":
+                    direction = "SHORT"
+                    conviction = min(0.4 + abs(crisis_qsig["last_return"] - crisis_qsig["threshold"]) * 10, 1.0)
+                    crisis_pilot = True
     elif regime_id == 0:  # trending
         if trend == "BULLISH" and fc_total > 0:
             direction = "LONG"
@@ -395,12 +785,38 @@ def generate_plan(ticker, df, capital=CAPITAL):
             direction = "SHORT"
             conviction = min(0.3 + trend_strength * 5 + abs(fc_total) * 4, 1.0)
     elif regime_id == 1:  # mean-reverting
-        if q60 and price <= q60.get(0.10, price * 0.95):
+        # Trend veto added 2026-07-24: this quantile-extreme branch used to
+        # fire on "price near a 60d high/low" with NO check against `trend`
+        # at all, unlike the fc_total branch just below it -- confirmed
+        # causing a real live loss (XMR shorted here while trend was
+        # genuinely BULLISH for 3+ straight days; the position was fighting
+        # a real, sustained move, not calling a range-bound reversion).
+        # Requiring the trend NOT actively confirm the opposite direction
+        # doesn't require agreement (NEUTRAL still passes, same bar the
+        # fc_total branch already uses) -- it only blocks the case where
+        # the quantile signal and the trend filter directly contradict
+        # each other.
+        #
+        # Fixed 2026-07-27: this used to compare `price` against a PRICE
+        # level built from `price` itself (q60.get(0.10) = price *
+        # exp(qr)), which is circular -- since qr (the 10th percentile of
+        # returns) is almost always negative, that level is *by
+        # construction* almost always below price, making the LONG check
+        # here nearly unsatisfiable (confirmed empirically: BTC/ETH/SOL all
+        # showed q60[0.10] < price and q60[0.90] > price, and a live scan
+        # found 0/58 tickers ever setting quantile_signal). Now compares
+        # the REALIZED return against the return-distribution's quantile
+        # directly via quantile_extreme_signal() -- same unit on both
+        # sides, no circularity.
+        qsig = quantile_extreme_signal(quantile_returns, lookback=60)
+        if qsig["direction"] == "LONG" and trend != "BEARISH":
             direction = "LONG"
-            conviction = min(0.4 + abs(price - q60[0.10]) / price * 10, 1.0)
-        elif q60 and price >= q60.get(0.90, price * 1.05):
+            conviction = min(0.4 + abs(qsig["last_return"] - qsig["threshold"]) * 10, 1.0)
+            quantile_signal = True
+        elif qsig["direction"] == "SHORT" and trend != "BULLISH":
             direction = "SHORT"
-            conviction = min(0.4 + abs(price - q60[0.90]) / price * 10, 1.0)
+            conviction = min(0.4 + abs(qsig["last_return"] - qsig["threshold"]) * 10, 1.0)
+            quantile_signal = True
         elif fc_total > 0.005 and trend in ("BULLISH", "NEUTRAL"):
             direction = "LONG"
             conviction = min(0.2 + abs(fc_total) * 3, 0.85)
@@ -415,8 +831,10 @@ def generate_plan(ticker, df, capital=CAPITAL):
             "regime": regime_name, "trend": trend, "conviction": 0,
             "leverage": 1.0, "entry": "-", "sl1": "-", "sl2": "-",
             "tp1": "-", "tp2": "-", "position_pct": 0, "shares": 0,
-            "rr": 0, "vol": vol, "mc": mc, "q60": q60, "q20": q20,
-            "fc_total": fc_total, "ml": None, "bayes_detect": None,
+            "rr": 0, "vol": vol, "mc": mc, "gpd": gpd, "q60": q60, "q20": q20,
+            "fc_total": fc_total, "fc_source": fc_source, "ml": None, "bayes_detect": None,
+            "control_filter": None,
+            "crisis_pilot": False, "quantile_signal": False, "controller_method": "n/a",
         }
 
     # ── ML confirmation (Script 25) — bounded conviction modulator ──
@@ -472,20 +890,9 @@ def generate_plan(ticker, df, capital=CAPITAL):
     bayes_result = None
     if BAYES_DETECT_AVAILABLE and len(returns) >= 60:
         try:
-            delta  = float(np.abs(returns.mean()))
-            sigma2 = float(returns.var(ddof=1))
-            sigma  = np.sqrt(sigma2)
-            wr = beta_binomial_winrate(returns)
-            pi1, pi0 = wr["mean"], 1 - wr["mean"]
-            latest_return = float(returns.iloc[-1])
-
-            f0 = stats.norm.pdf(latest_return, -delta, sigma)
-            f1 = stats.norm.pdf(latest_return, delta, sigma)
-            p_up = (pi1 * f1) / (pi1 * f1 + pi0 * f0) if (f1 + f0) > 0 else pi1
-            bayes_signal = "LONG" if p_up > 0.5 else "SHORT"
-            bayes_confidence = float(abs(p_up - 0.5) * 2)   # 0 at the decision boundary, 1 at the extreme
-            bayes_result = {"signal": bayes_signal, "confidence": bayes_confidence,
-                             "p_up": p_up, "prior_p_up": pi1}
+            bayes_result = bayes_posterior(returns)
+            bayes_signal = bayes_result["signal"]
+            bayes_confidence = bayes_result["confidence"]
 
             agrees    = (bayes_signal == "LONG"  and direction == "LONG") or \
                         (bayes_signal == "SHORT" and direction == "SHORT")
@@ -499,8 +906,45 @@ def generate_plan(ticker, df, capital=CAPITAL):
         except Exception:
             pass
 
+    # ── Control-filter confirmation (Script 52) — same bounded-
+    # conviction-modulator pattern as ML/Bayes above. Ported from the
+    # Stocks.Quant.AI sibling project's control-theory noise-filtering
+    # suite (dead-zone gate + sigma-mod/e-mod shrinkage), which this
+    # project had no equivalent of. The dead-zone gate answers a
+    # different question than ML/Bayes: not "does a second model agree
+    # with my direction" but "does the underlying forecast even clear
+    # the noise floor, or is this move indistinguishable from the
+    # asset's own recent chatter". should_trade=True is treated as
+    # agreement (boosts conviction, scaled by the e-mod adaptive_lambda
+    # as a confidence proxy); should_trade=False is treated as
+    # disagreement (dampens conviction) -- same as a disagreeing ML/Bayes
+    # call, never a hard veto. signal_modulator_weight("control_correct")
+    # falls back to FIXED_MODULATOR_WEIGHT today (no "control_correct"
+    # column exists yet in predictions_log.csv) -- becomes adaptive for
+    # free once Script 29's logging is extended to grade it, same as
+    # ML/Bayes did.
+    control_result = None
+    if CONTROL_FILTER_AVAILABLE:
+        try:
+            controller = ControlFilteredForecast()
+            recent_errors = returns.iloc[-30:].values - returns.iloc[-30:].mean()
+            control_result = controller.filter_forecast(
+                raw_forecast=fc_total, forecast_error_std=vol["daily_vol"],
+                recent_oos_errors=recent_errors)
+            control_weight = signal_modulator_weight("control_correct")
+            if control_result["should_trade"]:
+                conviction = min(conviction * (1.0 + control_weight * control_result["adaptive_lambda"]), 1.0)
+            else:
+                conviction = conviction * (1.0 - control_weight)
+        except Exception:
+            pass
+
     # ── Leverage ────────────────────────────────────────────
-    leverage = calc_leverage(regime_id, vol["ann_vol"], conviction, df=df)
+    # calc_leverage's own regime_cap (1.0 for regime_id==2) combined with its
+    # max(1.0, ...) floor already forces exactly 1x for any Crisis-regime
+    # call, pilot or not -- no separate clamp needed here.
+    leverage, controller_method = calc_leverage(regime_id, vol["ann_vol"], conviction, df=df, ticker=ticker,
+                                                 max_leverage=max_leverage)
 
     # ── Stop Loss & Take Profit ─────────────────────────────
     cv = vol["current_vol"]
@@ -516,6 +960,12 @@ def generate_plan(ticker, df, capital=CAPITAL):
         entry = price
         sl1   = price * (1 - atr_mult_sl1 * cv)
         sl2   = max(mc["mc_var_95"], price * (1 - atr_mult_sl2 * cv))
+        if gpd:
+            # GPD is fit on ACTUAL historical tail behavior, not a Gaussian
+            # shock assumption -- same "take the least extreme of multiple
+            # independent estimates" combination as mc_var_95/ATR above,
+            # just adding a fat-tail-aware third input.
+            sl2 = max(sl2, gpd["gpd_down"])
         tp1   = price * (1 + atr_mult_tp1 * cv)
         tp2   = min(q60.get(0.90, price * 1.10),
                     price * (1 + atr_mult_tp2 * cv))
@@ -534,6 +984,8 @@ def generate_plan(ticker, df, capital=CAPITAL):
         entry = price
         sl1   = price * (1 + atr_mult_sl1 * cv)
         sl2   = min(mc["mc_up_95"], price * (1 + atr_mult_sl2 * cv))
+        if gpd:
+            sl2 = min(sl2, gpd["gpd_up"])
         tp1   = price * (1 - atr_mult_tp1 * cv)
         tp2   = max(q60.get(0.10, price * 0.90),
                     price * (1 - atr_mult_tp2 * cv))
@@ -556,7 +1008,8 @@ def generate_plan(ticker, df, capital=CAPITAL):
     stop_pct = abs(entry - sl1) / entry
     risk_scale = 0.5 + conviction
     shares, position_pct = calc_position_size(capital, price, stop_pct, leverage,
-                                               max_risk_pct=MAX_RISK_PCT * risk_scale)
+                                               max_risk_pct=max_risk_pct * risk_scale,
+                                               max_position_pct=max_position_pct)
 
     # ── Risk:Reward ─────────────────────────────────────────
     risk   = abs(entry - sl1)
@@ -568,13 +1021,19 @@ def generate_plan(ticker, df, capital=CAPITAL):
         "regime": regime_name, "trend": trend,
         "conviction": round(conviction, 2),
         "leverage": leverage,
-        "entry": round(entry, 2),
-        "sl1": round(sl1, 2), "sl2": round(sl2, 2),
-        "tp1": round(tp1, 2), "tp2": round(tp2, 2),
+        # Precision must scale with price, not a fixed 2 decimals -- see
+        # price_decimals()'s docstring for why a sub-cent token otherwise
+        # gets its stop-loss silently rounded to the same value as entry.
+        "entry": round(entry, price_decimals(entry)),
+        "sl1": round(sl1, price_decimals(sl1)), "sl2": round(sl2, price_decimals(sl2)),
+        "tp1": round(tp1, price_decimals(tp1)), "tp2": round(tp2, price_decimals(tp2)),
         "position_pct": position_pct, "shares": shares,
         "rr": rr,
-        "vol": vol, "mc": mc, "q60": q60, "q20": q20,
-        "fc_total": fc_total, "ml": ml_result, "bayes_detect": bayes_result,
+        "vol": vol, "mc": mc, "gpd": gpd, "q60": q60, "q20": q20,
+        "fc_total": fc_total, "fc_source": fc_source, "ml": ml_result, "bayes_detect": bayes_result,
+        "control_filter": control_result,
+        "crisis_pilot": crisis_pilot, "quantile_signal": quantile_signal,
+        "controller_method": controller_method,
     }
 
 
@@ -648,8 +1107,9 @@ def print_plan(plan):
     fc_target = plan['price'] * np.exp(plan['fc_total'])
     print(f"  5d Forecast:{plan['fc_total']:+.4f} ({plan['fc_total']*100:+.2f}%)  "
           f"-> {format_price(fc_target)}")
-    fc_src = "Adaptive (Kalman+MRAC)" if ADAPTIVE_AVAILABLE else "ARIMA fallback"
-    lev_src = "LQR optimal" if CONTROL_AVAILABLE else "heuristic"
+    fc_src = plan["fc_source"]   # forecast_return() always supplies a non-empty source string
+    lev_src = {"lqr": "LQR optimal", "rslqr": "RSLQR optimal", "hinf": "H-inf optimal"}.get(
+        plan.get("controller_method"), plan.get("controller_method", "heuristic"))
     print(f"  Sources:    forecast={fc_src}  leverage={lev_src}")
     ml = plan.get("ml")
     if ml:
@@ -784,10 +1244,11 @@ def main():
               f"{'SL1':>12} {'TP1':>12} {'R:R':>5} {'Conv':>5} {'Pos%':>6}")
         print(f"  {'─'*78}")
         for p in sorted(trades, key=lambda x: -x["conviction"]):
+            tag = "  [CRISIS PILOT]" if p.get("crisis_pilot") else ""
             print(f"  {p['ticker']:<10} {p['direction']:<6} {p['leverage']:>3.0f}x "
                   f"${p['entry']:>10,.2f} ${p['sl1']:>10,.2f} "
                   f"${p['tp1']:>10,.2f} {p['rr']:>4.1f}R "
-                  f"{p['conviction']:>4.0%} {p['position_pct']:>5.1f}%")
+                  f"{p['conviction']:>4.0%} {p['position_pct']:>5.1f}%{tag}")
 
     if no_trade:
         print(f"\n  NO TRADE ({len(no_trade)} assets): "

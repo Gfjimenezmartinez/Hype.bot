@@ -1,0 +1,5 @@
+{
+    "comments": "Copy this file to alerts_config.json and fill in your Telegram bot token + chat id to enable alerts from 30_live_executor.py. Shared across all profiles (main/aggressive/conservative/testnet) -- one destination for all of them, not per-wallet. To set up: message @BotFather on Telegram, send /newbot, follow the prompts to get a token. Then send your new bot any message, and GET https://api.telegram.org/bot<token>/getUpdates in a browser to find your chat id in the response. Leave both fields blank (or leave this file missing) to disable alerting entirely -- the bot runs fine without it, just silently.",
+    "telegram_bot_token": "",
+    "telegram_chat_id": ""
+}

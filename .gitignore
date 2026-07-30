@@ -14,3 +14,11 @@ Thumbs.db
 
 # Secrets — Hyperliquid wallet credentials, never commit
 .env
+config.json
+config.testnet.json
+config.aggressive.json
+config.conservative.json
+config.scout.json
+config.momentum.json
+config.scalp.json
+alerts_config.json

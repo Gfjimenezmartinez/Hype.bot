@@ -8,10 +8,8 @@ Bayesian methods series by applying it to the suite's own machinery
 rather than another return-distribution model.
 
   1. BAYESIAN OPTIMIZATION -- tunes Script 25's confidence threshold
-     (get_ml_signal's conf_threshold override -- normally auto-
-     calibrated per ticker, here swept directly) against Script 16's
-     actual backtested Sharpe ratio, using a GP surrogate (Script 37's
-     tool) + Expected Improvement acquisition. This is the capstone
+     (get_ml_signal'
+       tool) + Expected Improvement acquisition. This is the capstone
      integration: the objective function IS the walk-forward signal
      generation + backtest machinery built earlier in this series, not
      a toy function. Compared directly against a brute-force grid

@@ -29,6 +29,7 @@ avoids the degeneracy.
 ================================================================
 """
 
+import os
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -37,7 +38,7 @@ from scipy import linalg
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
+from data_loader import load_all_assets, LOOKBACK_DAYS, format_price, CACHE_DIR, get_or_refresh_cache, load_json_cache
 
 try:
     from importlib import import_module as _im
@@ -46,6 +47,23 @@ try:
     ADAPTIVE_AVAILABLE = True
 except Exception:
     ADAPTIVE_AVAILABLE = False
+
+try:
+    _r15 = _im("15_regime_detection")
+    _build_regime_features = _r15.build_features
+    _fit_hmm = _r15.fit_hmm
+    REGIME_CTRL_AVAILABLE = True
+except Exception:
+    REGIME_CTRL_AVAILABLE = False
+
+try:
+    _r26 = _im("26_walkforward_validation")
+    moving_block_bootstrap_ci = _r26.moving_block_bootstrap_ci
+    SIGNIFICANCE_CI = _r26.SIGNIFICANCE_CI
+    BOOTSTRAP_AVAILABLE = True
+except Exception:
+    BOOTSTRAP_AVAILABLE = False
+    SIGNIFICANCE_CI = 0.90   # must match moving_block_bootstrap_ci's own default if Script 26 is unavailable
 
 PLOT_STYLE = "seaborn-v0_8-darkgrid"
 CAPITAL    = 100_000
@@ -156,6 +174,131 @@ def solve_rslqr(A, B, Q, R, rho=1.0):
 
 
 # ============================================================
+# Projective Control -- Eigenstructure Retention via Static
+# Output Feedback (2026-07-21 reference material)
+# ============================================================
+PROJECTIVE_C_REDUCED = np.array([
+    [1.0, 0.0, 0.0],   # position
+    [0.0, 0.0, 1.0],   # vol
+])   # deliberately excludes FORECAST, not vol -- see solve_projective()
+     # docstring: dropping vol instead was tried first and found to always
+     # reproduce K_lqr exactly (vacuous, not a genuine 4th candidate),
+     # because B=[1,0,0].T (vol isn't actuatable) and Q never couples vol's
+     # cost to position/forecast, so full-state LQR's own optimal gain
+     # already puts zero weight on vol for ANY ticker -- dropping it from
+     # feedback can never change anything. Dropping forecast instead is a
+     # genuine test: forecast is exactly what beta_track exists to track
+     # (PositionController.__init__), so excluding it from feedback should
+     # produce a meaningfully different (likely worse-tracking, simpler)
+     # gain -- a real empirical comparison, not a guaranteed tie.
+
+
+def solve_projective(A, B, Q, R, C_reduced=PROJECTIVE_C_REDUCED):
+    """
+    Static output-feedback gain that retains the r=C_reduced.shape[0]
+    DOMINANT eigenvalues/eigenvectors of the full-state LQR design,
+    using only C_reduced@x as feedback instead of the full state x.
+
+    Projective control theorem (Lavretsky/Wise-style course material):
+    given full-state gain K_lqr and a chosen set of r retained closed-
+    loop eigenvectors Xr (n x r), a static output-feedback law u=-K@y
+    (y = C_reduced@x, r x 1) that reproduces those r eigenvalues exactly
+    is K = K_lqr @ Xr @ (C_reduced @ Xr)^-1 -- valid only when C_reduced@Xr
+    is SQUARE and invertible, i.e. r must equal C_reduced's row count.
+
+    C_reduced deliberately drops the FORECAST state from the FEEDBACK
+    measurement (position + vol only, r=2 of this plant's n=3 states) --
+    not C=I (C=I would make r=n=3, retaining ALL eigenvalues, which
+    doesn't project anything, it just reconstructs K_lqr trivially), and
+    not "drop vol" either -- see PROJECTIVE_C_REDUCED's own comment for
+    why dropping vol was tried first and found vacuous (B=[1,0,0].T means
+    vol isn't actuatable and Q never costs it against position/forecast,
+    so full-state LQR's own optimal gain already has zero weight on vol
+    for any ticker -- excluding it from feedback can never change
+    anything). Dropping forecast instead is a genuine test: forecast is
+    exactly what beta_track (PositionController.__init__) exists to
+    track, so this SHOULD produce a meaningfully different gain, not a
+    guaranteed tie with lqr.
+
+    "Dominant" is NOT simply largest |eigenvalue| -- since B=[1,0,0].T
+    confines B@K to row 0 for ANY K, A-B@K is upper triangular with
+    alpha_fc/alpha_vol as EXACT, K-invariant eigenvalues whose
+    eigenvectors are exactly [0,1,0]/[0,0,1] (zero position component).
+    Both are close to 1 (larger magnitude than the aggressively-
+    controlled position eigenvalue), so naive largest-magnitude selection
+    picks exactly the two eigenvectors invisible to C_reduced's position
+    row, making C_reduced@Xr singular (hit empirically on first attempt,
+    2026-07-21). The actual selection below checks all r-subsets and
+    picks the most dominant one that ALSO keeps C_reduced@Xr well-
+    conditioned, not dominance alone.
+
+    Returns a FULL n-column gain (K_reduced @ C_reduced, not K_reduced
+    alone) so it plugs into u=-K@x exactly like solve_lqr/solve_rslqr/
+    solve_hinf's output -- no special-casing needed anywhere downstream
+    (PositionController.optimal_position, compute_gain_phase_margins,
+    plant_gain_margin all already treat K generically).
+
+    Empirically verified (2026-07-21): the 2 retained closed-loop
+    eigenvalues of A-B@(this function's output) match the 2 dominant
+    eigenvalues of A-B@K_lqr to numerical precision, and the discarded
+    3rd eigenvalue remains stable (see this module's own verification
+    notes) -- confirms the construction actually does what the theorem
+    claims for this specific plant, not just that it runs without error.
+    """
+    K_lqr, _ = solve_lqr(A, B, Q, R)
+    eigvals, eigvecs = np.linalg.eig(A - B @ K_lqr)
+
+    # "Dominant" can't just mean largest |eigenvalue| -- for THIS plant,
+    # B=[1,0,0].T confines B@K to row 0 for any K, which makes A-B@K upper
+    # triangular with alpha_fc/alpha_vol as EXACT, K-invariant eigenvalues
+    # (already independently discovered by plant_gain_margin()'s own
+    # docstring above), whose eigenvectors are exactly [0,1,0]/[0,0,1] --
+    # i.e. ZERO position component. Since alpha_fc/alpha_vol are both
+    # close to 1 (larger magnitude than the aggressively-controlled
+    # position eigenvalue), naive largest-|eigenvalue| selection picks
+    # exactly the two eigenvectors with no overlap with C_reduced's
+    # position row, making C_reduced@Xr singular (verified empirically,
+    # 2026-07-21 -- this is exactly what happened on first attempt).
+    # Correct selection: among all r-subsets of eigenvalues, choose the
+    # most dominant (largest |eigenvalue| product) subset whose
+    # eigenvectors actually span something C_reduced can see (C_reduced@Xr
+    # well-conditioned) -- for this plant's n=3, r=2 that's only 3
+    # candidate pairs, cheap to check exhaustively; generalizes to larger
+    # n/r via the same combinatorial filter-then-rank approach.
+    from itertools import combinations
+    n = A.shape[0]
+    r = C_reduced.shape[0]
+    best_idx, best_score = None, -np.inf
+    for idx in combinations(range(n), r):
+        idx = list(idx)
+        Xr_candidate = eigvecs[:, idx]
+        CXr_candidate = C_reduced @ Xr_candidate
+        cond = np.linalg.cond(CXr_candidate)
+        if not np.isfinite(cond) or cond > 1e8:
+            continue   # singular or too ill-conditioned to trust the inverse
+        score = np.sum(np.log(np.abs(eigvals[idx]) + 1e-12))   # log-product, most dominant usable subset
+        if score > best_score:
+            best_score, best_idx = score, idx
+    if best_idx is None:
+        raise np.linalg.LinAlgError(
+            "solve_projective: no r-subset of eigenvalues gives an invertible "
+            "C_reduced @ Xr for this plant -- C_reduced's output set can't see "
+            "enough of the closed-loop eigenstructure to project onto.")
+
+    Xr = eigvecs[:, best_idx]
+    CXr = C_reduced @ Xr
+    K_reduced = K_lqr @ Xr @ np.linalg.inv(CXr)
+
+    # Complex-conjugate eigenvalue pairs (if selected together, as argsort-
+    # by-magnitude naturally does) make K_reduced mathematically real --
+    # .real is a defensive cast, not a silent discard; verification checks
+    # the imaginary part actually is negligible before this is trusted.
+    K_reduced = K_reduced.real
+
+    return K_reduced @ C_reduced
+
+
+# ============================================================
 # H-infinity Optimal Control (Ch 4)
 # ============================================================
 def solve_hinf(A, B, Q, R, gamma=2.0):
@@ -190,12 +333,180 @@ def solve_hinf(A, B, Q, R, gamma=2.0):
 # ============================================================
 # Lyapunov Stability Verification (Ch 7-8)
 # ============================================================
+def compute_gain_phase_margins(A, B, K, n_freq=4000):
+    """
+    Classical SISO gain/phase margin (Zhou/Doyle/Glover Ch 9.5), computed
+    NUMERICALLY from this specific closed loop's own return-difference
+    transfer function L(z) = K(zI-A)^-1 B, broken at the plant input --
+    NOT assumed from the classical continuous-time LQR guarantee (infinite
+    gain margin, >=60deg phase margin). That guarantee needs Q diagonal
+    (no state/state cross-weighting) and a continuous-time plant; this
+    system is discrete-time AND PositionController's Q has an explicit
+    off-diagonal (position, forecast) tracking term (see its __init__
+    docstring) specifically to make LQR track a target rather than just
+    regulate to zero -- exactly the kind of cross term that voids the
+    textbook guarantee. Measuring it directly is the only way to actually
+    know the margin instead of assuming a theorem that may not apply.
+
+    Evaluates L on the upper unit circle z = e^{j*omega}, omega in [0, pi]
+    (the Nyquist range for a real-coefficient system -- the lower half is
+    the complex conjugate and adds no information):
+      - gain margin (dB): 1/|L| at the first phase crossover (phase(L)
+        crosses -180deg). None if the loop never crosses -180deg in this
+        band -- not unstable-fragile in the classical sense, just means
+        this particular frequency-domain margin isn't the binding one.
+      - phase margin (deg): 180 + phase(L) at the first gain crossover
+        (|L| crosses 1). None if |L| never crosses 1 across the band.
+    None either given side means "not observed in-band," not "infinite" --
+    report it as such rather than guessing.
+    """
+    n = A.shape[0]
+    I = np.eye(n)
+    omega = np.linspace(1e-4, np.pi, n_freq)
+    L = np.array([complex((K @ np.linalg.solve(np.exp(1j * w) * I - A, B)).item())
+                  for w in omega])
+    mag = np.abs(L)
+    phase_deg = np.degrees(np.unwrap(np.angle(L)))
+
+    gain_margin_db = None
+    for i in range(1, len(phase_deg)):
+        if (phase_deg[i - 1] - (-180.0)) * (phase_deg[i] - (-180.0)) < 0:
+            if mag[i] > 1e-12:
+                gain_margin_db = float(20 * np.log10(1.0 / mag[i]))
+            break
+
+    phase_margin_deg = None
+    for i in range(1, len(mag)):
+        if (mag[i - 1] - 1.0) * (mag[i] - 1.0) < 0:
+            phase_margin_deg = float(180.0 + phase_deg[i])
+            break
+
+    return {"gain_margin_db": gain_margin_db, "phase_margin_deg": phase_margin_deg}
+
+
+def plant_gain_margin(A, B, K, k_range=(0.0, 20.0), n=4000):
+    """
+    Classical SISO gain margin (Ch 9.5), as a DIRECT closed-loop eigenvalue
+    sweep over a scalar multiplicative perturbation k at the plant input
+    (u_actual = k * u_nominal = -k*K*x) rather than the frequency-domain
+    crossing search in compute_gain_phase_margins() -- that search reported
+    "n/a" for this system because the loop's phase only reaches -180deg
+    exactly at the Nyquist boundary (omega=pi), a genuine edge case a
+    crossing search can't resolve. This sweep answers the same underlying
+    question directly and maps to a literal, concrete risk for a TRADING
+    controller specifically: how far can the REAL gain between commanded
+    and delivered position change (broker slippage, partial fills,
+    execution latency, fee drag -- k=1 means "delivered exactly as
+    commanded") drift from 1 before the closed loop A - k*B*K goes
+    unstable.
+
+    An earlier version of this swept the AR(1)-fitted alpha_fc parameter
+    instead -- discarded after building it revealed alpha_fc is itself one
+    of this system's closed-loop eigenvalues regardless of K (B only
+    actuates the position state; forecast and vol are open-loop/
+    uncontrollable), so that sweep could never find an instability boundary
+    within a physically valid alpha_fc range and reported "stable
+    everywhere" unconditionally -- a vacuous answer, not a margin. Gain
+    uncertainty at the plant input is where THIS system's real risk
+    actually lives, since (1 - k*k1), the position loop's own eigenvalue,
+    is the only one K's design choices can move at all.
+
+    Holds K FIXED at its nominal (k=1) solution throughout (mirrors
+    reality: the deployed gain has no way to know execution quality has
+    drifted), sweeps k across k_range, and returns the largest contiguous
+    stable interval containing k=1.
+    """
+    grid = np.linspace(*k_range, n)
+    stable = np.empty(n, dtype=bool)
+    for i, k in enumerate(grid):
+        rho = float(max(abs(np.linalg.eigvals(A - k * B @ K))))
+        stable[i] = rho < 1.0
+
+    idx1 = int(np.argmin(np.abs(grid - 1.0)))
+    if not stable[idx1]:
+        return {"lower": None, "upper": None, "nominal": 1.0}
+    lo = hi = idx1
+    while lo > 0 and stable[lo - 1]:
+        lo -= 1
+    while hi < n - 1 and stable[hi + 1]:
+        hi += 1
+    return {"lower": float(grid[lo]), "upper": float(grid[hi]), "nominal": 1.0}
+
+
+# ============================================================
+# Normalized Coprime Factor Robustness Margin (Ch 18.1) -- the
+# THEORETICAL CEILING on robustness for this plant, before ever
+# synthesizing a controller to try to reach it.
+# ============================================================
+def coprime_factor_robustness_margin(A, B, C, D=None):
+    """
+    gamma_min for robust stabilization against normalized left-coprime-
+    factor uncertainty (Zhou/Doyle/Glover Ch 18.1 "Robust Stabilization
+    of Coprime Factors"), via the discrete-time bounded-real Riccati
+    equations (Ch 21.2-21.3 -- this plant is discrete-time, so the
+    book's own continuous-time Ch 18 formulas don't apply directly; this
+    is their discrete analog).
+
+    This is a DIAGNOSTIC, not a controller: it answers "what's the best
+    ANY controller could do here," so LQR/RSLQR/H-inf's own verified
+    margins (compute_gain_phase_margins, plant_gain_margin) can be
+    checked against a real ceiling instead of floating with nothing to
+    compare to. It does NOT replace RSLQR -- the actual McFarlane-Glover
+    synthesis produces a DYNAMIC controller (its own observer state,
+    evolving call to call), not a static gain like every controller this
+    module currently builds. Deliberately stopping here rather than
+    guessing my way through that synthesis from memory and risking a
+    subtly wrong controller sizing real leverage -- see conversation
+    notes on 2026-07-18 for the scoping decision. Next step if this
+    margin shows real headroom over what RSLQR/H-inf already achieve:
+    implement the actual observer-based K(z), which needs
+    PositionController to carry persistent state across calls (it
+    currently doesn't -- get_optimal_position() computes fresh each time).
+
+    Returns {"gamma_min": float, "epsilon_max": float, "X_posdef": bool,
+    "Z_posdef": bool} -- epsilon_max = 1/gamma_min is the maximum
+    normalized-coprime-factor perturbation size this plant can tolerate
+    under SOME controller; below ~0.25-0.3 generally signals a plant
+    that's fundamentally hard to robustly control regardless of design
+    (Ch 18.3's own rule of thumb).
+    """
+    n = A.shape[0]
+    p = C.shape[0]
+    m = B.shape[1]
+    if D is None:
+        D = np.zeros((p, m))
+
+    R = np.eye(m) + D.T @ D     # I + D'D
+    Rt = np.eye(p) + D @ D.T    # I + DD'
+
+    # Control Riccati (X): same discrete ARE machinery solve_lqr already
+    # uses, with state-cost Q = C'C (drive down what's OBSERVED) and
+    # control-cost R = I + D'D (unit control cost, D-corrected).
+    X = linalg.solve_discrete_are(A, B, C.T @ C, R)
+    # Filter/dual Riccati (Z): the SAME equation on the dual system
+    # (A', C', B', D') -- state-cost B*B' (drive down what's DISTURBED),
+    # control-cost Rt = I + DD'.
+    Z = linalg.solve_discrete_are(A.T, C.T, B @ B.T, Rt)
+
+    X_eigs = np.linalg.eigvalsh((X + X.T) / 2)
+    Z_eigs = np.linalg.eigvalsh((Z + Z.T) / 2)
+    X_posdef = bool(np.all(X_eigs > -1e-8))
+    Z_posdef = bool(np.all(Z_eigs > -1e-8))
+
+    rho_XZ = float(max(np.linalg.eigvals(X @ Z).real))
+    gamma_min = float(np.sqrt(1 + max(rho_XZ, 0.0)))
+    epsilon_max = 1.0 / gamma_min
+
+    return {"gamma_min": gamma_min, "epsilon_max": epsilon_max,
+            "X_posdef": X_posdef, "Z_posdef": Z_posdef}
+
+
 def verify_closed_loop_stability(A, B, K):
     """
     Verify closed-loop system x(k+1) = (A - B*K)*x(k) is stable.
     1. Check eigenvalues inside unit circle
     2. Solve Lyapunov equation to find V(x) = x'Px
-    3. Compute gain and phase margins
+    3. Compute gain and phase margins (see compute_gain_phase_margins)
     """
     A_cl = A - B @ K
     eigs = np.linalg.eigvals(A_cl)
@@ -210,12 +521,19 @@ def verify_closed_loop_stability(A, B, K):
     except Exception:
         pass
 
+    try:
+        margins = compute_gain_phase_margins(A, B, K)
+    except Exception:
+        margins = {"gain_margin_db": None, "phase_margin_deg": None}
+
     return {
         "A_cl_eigs": eigs,
         "spectral_radius": rho,
         "stable": stable,
         "lyapunov_ok": lyap_ok,
         "settling_time": int(-1 / np.log(max(rho, 1e-6))) if rho < 1 else float("inf"),
+        "gain_margin_db": margins["gain_margin_db"],
+        "phase_margin_deg": margins["phase_margin_deg"],
     }
 
 
@@ -263,12 +581,20 @@ class PositionController:
         elif method == "hinf":
             gamma = kwargs.get("gamma", 2.0)
             self.K, self.P, self.solved = solve_hinf(A, B, self.Q, self.R, gamma=gamma)
+        elif method == "projective":
+            self.K = solve_projective(A, B, self.Q, self.R)
+            self.P = None   # no Riccati solution of its own -- reuses solve_lqr's P internally, not stored here
+            self.solved = True
         else:
             self.K = np.zeros((1, n))
             self.P = np.eye(n)
             self.solved = False
 
         self.stability = verify_closed_loop_stability(A, B, self.K)
+        try:
+            self.stability["gain_margin_range"] = plant_gain_margin(A, B, self.K)
+        except Exception:
+            self.stability["gain_margin_range"] = {"lower": None, "upper": None, "nominal": 1.0}
 
     def optimal_position(self, state, max_pos=2.0):
         return lqr_position(state, self.K, max_pos)
@@ -420,13 +746,315 @@ def plot_controller(ticker, df, results_dict):
 
 
 # ============================================================
+# Walk-Forward Controller Validation (regime-conditioned) —
+# picks between LQR/RSLQR/H-inf the same way Script 26 picks between
+# forecast models: out-of-sample, not by the in-sample "best final
+# equity over the whole lookback" comparison main() prints below
+# (that comparison re-solves each controller's gain from parameters
+# estimated over the ENTIRE window and then asks which grew equity
+# fastest over that same window -- exactly the kind of full-history
+# hindsight Script 26/29's whole design otherwise avoids). Here, the
+# gain is re-solved periodically using only data seen so far, and the
+# result is scored separately per HMM regime (Script 15) so a
+# controller can win specifically in trending vs. mean-reverting
+# conditions rather than needing one controller to dominate overall.
+# ============================================================
+CONTROLLER_METHODS = ("lqr", "rslqr", "hinf")   # NOT "projective" -- see
+    # solve_projective()'s docstring: verified mathematically correct
+    # (retained eigenvalues match exactly) but empirically INERT for this
+    # plant under both output-set choices tried (2026-07-21) -- Sharpe is
+    # always exactly 0.0 (never trades at all), which would let it
+    # accidentally "win" a regime by default whenever the other three
+    # methods all have negative Sharpe (not a robust choice, just an
+    # artifact of "never trade" beating "lose money"). Left available as
+    # PositionController(method="projective") for direct experimentation,
+    # just excluded from the live walk-forward selection pool.
+CONTROLLER_REFIT_EVERY = 10     # trading days between gain re-solves
+CONTROLLER_MIN_TRAIN   = 90     # min days of history before validation starts
+CONTROLLER_MIN_REGIME_DAYS = 20  # min out-of-sample days in a regime to trust its winner
+
+
+def _regime_state_series(df):
+    """Full-length regime-id array aligned to df["log_return"].dropna()
+    (i.e. same length/index as the `returns` array used everywhere else
+    in this module), or None if Script 15 isn't available. Uses the same
+    whole-history HMM fit Script 15's detect_regime() uses (not a
+    per-day expanding refit -- that would mean an HMM refit at every one
+    of ~250 trading days per ticker, for a label that's only used here
+    to *bucket* an already-causal walk-forward P&L series by market
+    condition, not to make any causal decision itself)."""
+    if not REGIME_CTRL_AVAILABLE:
+        return None
+    try:
+        features, valid = _build_regime_features(df)
+        states, _ = _fit_hmm(features[valid])
+        full = np.full(len(df), -1, dtype=int)
+        full[valid] = states
+        return_mask = df["log_return"].notna().values
+        return full[return_mask]
+    except Exception:
+        return None
+
+
+def walk_forward_validate_controllers(df, methods=CONTROLLER_METHODS,
+                                       refit_every=CONTROLLER_REFIT_EVERY,
+                                       min_train=CONTROLLER_MIN_TRAIN):
+    """
+    Out-of-sample comparison of LQR/RSLQR/H-inf. Every `refit_every`
+    days, (alpha_fc, alpha_vol, beta_track) are re-estimated from data
+    up to that day only (fit_ar1/calibrate_beta_track on the
+    already-causal Kalman trend/vol series), each method's gain K is
+    re-solved from that estimate, and the resulting policy trades the
+    next `refit_every` days before being re-solved again -- so no
+    method's gain is ever fit on data from the period it's scored on.
+
+    Returns {"per_regime": {regime_id: {"best": method|None, "n_days": int,
+    "sharpe": {method: float}}}, "overall": {method: {"ret_pct", "sharpe"}}}.
+    "best" is None where fewer than CONTROLLER_MIN_REGIME_DAYS out-of-sample
+    days were observed in that regime -- not enough evidence to trust a winner.
+    """
+    returns = df["log_return"].dropna().values
+    T = len(returns)
+    out = {"per_regime": {}, "overall": {}}
+    if T < min_train + refit_every or not ADAPTIVE_AVAILABLE:
+        return out
+
+    fc_result = adaptive_forecast(df, horizon=1)
+    trend_series = fc_result["x_hat"][:, 1]
+    vol_series = fc_result["vol_series"]
+    regimes = _regime_state_series(df)
+
+    pos = {m: 0.0 for m in methods}
+    wealth = {m: CAPITAL for m in methods}
+    daily_ret = {m: np.full(T, np.nan) for m in methods}
+
+    for block_start in range(min_train, T, refit_every):
+        train_trend = trend_series[:block_start]
+        train_vol = np.log(np.maximum(vol_series[:block_start], 1e-6))
+        alpha_fc_hat = fit_ar1(train_trend)
+        alpha_vol_hat = fit_ar1(train_vol)
+        beta_track_hat = calibrate_beta_track(train_trend)
+        A, B, _ = build_portfolio_ss(alpha_fc=alpha_fc_hat, alpha_vol=alpha_vol_hat)
+
+        gains = {}
+        controllers = {}
+        for m in methods:
+            kwargs = {"beta_track": beta_track_hat}
+            if m == "rslqr":
+                kwargs["rho"] = 0.5
+            elif m == "hinf":
+                kwargs["gamma"] = 2.0
+            controllers[m] = PositionController(A, B, method=m, **kwargs)
+            gains[m] = controllers[m].K
+
+        block_end = min(block_start + refit_every, T)
+        for k in range(block_start, block_end):
+            log_vol_k = np.log(max(vol_series[k], 1e-6))
+            for m in methods:
+                state = np.array([pos[m], trend_series[k], log_vol_k])
+                u = lqr_position(state, gains[m], max_pos=1.5)
+                trade_cost = abs(u) * 0.001
+                pnl_frac = pos[m] * returns[k] - trade_cost
+                wealth[m] *= max(1.0 + pnl_frac, 1e-6)
+                daily_ret[m][k] = pnl_frac
+                pos[m] = pos[m] + u
+
+    for m in methods:
+        d = daily_ret[m]
+        valid = d[min_train:]
+        valid = valid[np.isfinite(valid)]
+        sharpe = float(np.mean(valid) / max(np.std(valid), 1e-8) * np.sqrt(365)) if len(valid) else float("nan")
+        out["overall"][m] = {"ret_pct": (wealth[m] / CAPITAL - 1) * 100, "sharpe": sharpe}
+
+    # H-inf's margins from the LAST refit block -- a snapshot of the
+    # current gain design's own robustness, not tied to any one regime
+    # (margins are a property of the controller, not of which regime is
+    # active). Used by crisis_pilot_eligible() to require H-inf actually
+    # be robust, not just Sharpe-best, before trusting it in Crisis.
+    hinf_margins = None
+    if "hinf" in controllers:
+        hinf_margins = {
+            "gain_margin_range": controllers["hinf"].stability["gain_margin_range"],
+            "phase_margin_deg": controllers["hinf"].stability["phase_margin_deg"],
+        }
+
+    if regimes is not None and len(regimes) == T:
+        for r in sorted(set(regimes[min_train:].tolist()) - {-1}):
+            mask = (regimes == r)
+            mask[:min_train] = False
+            n_days = int(mask.sum())
+            sharpes = {}
+            for m in methods:
+                d = daily_ret[m][mask]
+                d = d[np.isfinite(d)]
+                sharpes[m] = float(np.mean(d) / max(np.std(d), 1e-8) * np.sqrt(365)) if len(d) else float("nan")
+
+            # Beating the day-count bar only gets a method considered; it
+            # additionally has to beat the runner-up by a margin a moving-block
+            # bootstrap CI on the daily paired return difference can't
+            # attribute to noise (see moving_block_bootstrap_ci) -- a Sharpe
+            # ranking over a modest regime-day sample is exactly the kind of
+            # point-estimate edge that can vanish under resampling.
+            best, edge_ci = None, None
+            candidates = {m: s for m, s in sharpes.items() if np.isfinite(s)}
+            if n_days >= CONTROLLER_MIN_REGIME_DAYS and candidates:
+                ranked = sorted(candidates, key=lambda m: candidates[m], reverse=True)
+                top = ranked[0]
+                if len(ranked) >= 2 and BOOTSTRAP_AVAILABLE:
+                    runner_up = ranked[1]
+                    d_top, d_runner = daily_ret[top][mask], daily_ret[runner_up][mask]
+                    pair_mask = np.isfinite(d_top) & np.isfinite(d_runner)
+                    lo, hi, _ = moving_block_bootstrap_ci(d_top[pair_mask] - d_runner[pair_mask],
+                                                           ci=SIGNIFICANCE_CI)
+                    edge_ci = [lo, hi]
+                    if np.isfinite(lo) and lo > 0:
+                        best = top
+                else:
+                    best = top   # only one finite candidate, or bootstrap unavailable
+
+            # String key: matches the type json.load() hands back on every
+            # subsequent (disk-cached) read -- a fresh, uncached result must
+            # be keyed identically to a round-tripped one, or the very call
+            # that just computed it fails its own str(regime_id) lookup below.
+            out["per_regime"][str(int(r))] = {"best": best, "n_days": n_days, "sharpe": sharpes,
+                                               "edge_ci": edge_ci, "hinf_margins": hinf_margins}
+
+    return out
+
+
+CONTROLLER_CACHE_PATH = os.path.join(CACHE_DIR, "controller_walkforward_best.json")
+CONTROLLER_CACHE_TTL_HOURS = 24.0
+
+
+def _get_or_refresh_controller_cache(ticker: str, df,
+                                      ttl_hours: float = CONTROLLER_CACHE_TTL_HOURS) -> dict:
+    """Shared cache-fetch-or-refresh step behind get_cached_best_controller
+    and crisis_pilot_eligible, so both read the same underlying
+    walk-forward result (one validation run/ticker/ttl_hours, not two).
+    Returns the per_regime dict directly (see data_loader.get_or_refresh_cache)."""
+    def _compute():
+        try:
+            result = walk_forward_validate_controllers(df)
+        except Exception:
+            result = {"per_regime": {}}
+        return result.get("per_regime", {})
+    return get_or_refresh_cache(CONTROLLER_CACHE_PATH, ttl_hours, _compute, key=ticker)
+
+
+def get_cached_best_controller(ticker: str, df, regime_id: int, fallback: str = "lqr",
+                                ttl_hours: float = CONTROLLER_CACHE_TTL_HOURS) -> str:
+    """Which controller (lqr/rslqr/hinf) has walk-forward-beaten the
+    others FOR THIS REGIME, re-validated at most once per ttl_hours per
+    ticker (mirrors Script 26's get_cached_best_model). Falls back to
+    `fallback` if Script 15/20 are unavailable, there isn't enough
+    out-of-sample history yet, or nothing has beaten LQR by enough days
+    of evidence in this regime."""
+    per_regime = _get_or_refresh_controller_cache(ticker, df, ttl_hours=ttl_hours)
+    regime_entry = per_regime.get(str(regime_id))
+    if not regime_entry or not regime_entry.get("best"):
+        return fallback
+    return regime_entry["best"]
+
+
+def is_best_controller_cached(ticker: str, ttl_hours: float = CONTROLLER_CACHE_TTL_HOURS) -> bool:
+    """True if get_cached_best_controller(ticker, ...) would return
+    instantly (a fresh cache hit) rather than trigger
+    walk_forward_validate_controllers()'s Kalman forecast + LQR/RSLQR/
+    H-inf block-refit loop. Mirrors 16_backtesting.py's
+    is_quantile_timeframe_cached() / Script 25's is_ml_timeframe_cached()
+    / Script 26's is_best_model_cached() -- same reason: bounding how many
+    NEW (cache-miss) sweeps 30_live_executor.py's per-ticker loop runs per
+    --loop cycle. Never raises -- a corrupt/missing cache file just means
+    "not cached." """
+    try:
+        cache = load_json_cache(CONTROLLER_CACHE_PATH)
+        entry = cache.get(ticker)
+        if not entry:
+            return False
+        return (pd.Timestamp.now().timestamp() - entry.get("ts", 0)) / 3600 < ttl_hours
+    except Exception:
+        return False
+
+
+# ============================================================
+# Crisis-Regime Pilot — Script 17's regime_id==2 (Crisis) is a blanket
+# no-trade gate: even a walk-forward-validated controller never gets a
+# chance to size a position there. This is a narrow, opt-in relaxation
+# of that gate, NOT a general "trust the backtest" move -- eligibility
+# requires both a much larger out-of-sample sample than the
+# CONTROLLER_MIN_REGIME_DAYS bar used for the routine LQR/RSLQR/H-inf
+# leverage modulator, AND that H-inf specifically (never LQR/RSLQR) is
+# the validated winner, since H-inf is the one method actually designed
+# to bound worst-case disturbance response -- the property that matters
+# in a regime defined by top-quartile realized volatility. Script 17's
+# calc_leverage() already forces exactly 1x for any Crisis-regime trade via
+# its own regime_cap/floor, so no separate pilot leverage cap is needed there.
+# ============================================================
+CRISIS_REGIME_ID = 2
+CRISIS_PILOT_MIN_DAYS_MULTIPLE = 2   # Crisis pilot needs this many times the routine evidence bar
+CRISIS_PILOT_MIN_DAYS = CONTROLLER_MIN_REGIME_DAYS * CRISIS_PILOT_MIN_DAYS_MULTIPLE
+
+# Minimum acceptable H-inf gain margin range, checked in ADDITION to the
+# Sharpe-based "hinf won" verdict below (2026-07-21) -- H-infinity's entire
+# justification is worst-case robustness, not average risk-adjusted return,
+# so a Sharpe win alone doesn't actually validate what H-inf is FOR. Reuses
+# plant_gain_margin()'s own framing (tolerate execution gain uncertainty --
+# broker slippage, partial fills, latency, fee drag -- from k=1 nominal):
+# require the stable k-interval to span at least [0.5, 2.0], i.e. survive
+# at least a 2x gain shortfall AND a 2x gain overshoot before the closed
+# loop goes unstable. Not a new invented number -- the same execution-
+# quality framing plant_gain_margin()'s own docstring already uses.
+CRISIS_PILOT_MIN_GAIN_MARGIN_LOWER = 0.5
+CRISIS_PILOT_MIN_GAIN_MARGIN_UPPER = 2.0
+
+
+def crisis_pilot_eligible(ticker: str, df, min_days: int = CRISIS_PILOT_MIN_DAYS):
+    """Returns (eligible: bool, regime_entry: dict). eligible is True only
+    when the Crisis regime's walk-forward winner is H-inf, backed by at
+    least `min_days` out-of-sample trading days for this ticker, AND
+    H-inf's own gain margin (captured alongside the walk-forward result --
+    see walk_forward_validate_controllers()'s hinf_margins) clears
+    CRISIS_PILOT_MIN_GAIN_MARGIN_LOWER/_UPPER. Sharpe alone no longer
+    green-lights the Crisis pilot -- see this constant's own comment for
+    why that's not enough to trust H-inf specifically."""
+    try:
+        per_regime = _get_or_refresh_controller_cache(ticker, df)
+    except Exception:
+        return False, {}
+    regime_entry = per_regime.get(str(CRISIS_REGIME_ID), {})
+    sharpe_eligible = (regime_entry.get("best") == "hinf"
+                       and regime_entry.get("n_days", 0) >= min_days)
+    if not sharpe_eligible:
+        return False, regime_entry
+
+    margins = regime_entry.get("hinf_margins") or {}
+    gm_range = margins.get("gain_margin_range") or {}
+    lower, upper = gm_range.get("lower"), gm_range.get("upper")
+    margin_ok = (lower is not None and upper is not None
+                 and lower <= CRISIS_PILOT_MIN_GAIN_MARGIN_LOWER
+                 and upper >= CRISIS_PILOT_MIN_GAIN_MARGIN_UPPER)
+    return margin_ok, regime_entry
+
+
+# ============================================================
 # Public API for Script 17
 # ============================================================
-def get_optimal_position(df, method="lqr"):
+def get_optimal_position(df, method="lqr", ticker=None, regime_id=None):
     """
     Returns optimal position fraction and controller diagnostics
-    for use by the trade planner.
+    for use by the trade planner. If `ticker` and `regime_id` are given,
+    the controller method is chosen by walk-forward validated,
+    regime-conditioned selection (see get_cached_best_controller) instead
+    of always using `method` -- `method` becomes the fallback for when
+    that selection can't run or hasn't got enough evidence yet.
     """
+    resolved_method = method
+    if ticker is not None and regime_id is not None:
+        try:
+            resolved_method = get_cached_best_controller(ticker, df, regime_id, fallback=method)
+        except Exception:
+            resolved_method = method
+
     # Per-ticker system ID -- same calibration as main()'s backtest path,
     # so Script 17's live sizing isn't silently running a different
     # config than what was actually validated (see fit_ar1 /
@@ -444,7 +1072,7 @@ def get_optimal_position(df, method="lqr"):
             pass
 
     A, B, C = build_portfolio_ss(alpha_fc=alpha_fc_hat, alpha_vol=alpha_vol_hat)
-    ctrl = PositionController(A, B, method=method, beta_track=beta_track_hat)
+    ctrl = PositionController(A, B, method=resolved_method, beta_track=beta_track_hat)
 
     returns = df["log_return"].dropna().values
     vol = float(pd.Series(returns).rolling(20).std().iloc[-1])
@@ -455,11 +1083,14 @@ def get_optimal_position(df, method="lqr"):
 
     return {
         "position_frac": float(opt_pos),
-        "method": method,
+        "method": resolved_method,
         "stable": ctrl.stability["stable"],
         "spectral_radius": ctrl.stability["spectral_radius"],
         "settling_time": ctrl.stability["settling_time"],
         "gain_K": ctrl.K.flatten().tolist(),
+        "gain_margin_db": ctrl.stability["gain_margin_db"],
+        "phase_margin_deg": ctrl.stability["phase_margin_deg"],
+        "gain_margin_range": ctrl.stability["gain_margin_range"],
     }
 
 
@@ -516,10 +1147,16 @@ def main():
 
                 ret = (eq[-1] / eq[0] - 1) * 100
                 stab = ctrl.stability
+                gm = f"{stab['gain_margin_db']:.1f}dB" if stab['gain_margin_db'] is not None else "n/a"
+                pm = f"{stab['phase_margin_deg']:.0f}deg" if stab['phase_margin_deg'] is not None else "n/a"
+                gmr = stab["gain_margin_range"]
+                gm_band = (f"[{gmr['lower']:.2f}x,{gmr['upper']:.2f}x]"
+                           if gmr.get("lower") is not None else "UNSTABLE AT NOMINAL")
                 print(f"  {name:<8}: ret={ret:+.1f}%  "
                       f"stable={'Y' if stab['stable'] else 'N'}  "
                       f"rho={stab['spectral_radius']:.4f}  "
                       f"settling={stab['settling_time']}d  "
+                      f"GM={gm}  PM={pm}  execution_gain_stable={gm_band}  "
                       f"K={ctrl.K.flatten().round(4).tolist()}")
 
             bh = (df["close"].iloc[-1] / df["close"].iloc[0] - 1) * 100

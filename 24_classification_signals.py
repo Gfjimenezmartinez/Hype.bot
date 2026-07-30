@@ -63,7 +63,7 @@ warnings.filterwarnings("ignore")
 from sklearn.svm import SVC
 from sklearn.neural_network import MLPClassifier
 from sklearn.neighbors import KNeighborsClassifier
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.ensemble import RandomForestClassifier, HistGradientBoostingClassifier
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
@@ -268,6 +268,44 @@ def fit_logistic(X_tr, y_tr):
     return clf
 
 
+# ============================================================
+# MLP: single fixed-size hidden layer, for live use (not the
+# capacity-sweep diagnostic above) -- same Pipeline/hyperparameter
+# choices as mlp_capacity_sweep(), just one size, not a sweep.
+# ============================================================
+MLP_HIDDEN_SIZE = 10   # mid-range of HIDDEN_SIZES -- ~12-20 input features,
+                        # small (~150-300 row) training sets typical here,
+                        # a larger hidden layer overfits before it helps.
+
+
+def fit_mlp(X_tr, y_tr, hidden_layer_size=MLP_HIDDEN_SIZE):
+    clf = Pipeline([
+        ("scaler", StandardScaler()),
+        ("mlp", MLPClassifier(hidden_layer_sizes=(hidden_layer_size,), activation="logistic",
+                               solver="sgd", alpha=1e-2, max_iter=200,
+                               learning_rate_init=0.1, random_state=42)),
+    ])
+    clf.fit(X_tr, y_tr)
+    return clf
+
+
+# ============================================================
+# Gradient-boosted trees (2026-07-28): tree-based baseline, less prone to
+# overfitting on raw tabular price/indicator arrays than a small MLP.
+# sklearn's own HistGradientBoostingClassifier -- xgboost/lightgbm aren't
+# installed in this environment; this delivers the same "tree-based, not
+# deep-learning" property with zero new dependency. No StandardScaler (tree
+# splits are scale-invariant, unlike logistic/MLP above) and no grid
+# search, matching fit_logistic/fit_mlp's own fixed-hyperparameter style --
+# this file does no hyperparameter search for any of its three live
+# candidates.
+# ============================================================
+def fit_hgb(X_tr, y_tr):
+    clf = HistGradientBoostingClassifier(max_iter=100, random_state=42)
+    clf.fit(X_tr, y_tr)
+    return clf
+
+
 def confidence_threshold_curve(clf, X_te, y_te, thresholds=CONF_THRESHOLDS):
     """
     Selective prediction: at each confidence threshold t, only 'trade' on
@@ -289,6 +327,44 @@ def confidence_threshold_curve(clf, X_te, y_te, thresholds=CONF_THRESHOLDS):
         else:
             accuracy.append(np.nan)
     return np.array(coverage), np.array(accuracy)
+
+
+def permutation_test_accuracy(y_true, y_pred, n_perm=2000, seed=42):
+    """
+    One-sided permutation test: is y_pred's accuracy against y_true
+    distinguishable from chance? Repeatedly shuffles y_true (breaking
+    any real relationship to y_pred while preserving its class balance)
+    and recomputes accuracy against the FIXED y_pred, building an
+    empirical null distribution of "accuracy you'd see from a model
+    with no real predictive power over these same predictions."
+    Returns (observed_accuracy, p_value) where p_value = P(null >= observed).
+
+    Chosen over a closed-form binomial test (which would give an
+    equivalent answer for plain accuracy) because the same shuffle
+    machinery generalizes to non-binary statistics -- e.g. average
+    realized P&L per signal, which Script 29 also tracks -- with no
+    change to the procedure.
+    """
+    y_true = np.asarray(y_true)
+    y_pred = np.asarray(y_pred)
+    n = len(y_true)
+    if n == 0 or len(np.unique(y_true)) < 2:
+        # A degenerate y_true (every held-out outcome the same class, e.g.
+        # a persistent trend) has a point-mass permutation null -- shuffling
+        # it changes nothing, so every resample would trivially match the
+        # observed accuracy and this would silently return p=1.0 regardless
+        # of how well y_pred actually did. NaN signals "cannot compute a
+        # meaningful p-value here" rather than a false "definitely not
+        # significant"; callers already treat NaN like an untested case
+        # (any `<= alpha` comparison against NaN is False in Python).
+        return float(np.mean(y_true == y_pred)) if n else float("nan"), float("nan")
+    observed = float(np.mean(y_true == y_pred))
+    rng = np.random.default_rng(seed)
+    null_acc = np.empty(n_perm)
+    for i in range(n_perm):
+        null_acc[i] = np.mean(rng.permutation(y_true) == y_pred)
+    p_value = float((np.sum(null_acc >= observed) + 1) / (n_perm + 1))
+    return observed, p_value
 
 
 # ============================================================

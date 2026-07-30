@@ -27,6 +27,7 @@ just assumed accurate at longer lead times.
 ================================================================
 """
 
+import os
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -34,7 +35,50 @@ from matplotlib.gridspec import GridSpec
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
+from data_loader import load_all_assets, LOOKBACK_DAYS, format_price, CACHE_DIR, get_or_refresh_cache, load_json_cache
+
+
+# ============================================================
+# Moving-Block Bootstrap — shared significance-testing utility. Every
+# walk-forward comparison in this suite (this script's model selection,
+# Script 21's controller selection) ultimately picks a "winner" by
+# comparing a point-estimate metric (RMSE, Sharpe) across a finite,
+# SERIALLY CORRELATED sample of daily values (returns/errors are
+# autocorrelated and vol-clusters, they are not i.i.d.). A naive
+# i.i.d. bootstrap (or a t-test) would understate that correlation and
+# overstate confidence in the winner. The moving-block bootstrap
+# (Kunsch 1989) resamples contiguous BLOCKS of days instead of
+# individual days, preserving short-range serial dependence in each
+# resample.
+# ============================================================
+def moving_block_bootstrap_ci(x, block_size=None, n_boot=1000, ci=0.90,
+                               seed=42, statistic=np.mean):
+    """
+    Moving-block bootstrap confidence interval for `statistic` applied to
+    1-D array `x` (e.g. a daily paired difference: methodA - methodB, so
+    a CI excluding zero means the difference is distinguishable from
+    noise, not just a lucky point estimate over this sample). Returns
+    (lo, hi, boot_stats); (nan, nan, empty array) if `x` has under 10
+    finite values -- too few blocks for a meaningful resample.
+    """
+    x = np.asarray(x, dtype=float)
+    x = x[np.isfinite(x)]
+    n = len(x)
+    if n < 10:
+        return float("nan"), float("nan"), np.array([])
+    if block_size is None:
+        block_size = max(1, int(round(n ** (1 / 3))))   # standard block-length heuristic
+    block_size = min(block_size, n)
+    rng = np.random.default_rng(seed)
+    n_blocks = int(np.ceil(n / block_size))
+    boot_stats = np.empty(n_boot)
+    for b in range(n_boot):
+        starts = rng.integers(0, n - block_size + 1, size=n_blocks)
+        sample = np.concatenate([x[s:s + block_size] for s in starts])[:n]
+        boot_stats[b] = statistic(sample)
+    alpha = 1 - ci
+    lo, hi = np.percentile(boot_stats, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+    return float(lo), float(hi), boot_stats
 
 try:
     from importlib import import_module as _im
@@ -322,6 +366,163 @@ def compute_metrics_multi(actual, fc_dict, horizons=HORIZONS, min_train=MIN_TRAI
             out[h_label][name]["TheilU"] = (r / naive_rmse
                                              if naive_rmse and naive_rmse > 0 else np.nan)
     return out
+
+
+# ============================================================
+# Cached Best-Model Selection + Fast Single-Shot Forecast — for Script
+# 17's live forecast_return(), which previously always tried Script 20's
+# Kalman forecast first with a fixed ARIMA fallback, regardless of
+# whether Kalman was actually winning walk-forward for that specific
+# ticker. Mirrors Script 25's get_cached_best_timeframe pattern: the
+# expensive O(T^2) walk-forward validation above (the Kalman refit-at-
+# every-t loop) runs at most once per ttl_hours per ticker, cached;
+# single_forecast() below produces today's actual point forecast in
+# O(T) by reusing the same per-model building blocks without re-running
+# the walk-forward loop, which exists only to VALIDATE accuracy, not to
+# produce a live number.
+# ============================================================
+BEST_MODEL_CACHE_PATH = os.path.join(CACHE_DIR, "walkforward_best_model.json")
+BEST_MODEL_CACHE_TTL_HOURS = 24.0
+
+
+SIGNIFICANCE_CI = 0.90   # moving-block bootstrap CI level for the "best beats runner-up" gate
+
+
+def best_model_for_ticker(returns, horizon_days=5, min_train=MIN_TRAIN, ewma_span=EWMA_SPAN):
+    """Walk-forward-validates every candidate model at horizon_days and
+    returns (best_model_name, metrics_at_that_horizon, significance).
+    'Naive' winning is a real, useful result -- it means nothing tested
+    actually beats a no-change forecast for this ticker right now, not a
+    failure.
+
+    Ranked by HitRate (directional/sign accuracy), not RMSE (2026-07-28) --
+    compute_metrics_multi() already computes both per candidate; RMSE
+    rewards a model that's magnitude-close but direction-wrong over one
+    that's magnitude-off but direction-right, which is backwards for a
+    forecast whose only live consumption (17_trade_planner.py's
+    forecast_return -> direction decision) is its SIGN, not its magnitude.
+
+    The HitRate-ranked winner is only kept if it beats the runner-up by a
+    margin a moving-block bootstrap CI can't attribute to noise -- tested
+    on the SAME directional-hit quantity now being ranked on (a squared-
+    error-based significance test would validate the wrong thing once
+    ranking is by HitRate) -- otherwise this falls back to Naive, since a
+    point-estimate edge over a modest walk-forward sample is exactly the
+    kind of margin that can vanish under resampling (see
+    moving_block_bootstrap_ci)."""
+    h_label = f"{horizon_days}d"
+    actual, fc = walk_forward_forecasts_multi(np.asarray(returns), min_train=min_train,
+                                               ewma_span=ewma_span, horizons={h_label: horizon_days})
+    metrics = compute_metrics_multi(actual, fc, horizons={h_label: horizon_days},
+                                     min_train=min_train)[h_label]
+    valid = {n: v for n, v in metrics.items() if np.isfinite(v["RMSE"])}
+    significance = {"tested": False, "significant": None, "runner_up": None, "edge_ci": None}
+    if not valid:
+        return "Naive", metrics, significance
+
+    ranked = sorted(valid, key=lambda n: -valid[n]["HitRate"] if np.isfinite(valid[n]["HitRate"]) else np.inf)
+    best = ranked[0]
+    if best == "Naive" or len(ranked) < 2:
+        return best, metrics, significance
+
+    a_full = actual[h_label]
+    mask = ~np.isnan(a_full)
+    mask[:min_train] = False
+    a = a_full[mask]
+    hit_best = (np.sign(a) == np.sign(fc[best][h_label][mask])).astype(float)
+    # Tested against a fixed 50% CHANCE baseline, not the runner-up model
+    # or "Naive" -- tried comparing against the runner-up (2nd-ranked
+    # model) first, then against "Naive" specifically, and rejected both:
+    # a "no-change" forecast has an ~0% HitRate BY CONSTRUCTION (sign(0)
+    # can never match a nonzero actual return, unlike RMSE where predicting
+    # no change is often a genuinely strong minimizer for noisy financial
+    # returns) -- comparing against either would make almost any positive
+    # hit rate look "significant" against a baseline that structurally
+    # can't score above ~0%, the opposite of a meaningful bar. Chance
+    # (50%) is the standard, dimensionally correct null hypothesis for
+    # "does this model have real directional skill" on a binary sign call.
+    diff = hit_best - 0.5
+    lo, hi, _ = moving_block_bootstrap_ci(diff, ci=SIGNIFICANCE_CI)
+    significant = np.isfinite(lo) and lo > 0
+    significance = {"tested": True, "significant": bool(significant),
+                     "runner_up": "chance (50%)", "edge_ci": [lo, hi]}
+    if not significant:
+        return "Naive", metrics, significance
+    return best, metrics, significance
+
+
+def get_cached_best_model(ticker: str, returns, horizon_days: int = 5,
+                           ttl_hours: float = BEST_MODEL_CACHE_TTL_HOURS) -> str:
+    """Cached wrapper around best_model_for_ticker() -- which model has
+    walk-forward-beaten the others for `ticker` at horizon_days,
+    re-validated at most once per ttl_hours. Which forecast method wins
+    is a slow-moving property, not worth Script 26's O(T^2) Kalman
+    refit loop on every call."""
+    def _compute():
+        best, _, _ = best_model_for_ticker(returns, horizon_days=horizon_days)
+        return best
+    return get_or_refresh_cache(BEST_MODEL_CACHE_PATH, ttl_hours, _compute,
+                                 key=f"{ticker}_{horizon_days}d")
+
+
+def is_best_model_cached(ticker: str, horizon_days: int = 5,
+                          ttl_hours: float = BEST_MODEL_CACHE_TTL_HOURS) -> bool:
+    """True if get_cached_best_model(ticker, ...) would return instantly
+    (a fresh cache hit) rather than trigger best_model_for_ticker()'s
+    O(T^2) Kalman walk-forward refit loop + moving-block bootstrap CI.
+    Mirrors 16_backtesting.py's is_quantile_timeframe_cached() / Script
+    25's is_ml_timeframe_cached() -- same reason: bounding how many NEW
+    (cache-miss) sweeps 30_live_executor.py's per-ticker loop runs per
+    --loop cycle. Never raises -- a corrupt/missing cache file just means
+    "not cached." """
+    try:
+        cache = load_json_cache(BEST_MODEL_CACHE_PATH)
+        entry = cache.get(f"{ticker}_{horizon_days}d")
+        if not entry:
+            return False
+        return (pd.Timestamp.now().timestamp() - entry.get("ts", 0)) / 3600 < ttl_hours
+    except Exception:
+        return False
+
+
+def single_forecast(model_name: str, returns, horizon_days: int = 5, df=None,
+                     ewma_span: int = EWMA_SPAN):
+    """Fast O(T) point forecast (cumulative horizon_days log-return) from
+    a single named model -- the O(T) single-fit versions of the same
+    model families walk_forward_forecasts_multi validates, NOT that
+    O(T^2) walk-forward loop itself. Returns None (caller should fall
+    back) if the model can't be evaluated (e.g. Kalman unavailable)."""
+    arr = np.asarray(returns)
+    if model_name == "Naive":
+        return 0.0
+    if model_name == "HistMean":
+        return float(arr.mean()) * horizon_days
+    if model_name == "EWMA":
+        return float(pd.Series(arr).ewm(span=ewma_span).mean().iloc[-1]) * horizon_days
+    if model_name == "AR1":
+        mu, phi, last = _ar1_fit(arr)
+        return _ar1_decaying_sum(last, mu, phi, horizon_days)
+    if model_name == "Ensemble":
+        mu, phi, last = _ar1_fit(arr)
+        ar1_fc  = _ar1_decaying_sum(last, mu, phi, horizon_days)
+        hist_fc = float(arr.mean()) * horizon_days
+        ewma_fc = float(pd.Series(arr).ewm(span=ewma_span).mean().iloc[-1]) * horizon_days
+        # Equal weights -- the same cold-start behavior
+        # walk_forward_forecasts_multi itself falls back to before enough
+        # rolling error history exists to weight components by accuracy.
+        return float(np.mean([hist_fc, ewma_fc, ar1_fc]))
+    if model_name == "Kalman":
+        if not KALMAN_AVAILABLE or df is None:
+            return None
+        try:
+            result = _r20.adaptive_forecast(df, horizon=horizon_days)
+            last_price = float(df["close"].iloc[-1])
+            fc_prices = result["fc_prices"]
+            fc_rets = np.diff(np.log(np.concatenate([[last_price], fc_prices])))
+            return float(np.sum(fc_rets))
+        except Exception:
+            return None
+    return None
 
 
 # ============================================================
