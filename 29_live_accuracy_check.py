@@ -83,7 +83,7 @@ LOG_COLS  = ["date", "ticker", "ml_signal", "ml_confidence", "close_at_call",
 TRADE_LOG_PATH = os.path.join(SUITE_DIR, "trade_outcomes_log.csv")
 TRADE_LOG_COLS = ["ticker", "entry_date", "direction", "entry_price", "sl1", "sl2", "tp1", "tp2",
                    "status", "exit_date", "exit_price", "return_pct", "days_held",
-                   "regime", "crisis_pilot"]
+                   "regime", "crisis_pilot", "mfe_pct", "mae_pct"]
 
 LIVE_LOG_PATH       = os.path.join(SUITE_DIR, "live_orders_log.csv")   # written by Script 30
 LIVE_PERF_PLOT_PATH = os.path.join(SUITE_DIR, "reports", "live_performance.png")
@@ -239,9 +239,23 @@ def resolve_open_trades(trade_log, assets_data, max_hold_days=HORIZON_DAYS):
     outcome). Resolves to SL1_HIT/SL2_HIT/TP1_HIT/TP2_HIT, or TIMEOUT after
     max_hold_days (exit at that day's close), or leaves the row OPEN if
     not enough bars have elapsed yet.
+
+    Also tracks MFE/MAE (Maximum Favorable/Adverse Excursion, 2026-07-29)
+    along the same walk -- the best and worst price the trade reached in
+    each direction before resolving (or so far, if still OPEN), as a % of
+    entry price. Recomputed from entry_date every call (same as the rest of
+    this function -- no incremental state), over every elapsed daily bar,
+    not just the bar that ultimately resolved the trade. This is what
+    actually answers "are our stops/targets sized right": MAE consistently
+    running much deeper than sl1 before recovering means sl1 is too tight
+    and cutting winners; MFE consistently running well past tp1 before
+    pulling back means tp1 is leaving money on the table.
     """
     if trade_log.empty:
         return trade_log
+    for col in ("mfe_pct", "mae_pct"):
+        if col not in trade_log.columns:
+            trade_log[col] = np.nan
     open_mask = trade_log["status"] == "OPEN"
     for idx in trade_log[open_mask].index:
         row = trade_log.loc[idx]
@@ -259,8 +273,16 @@ def resolve_open_trades(trade_log, assets_data, max_hold_days=HORIZON_DAYS):
         sl1, sl2, tp1, tp2 = float(row["sl1"]), float(row["sl2"]), float(row["tp1"]), float(row["tp2"])
 
         resolved = False
+        best_favorable = worst_adverse = entry_price
         for days_held, dt in enumerate(after[:max_hold_days], start=1):
             hi, lo = float(df.loc[dt, "high"]), float(df.loc[dt, "low"])
+            if direction == "LONG":
+                best_favorable = max(best_favorable, hi)
+                worst_adverse = min(worst_adverse, lo)
+            else:
+                best_favorable = min(best_favorable, lo)
+                worst_adverse = max(worst_adverse, hi)
+
             if direction == "LONG":
                 if lo <= sl2:
                     status, exit_price = "SL2_HIT", sl2
@@ -298,6 +320,13 @@ def resolve_open_trades(trade_log, assets_data, max_hold_days=HORIZON_DAYS):
                    else (entry_price - exit_price) / entry_price)
             trade_log.loc[idx, ["status", "exit_date", "exit_price", "return_pct", "days_held"]] = \
                 ["TIMEOUT", str(dt.date()), exit_price, ret, max_hold_days]
+
+        mfe_pct = ((best_favorable - entry_price) / entry_price if direction == "LONG"
+                   else (entry_price - best_favorable) / entry_price)
+        mae_pct = ((entry_price - worst_adverse) / entry_price if direction == "LONG"
+                   else (worst_adverse - entry_price) / entry_price)
+        trade_log.loc[idx, "mfe_pct"] = mfe_pct
+        trade_log.loc[idx, "mae_pct"] = mae_pct
 
     return trade_log
 
@@ -562,6 +591,28 @@ def main():
     else:
         print("  No resolved paper trades yet -- run this again after SL/TP has time to hit.")
 
+    if len(resolved) and "mfe_pct" in resolved.columns:
+        mfe = resolved["mfe_pct"].dropna().astype(float)
+        mae = resolved["mae_pct"].dropna().astype(float)
+        if len(mfe) and len(mae):
+            wins_mask = resolved["status"].isin(["TP1_HIT", "TP2_HIT"])
+            losses_mask = resolved["status"].isin(["SL1_HIT", "SL2_HIT"])
+            print(f"  MFE/MAE (all resolved, n={len(mfe)}): "
+                  f"avg MFE={mfe.mean():+.2%} (best-in-favor before exit)  "
+                  f"avg MAE={mae.mean():+.2%} (worst-against before exit)")
+            if wins_mask.any():
+                w_mfe = resolved.loc[wins_mask, "mfe_pct"].dropna().astype(float)
+                w_mae = resolved.loc[wins_mask, "mae_pct"].dropna().astype(float)
+                print(f"    Winners (n={wins_mask.sum()}): avg MFE={w_mfe.mean():+.2%}  "
+                      f"avg MAE={w_mae.mean():+.2%}  -- large MAE on winners means sl1 could be "
+                      f"cutting some of these short before they recover")
+            if losses_mask.any():
+                l_mfe = resolved.loc[losses_mask, "mfe_pct"].dropna().astype(float)
+                l_mae = resolved.loc[losses_mask, "mae_pct"].dropna().astype(float)
+                print(f"    Losers  (n={losses_mask.sum()}): avg MFE={l_mfe.mean():+.2%}  "
+                      f"avg MAE={l_mae.mean():+.2%}  -- large MFE on losers means tp1 could be "
+                      f"leaving profit on the table before they reverse into a loss")
+
     if len(resolved) and "crisis_pilot" in resolved.columns:
         pilot_resolved = resolved[resolved["crisis_pilot"].fillna(False).astype(bool)]
         if len(pilot_resolved):
@@ -605,6 +656,21 @@ def main():
             print(f"  Worst: {live_summary['worst']['ticker']}  ${live_summary['worst']['realized_pnl']:+,.2f}")
             print("\n  Per-ticker:")
             print(live_summary["per_ticker"].to_string())
+            if "mfe_pct" in live_closed.columns and "mae_pct" in live_closed.columns:
+                mfe = live_closed["mfe_pct"].dropna().astype(float)
+                mae = live_closed["mae_pct"].dropna().astype(float)
+                if len(mfe) and len(mae):
+                    wins_mask = live_closed["realized_pnl"].astype(float) > 0
+                    print(f"\n  MFE/MAE (real closed trades, n={len(mfe)}, 1h-bar intraday walk): "
+                          f"avg MFE={mfe.mean():+.2%}  avg MAE={mae.mean():+.2%}")
+                    if wins_mask.any() and live_closed.loc[wins_mask, "mae_pct"].notna().any():
+                        w_mae = live_closed.loc[wins_mask, "mae_pct"].dropna().astype(float)
+                        print(f"    Winners (n={len(w_mae)}): avg MAE={w_mae.mean():+.2%}  "
+                              f"-- large values mean sl1 could be cutting real winners short")
+                    if (~wins_mask).any() and live_closed.loc[~wins_mask, "mfe_pct"].notna().any():
+                        l_mfe = live_closed.loc[~wins_mask, "mfe_pct"].dropna().astype(float)
+                        print(f"    Losers  (n={len(l_mfe)}): avg MFE={l_mfe.mean():+.2%}  "
+                              f"-- large values mean tp1 could be leaving real profit on the table")
             plot_live_performance(live_closed)
             print(f"\n  Chart saved to {LIVE_PERF_PLOT_PATH}")
         else:

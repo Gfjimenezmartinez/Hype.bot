@@ -76,15 +76,41 @@ LOOKBACK = 60                  # bars for the return-distribution fit, same conv
                                  # generate_plan() uses (quantile_levels(..., lookback=60))
 VOL_WINDOW = 20                # trailing bars for this scalp's own SL/TP vol estimate
 
+MAX_HOLD_MINUTES_DEFAULT = 20  # close a FILLED position that hasn't resolved via SL/TP --
+                                 # genuinely new mechanism, no existing bot has one (see module
+                                 # docstring). Moved above the risk block below (2026-07-30) --
+                                 # SL_VOL_HOLD_BARS now needs it defined first.
+
 # ── Risk on each scalp ───────────────────────────────────────
-SL_VOL_MULT = 1.5
-TP_VOL_MULT = 2.0              # ~1.3R -- modest, appropriate for a fast mean-reversion bounce
+SL_VOL_HOLD_BARS = MAX_HOLD_MINUTES_DEFAULT // 5   # = 4 bars at the default 5m interval --
+                                 # 2026-07-30, same fix class as 30_live_executor.py's
+                                 # MOMENTUM_SQUEEZE_SL_HOLD_BARS: `vol` below is a SINGLE-bar
+                                 # return std, but a filled scalp can legitimately live for
+                                 # its full MAX_HOLD_MINUTES before the max-hold close kicks
+                                 # in -- up to 4 bars, not 1. A stop sized for one bar's noise
+                                 # gets clipped by ordinary multi-bar drift well before that.
+                                 # Confirmed real: PUMP's real closed scalps tonight held
+                                 # 9-22min (1.8-4.4 bars) against a 1-bar-calibrated stop.
+                                 # Unlike momentum this uses the EXACT hold ceiling (scalp has
+                                 # a hard MAX_HOLD_MINUTES cutoff), not an empirical estimate.
+                                 # Uses MAX_HOLD_MINUTES_DEFAULT, not args.max_hold_minutes --
+                                 # this is a module-level constant read at signal-computation
+                                 # time (scan_for_signal has no args access); a custom
+                                 # --max-hold-minutes run will still get a reasonable-if-not-
+                                 # exact multi-bar estimate rather than none at all.
+SL_VOL_MULT = 1.5               # unchanged in value, but now multiplies sqrt(SL_VOL_HOLD_BARS)=2x
+                                 # single-bar vol instead of raw single-bar vol -- net effect is
+                                 # a 2x wider stop, matching the observed up-to-4-bar hold.
+TP_VOL_MULT = 2.0              # ~1.3R -- modest, appropriate for a fast mean-reversion bounce.
+                                 # Stays on raw single-bar vol on purpose -- TP is genuinely the
+                                 # intended fast exit here (unlike momentum, scalp has no
+                                 # ratchet), and real fills tonight show it working as designed
+                                 # (small, frequent, mostly-positive quick bounces). Only the SL
+                                 # needed the multi-bar rebasing.
 ENTRY_PRICE_TOLERANCE = 0.003  # tight -- fast bars, a stale limit chases a much smaller move
                                  # than the daily systematic bots' 1.5% band
 STALE_ENTRY_MINUTES = 10       # cancel an unfilled entry after this long -- a 5m-bar setup
                                  # fades faster than momentum's own 45min threshold
-MAX_HOLD_MINUTES_DEFAULT = 20  # close a FILLED position that hasn't resolved via SL/TP --
-                                 # genuinely new mechanism, no existing bot has one (see module docstring)
 
 SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(SUITE_DIR, "scalp_orders_log.csv")   # overridden per-profile -- see main()
@@ -236,11 +262,12 @@ def scan_for_signal(symbol, interval):
         if not vol or vol <= 0:
             return None
 
+        multi_bar_vol = vol * np.sqrt(SL_VOL_HOLD_BARS)
         if qsig["direction"] == "LONG":
-            sl = price * (1 - SL_VOL_MULT * vol)
+            sl = price * (1 - SL_VOL_MULT * multi_bar_vol)
             tp = price * (1 + TP_VOL_MULT * vol)
         else:
-            sl = price * (1 + SL_VOL_MULT * vol)
+            sl = price * (1 + SL_VOL_MULT * multi_bar_vol)
             tp = price * (1 - TP_VOL_MULT * vol)
 
         return {"direction": qsig["direction"], "price": price, "sl": sl, "tp": tp,

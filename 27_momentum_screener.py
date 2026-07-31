@@ -170,12 +170,18 @@ def compute_features(name: str, df: pd.DataFrame, ticker: dict) -> dict:
     # quantile_extreme_signal() already keep). Exists because the
     # exhaustion score alone has no way to distinguish "genuinely
     # overbought, about to reverse" from "still early in a real uptrend" --
-    # caught for real: KAITO/LIT/AAVE/BNB were all shorted as "exhausted"
-    # while trend was actually still bullish, all four kept running, same
-    # class of incident that got 17_trade_planner.py's own quantile branch
-    # a trend veto back on 2026-07-24 (see its own comment). A deadband
-    # (not a bare sign check) avoids flip-flopping on roc_slow noise near
-    # zero the way a strict >0/<0 split would.
+    # motivated by a real incident (KAITO/LIT/AAVE/BNB all shorted as
+    # "exhausted"), same class as what got 17_trade_planner.py's own
+    # quantile branch a trend veto on 2026-07-24 (see its own comment).
+    # CORRECTION (2026-07-29): only KAITO was actually confirmed BULLISH at
+    # its entry bar -- LIT and AAVE read BEARISH, BNB was borderline. Don't
+    # cite this as "all four caught by the missing veto" -- LIT/AAVE's
+    # losses came from a different cause (false-top/timing, not a trend
+    # conflict this veto could have caught). The veto itself is still
+    # correct to have -- it's real, it does block KAITO-class cases -- just
+    # don't overstate what incident it explains. A deadband (not a bare
+    # sign check) avoids flip-flopping on roc_slow noise near zero the way
+    # a strict >0/<0 split would.
     if roc_slow > 0.005:
         trend = "BULLISH"
     elif roc_slow < -0.005:

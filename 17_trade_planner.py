@@ -46,7 +46,7 @@ try:
 except Exception:
     REGIME_AVAILABLE = False
     REGIME_NAMES = {0: "Low-Vol Trend", 1: "Mean-Revert", 2: "Crisis"}
-    def detect_regime(df):
+    def detect_regime(df, ticker=None):
         return 1, "Mean-Revert", "MEAN-REVERT"
 
 try:
@@ -706,8 +706,11 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     returns = df["log_return"].dropna()
     quantile_returns = quantile_returns_override if quantile_returns_override is not None else returns
 
-    # 1. Regime
-    regime_id, regime_name, regime_strat = detect_regime(df)
+    # 1. Regime -- ticker passed through 2026-07-30 so detect_regime() can
+    # consult 57_regime_method_selector.py's per-ticker significance-tested
+    # KMeans-vs-HMM cache instead of always defaulting to HMM (see that
+    # function's own docstring). No-op for any ticker not in the cache.
+    regime_id, regime_name, regime_strat = detect_regime(df, ticker=ticker)
 
     # 2. Volatility
     vol = estimate_volatility(returns)

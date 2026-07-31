@@ -746,7 +746,7 @@ def main(interval="1d", plot=True):
         regime_str = ""
         if REGIME_AVAILABLE:
             try:
-                rid, rname, _ = detect_regime(df)
+                rid, rname, _ = detect_regime(df, ticker=ticker)
                 regime_str = f"  [{rname}]"
             except Exception:
                 pass

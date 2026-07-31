@@ -24,6 +24,7 @@ import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
 from scipy import stats
+from importlib import import_module as _im
 import warnings
 warnings.filterwarnings("ignore")
 
@@ -44,6 +45,21 @@ REGIME_STRAT = {0: "TREND-FOLLOW", 1: "MEAN-REVERT", 2: "REDUCE/HEDGE"}
 try:
     from hmmlearn.hmm import GaussianHMM
     HMM_AVAILABLE = True
+    # 2026-07-30: hmmlearn's own convergence check (hmmlearn/base.py) warns
+    # any time the EM log-likelihood dips by more than sqrt(machine epsilon)
+    # (~1.5e-8) between iterations -- real EM can wobble by that much purely
+    # from floating-point summation order near a converged optimum, nothing
+    # to do with the fit actually being bad. Confirmed on real data: every
+    # observed delta was tiny relative to the log-likelihood itself (e.g.
+    # -0.007 against a LL of ~2500, a ~0.0003% wobble). Emitted via `logging`
+    # (_log.warning), NOT `warnings.warn` -- the warnings.filterwarnings(
+    # "ignore") already in this file (and in every script that imports it)
+    # never touched this, hence needing this separately. Silencing the
+    # logger, not raising tol/n_iter -- those wouldn't eliminate this (it's
+    # inherent float noise at the boundary, not under-iterating), they'd
+    # just move where in the loop it happens.
+    import logging
+    logging.getLogger("hmmlearn").setLevel(logging.ERROR)
 except ImportError:
     HMM_AVAILABLE = False
 
@@ -59,11 +75,19 @@ def _fit_hmmlearn(features, n_states):
                         n_iter=200, random_state=42, verbose=False)
     model.fit(features)
     states = model.predict(features)
-    states = _relabel_by_volatility(states, features, n_states)
+    raw_posteriors = model.predict_proba(features)   # (T, n_states), RAW (pre-relabel) state order
+    states, mapping = _relabel_by_volatility(states, features, n_states, return_mapping=True)
+    # Posterior COLUMNS must go through the same old->new relabeling as the
+    # states themselves, or confidence values end up pointing at the wrong
+    # regime (e.g. column 2's probability read as if it were regime 0's).
+    posteriors = np.zeros_like(raw_posteriors)
+    for old, new in mapping.items():
+        posteriors[:, new] = raw_posteriors[:, old]
     return states, {
         "means": model.means_,
         "transmat": model.transmat_,
         "method": "hmmlearn",
+        "posteriors": posteriors,
     }
 
 
@@ -88,13 +112,14 @@ def _fit_manual(features, n_states):
     }
 
 
-def _relabel_by_volatility(states, features, n_states):
+def _relabel_by_volatility(states, features, n_states, return_mapping=False):
     """Ensure regime 0=low vol, 1=mid, 2=high vol."""
     vol_col = 1 if features.shape[1] > 1 else 0
     regime_vols = [features[states == s, vol_col].mean() for s in range(n_states)]
     order = np.argsort(regime_vols)
     mapping = {old: new for new, old in enumerate(order)}
-    return np.array([mapping[s] for s in states])
+    relabeled = np.array([mapping[s] for s in states])
+    return (relabeled, mapping) if return_mapping else relabeled
 
 
 # ============================================================
@@ -118,7 +143,30 @@ def build_features(df):
 # ============================================================
 # Quick API for other scripts
 # ============================================================
-def detect_regime(df):
+def _cached_regime_method(ticker):
+    """Read-only peek at 57_regime_method_selector.py's per-ticker,
+    significance-tested KMeans-vs-HMM cache -- NEVER triggers that script's
+    own compute-on-miss path (a real walk-forward backtest, ~50-80s/ticker,
+    far too slow to run inline during a live generate_plan() cycle). Returns
+    "HMM" (today's unconditional default) for an uncached/stale ticker, or
+    on any import/read failure -- this must never block a plan over it.
+    Lazy (function-local) import: 57_regime_method_selector.py itself
+    imports THIS module at its own top level (needs _fit_manual/
+    _fit_hmmlearn directly) -- importing it back at 15_regime_detection's
+    own module level would be a circular import. Safe here because by the
+    time detect_regime() is actually CALLED, this module has already
+    finished initializing."""
+    try:
+        _r57 = _im("57_regime_method_selector")
+        if not _r57.is_regime_method_cached(ticker):
+            return "HMM"
+        cache = _r57.load_json_cache(_r57.REGIME_METHOD_CACHE_PATH)
+        return cache.get(ticker, {}).get("value", "HMM")
+    except Exception:
+        return "HMM"
+
+
+def detect_regime(df, ticker=None):
     """
     Returns (current_regime_int, regime_name, recommended_strategy)
     for use by signal scripts (11, 14, 16).
@@ -128,12 +176,29 @@ def detect_regime(df):
     tape (e.g. SPY at 16% ann vol). Guard: only emit Crisis if the
     current 20d vol is genuinely elevated vs the asset's own history
     (top quartile); otherwise downgrade to Mean-Revert.
+
+    ticker (2026-07-30, optional): if given, uses whichever regime-fitting
+    method (HMM or KMeans) 57_regime_method_selector.py's cache says
+    actually wins FOR THIS SPECIFIC TICKER, backed by a real walk-forward
+    backtest + moving-block-bootstrap significance test -- not "HMM
+    everywhere because it's the intended design." Confirmed real: KMeans
+    beats HMM with statistical significance on ARB/AAVE/PENGU; the other
+    46/49 tickers checked either favor HMM or the two are a wash (falls
+    back to HMM either way, the conservative default). Omit ticker (or an
+    uncached one) to get today's unconditional HMM-or-fallback behavior
+    unchanged -- every existing caller that doesn't pass ticker is
+    byte-for-byte unaffected.
     """
     features, valid = build_features(df)
     feat_clean = features[valid]
     if len(feat_clean) < 60:
         return 1, REGIME_NAMES[1], REGIME_STRAT[1]
-    states, _ = fit_hmm(feat_clean)
+
+    method = _cached_regime_method(ticker) if ticker is not None else "HMM"
+    if method == "KMeans":
+        states, _ = _fit_manual(feat_clean, N_REGIMES)
+    else:
+        states, _ = fit_hmm(feat_clean)
     current = int(states[-1])
 
     if current == 2:
@@ -144,6 +209,75 @@ def detect_regime(df):
             if cur_pct < 0.75:
                 current = 1
     return current, REGIME_NAMES[current], REGIME_STRAT[current]
+
+
+def regime_confidence(df):
+    """
+    2026-07-29, standalone addition -- NOT yet wired into detect_regime()'s
+    return contract (17_trade_planner.py and every other caller unpacks a
+    3-tuple; changing that would need updating every call site, a live-
+    decision change deliberately left for a separate, explicit step). Call
+    this SEPARATELY when a confidence read is wanted alongside the existing
+    hard label.
+
+    Uses the HMM's own posterior probabilities (predict_proba, via the same
+    forward-backward machinery hmmlearn already runs internally to fit the
+    model -- not a separately bolted-on statistic) as a practical Bayesian
+    posterior-odds confidence measure: how much more probable is the
+    current classification than the runner-up regime, given the whole
+    observed feature sequence and the fitted transition dynamics. This is
+    NOT a formal Neyman-Pearson likelihood-ratio test (that needs a nested/
+    non-nested hypothesis structure this isn't set up for) -- it's the
+    practical, HMM-native analog: posterior probability ratio between the
+    top two regimes, which is monotonic in the underlying likelihood ratio
+    since both regimes share the same prior structure (the fitted
+    transition matrix), so a large ratio still means "the data genuinely
+    prefers this regime," not "this regime happened to have a bigger
+    prior."
+
+    Returns dict: {"available": bool, "regime": int, "confidence": float
+    (0-1, posterior prob of the winning regime), "runner_up": int,
+    "posterior_odds": float (winning/runner-up probability ratio, inf if
+    runner-up prob is ~0), "all_probs": {regime_int: prob}}.
+
+    available=False (with confidence/runner_up/posterior_odds all None)
+    when the KMeans fallback was used instead of hmmlearn -- KMeans has no
+    native likelihood model to draw a confidence measure from, and
+    approximating one (e.g. softmax of negative centroid distances) would
+    be a materially different, cruder statistic dressed up as the same
+    thing. Better to say "not available" than to silently swap in a weaker
+    proxy under an identical-looking field name.
+    """
+    features, valid = build_features(df)
+    feat_clean = features[valid]
+    if len(feat_clean) < 60:
+        return {"available": False, "regime": None, "confidence": None,
+                "runner_up": None, "posterior_odds": None, "all_probs": None}
+
+    states, info = fit_hmm(feat_clean)
+    if info.get("method") != "hmmlearn" or "posteriors" not in info:
+        return {"available": False, "regime": None, "confidence": None,
+                "runner_up": None, "posterior_odds": None, "all_probs": None}
+
+    current = int(states[-1])
+    probs = info["posteriors"][-1]   # posterior P(state | full sequence) for the LATEST bar, relabeled order
+    ranked = np.argsort(-probs)
+    best, runner_up = int(ranked[0]), int(ranked[1])
+    # best should equal `current` (both derived from the same posteriors/
+    # states) -- if they ever disagree (a real possibility: model.predict()
+    # uses the Viterbi MOST-LIKELY-PATH, while predict_proba's argmax is the
+    # per-bar MOST-LIKELY-STATE -- these can differ at a single bar even
+    # though they usually agree), trust the posterior argmax here since this
+    # function's whole point is per-bar confidence, not path consistency.
+    confidence = float(probs[best])
+    runner_up_prob = float(probs[runner_up])
+    posterior_odds = confidence / runner_up_prob if runner_up_prob > 1e-12 else float("inf")
+
+    return {
+        "available": True, "regime": best, "confidence": confidence,
+        "runner_up": runner_up, "posterior_odds": posterior_odds,
+        "all_probs": {int(s): float(probs[s]) for s in range(len(probs))},
+    }
 
 
 # ============================================================

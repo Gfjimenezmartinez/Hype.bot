@@ -183,16 +183,29 @@ def _has_sufficient_history(name: str) -> bool:
 # ---- Squeeze-aware SL/TP + trailing ratchet (see module docstring for the
 # live-observed failure mode this replaces: fixed tight levels getting shaken
 # out or capped early during a staged 10% -> 30% -> 40% squeeze/dump). ----
-SQUEEZE_SL_MULT = 4.5    # was 3.0 -- widened further 2026-07-23 for extra margin on top
-                             # of the signal-invalidation fix (that was the actual root
-                             # cause of the 2026-07-22 whipsaw incident -- momentum
-                             # positions were being force-closed by a noisy rescan signal,
-                             # not by genuinely tight stops), as additional headroom rather
-                             # than a fix in itself. Originally 1.5x cv (Script 27's own
-                             # default) -> 3.0x (doubled so a normal intra-squeeze
-                             # retracement doesn't stop the trade out before the real move
-                             # develops) -> 4.5x now. cv is 15m-bar close-to-close std,
-                             # which already understates true intrabar range.
+SQUEEZE_SL_HOLD_BARS = 32    # ~8h at the 15m timeframe cv is computed on -- 2026-07-30,
+                             # mirrors 30_live_executor.py's identical constant/fix (see
+                             # that file's own comment for the full derivation): real
+                             # closed momentum trades held 7.7-14.8h (31-59 bars), not one
+                             # bar, so cv (single-bar return std) needs sqrt(this)-scaling
+                             # to a multi-bar magnitude before SQUEEZE_SL_MULT applies --
+                             # otherwise ordinary multi-bar drift over an hours-long hold
+                             # blows through a stop sized for one bar's typical range.
+SQUEEZE_SL_MULT = 1.75   # was 4.5 (flat, single-bar-cv-based) -- widened AND re-based
+                             # 2026-07-30, kept in sync with 30_live_executor.py's identical
+                             # fix (4/5 real closed momentum trades there stopped out at
+                             # 1.8%-2.4% ROE, noise-level for an hours-long hold). Smaller
+                             # number than 4.5 but multiplies a sqrt(32)=5.66x-larger
+                             # multi-bar cv, netting a WIDER stop overall. Was 3.0 -> 4.5 on
+                             # 2026-07-23 for extra margin on top of the signal-invalidation
+                             # fix (that was the actual root cause of the 2026-07-22
+                             # whipsaw incident -- momentum positions were being
+                             # force-closed by a noisy rescan signal, not by genuinely tight
+                             # stops), as additional headroom rather than a fix in itself.
+                             # Originally 1.5x cv (Script 27's own default) -> 3.0x -> 4.5x
+                             # -> now re-based onto multi-bar cv instead of another flat
+                             # bump. cv is 15m-bar close-to-close std, which already
+                             # understates true intrabar range.
 SQUEEZE_TP_MULT = 30.0   # was 10.0 -- measured against real fills, 10x cv triggered
                              # around ~4.4% ROE on a typical setup (cv~0.0015, 3x
                              # leverage), BELOW RATCHET_TRIGGER_ROE (12%) -- meaning the
@@ -359,17 +372,20 @@ def resolve_coin(ticker, broker):
 def compute_squeeze_trade_levels(price, cv, direction):
     """
     Deliberately NOT Script 27's own compute_trade_levels() -- see module
-    docstring for the live-observed failure mode this replaces. SL is wide
-    enough to survive a normal intra-squeeze retracement; TP is a wide
-    backstop, not the intended exit (manage_trailing_stops() owns actually
-    capturing a staged move).
+    docstring for the live-observed failure mode this replaces. SL formula
+    re-based 2026-07-30 (see SQUEEZE_SL_MULT/_HOLD_BARS comments), mirrors
+    30_live_executor.py's identical fix. TP stays on raw single-bar cv on
+    purpose -- it's a wide backstop, not the intended exit
+    (manage_trailing_stops() owns actually capturing a staged move), only
+    the SL needed the multi-bar rebasing.
     """
     cv = max(cv, 1e-4)
+    multi_bar_cv = cv * np.sqrt(SQUEEZE_SL_HOLD_BARS)
     if direction == "LONG":
-        sl = price * (1 - SQUEEZE_SL_MULT * cv)
+        sl = price * (1 - SQUEEZE_SL_MULT * multi_bar_cv)
         tp = price * (1 + SQUEEZE_TP_MULT * cv)
     else:
-        sl = price * (1 + SQUEEZE_SL_MULT * cv)
+        sl = price * (1 + SQUEEZE_SL_MULT * multi_bar_cv)
         tp = price * (1 - SQUEEZE_TP_MULT * cv)
     return sl, tp
 
@@ -451,7 +467,7 @@ def generate_momentum_signals():
 # ============================================================
 # Reconciliation
 # ============================================================
-def reconcile_pending_entries(broker, open_positions=None, resting_coins=None):
+def reconcile_pending_entries(broker, open_positions=None, resting_coins=None, live=True):
     """
     Same PENDING -> filled (attach TP) / still resting / expired flow as
     30_live_executor.py's function of the same name, minus tranches (this
@@ -461,6 +477,13 @@ def reconcile_pending_entries(broker, open_positions=None, resting_coins=None):
     daily bot's GTC brackets, a 15m-bar setup that hasn't filled in 45
     minutes is chasing something that's already moved on, not patiently
     waiting for a fair price.
+
+    live=False (2026-07-29): same fix applied to 30_live_executor.py after
+    a dry run there was confirmed to have closed real positions -- --live
+    only ever gated NEW entries in this file too, every reconcile/manage
+    function still wrote real orders for existing real positions/orders
+    regardless of the flag. Every broker WRITE below is skipped (preview
+    printed instead) when False.
     """
     log_df = _load_log()
     if log_df.empty:
@@ -491,6 +514,10 @@ def reconcile_pending_entries(broker, open_positions=None, resting_coins=None):
         is_buy = row["direction"] == "LONG"
 
         if coin in open_positions:
+            if not live:
+                print(f"  [DRY RUN] [momentum] {row['ticker']} ({coin}): bracket filled -- would "
+                      f"attach TP now, no order sent.")
+                continue
             try:
                 sz = float(row["size"])
                 resp = _retry(lambda: broker.take_profit(coin, not is_buy, sz, float(row["tp1"])))
@@ -510,6 +537,10 @@ def reconcile_pending_entries(broker, open_positions=None, resting_coins=None):
         elif coin in resting_coins:
             age_min = (now - pd.Timestamp(row["timestamp"]).to_pydatetime()).total_seconds() / 60.0
             if age_min >= STALE_ENTRY_MINUTES:
+                if not live:
+                    print(f"  [DRY RUN] [momentum] {row['ticker']} ({coin}): stale unfilled entry "
+                          f"({age_min:.0f}min) -- would cancel now, no order sent.")
+                    continue
                 try:
                     for o in broker.get_open_orders():
                         if o.get("coin") == coin:
@@ -574,8 +605,14 @@ def reconcile_closed(broker):
     return log_df, newly_closed
 
 
-def manage_trailing_stops(broker, open_positions=None):
+def manage_trailing_stops(broker, open_positions=None, live=True):
     """
+    live=False (2026-07-29): same fix as reconcile_pending_entries() above
+    -- the trailing-ratchet SL replacement below is skipped (preview
+    printed) when False. This is the exact mechanism confirmed to have
+    closed two real positions in 30_live_executor.py during a "dry run"
+    that never passed --live.
+
     Runs every cycle: once a tracked position's unrealized ROE crosses
     RATCHET_TRIGGER_ROE, its live SL is pulled to breakeven then trailed
     further as price extends, locking in RATCHET_LOCK_FRACTION of the
@@ -645,6 +682,11 @@ def manage_trailing_stops(broker, open_positions=None):
         if not improved:
             continue
 
+        if not live:
+            print(f"  [DRY RUN] {row['ticker']} ({coin}): trailing ratchet would move SL to "
+                  f"${target_sl:,.6g} (ROE {roe:+.1%}, peak ${peak_px:,.6g}) -- no order sent.")
+            continue
+
         sz = abs(pos["szi"])
         try:
             new_sl_resp = _retry(lambda: broker.stop_loss(coin, not is_buy, sz, target_sl))
@@ -688,8 +730,12 @@ def manage_trailing_stops(broker, open_positions=None):
     return log_df
 
 
-def adopt_untracked_positions(broker, open_positions=None, open_orders=None):
+def adopt_untracked_positions(broker, open_positions=None, open_orders=None, live=True):
     """
+    live=False (2026-07-29): same contract as the other functions in this
+    file -- the cancel/SL/TP placement below is skipped (preview printed)
+    when False.
+
     Self-healing counterpart to manage_trailing_stops(): that function only
     manages positions with an existing tracked LIVE log row -- it has
     nothing to act on when a position is open on this wallet but was never
@@ -759,6 +805,12 @@ def adopt_untracked_positions(broker, open_positions=None, open_orders=None):
         sl_px, tp_px = compute_squeeze_trade_levels(entry_px, cv, direction)
         sl_px = broker.round_price(coin, sl_px)
         tp_px = broker.round_price(coin, tp_px)
+
+        if not live:
+            print(f"  [DRY RUN] {coin}: untracked position -- would place fresh squeeze-calibrated "
+                  f"SL ${sl_px:,.6g} / TP ${tp_px:,.6g} now, no order sent.")
+            adopted.append({"coin": coin, "action": "dry-run-preview"})
+            continue
 
         for o in open_orders:
             if o.get("coin") != coin:
@@ -917,7 +969,7 @@ def run_once(broker, args, mode):
     print(f"  Resting entries: {list(resting_coins) or 'none'}")
 
     print("\n  Reconciling pending entries (filled -> attach TP, stale -> cancel)...")
-    log_df, newly_filled = reconcile_pending_entries(broker, open_positions, resting_coins)
+    log_df, newly_filled = reconcile_pending_entries(broker, open_positions, resting_coins, live=args.live)
     for t in newly_filled:
         print(f"  {t['ticker']} ({t['coin']}) bracket filled — TP attached.")
 
@@ -936,7 +988,7 @@ def run_once(broker, args, mode):
 
     print("\n  Checking for untracked positions (manual trades or anything else this "
           "wallet didn't log itself)...")
-    adopted = adopt_untracked_positions(broker, open_positions, open_orders)
+    adopted = adopt_untracked_positions(broker, open_positions, open_orders, live=args.live)
     if adopted:
         # A freshly-adopted coin's new SL/TP orders aren't in the pre-
         # adoption open_orders snapshot yet -- refetch before manage_
@@ -948,7 +1000,7 @@ def run_once(broker, args, mode):
             open_orders = []
 
     print("\n  Managing trailing stops (locking in gains as a move extends)...")
-    manage_trailing_stops(broker, open_positions)
+    manage_trailing_stops(broker, open_positions, live=args.live)
 
     state = _load_state()
     peak_equity = state.get("peak_equity")

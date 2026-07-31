@@ -69,8 +69,10 @@ Usage:
 
 import argparse
 import os
+import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
 from importlib import import_module as _im
@@ -238,13 +240,35 @@ MAX_CONCURRENT_NEW_ENTRIES = 1    # when capital is too thin to size every
 LOW_CAPITAL_SAFETY_MULTIPLE = 2.0  # trigger when equity/len(trades) would land
                                     # under this many times MIN_TRADE_NOTIONAL_FLOOR
 
-MIN_EQUITY_FLOOR = 50.0   # drawdown kill-switch: if combined equity is at or
-                            # below this, no NEW entries are placed this run
-                            # (or any run, until equity recovers above it).
+MIN_EQUITY_FLOOR = 100.0   # was 50.0 -- raised 2026-07-29 (explicit user
+                            # request ahead of the first live run on the new
+                            # wallet: "i cant lose 150"). Absolute-dollar
+                            # backstop: if combined equity is at or below
+                            # this, no NEW entries are placed this run (or
+                            # any run, until equity recovers above it).
                             # Does NOT touch existing positions -- each one
                             # already has its own live SL/TP managing it, and
                             # force-closing everything mid-drawdown could
                             # realize losses at exactly the wrong moment.
+                            # Works alongside the percentage-based
+                            # OVERALL_DRAWDOWN_KILL_SWITCH_PCT below --
+                            # whichever gate trips first blocks new entries.
+
+OVERALL_DRAWDOWN_KILL_SWITCH_PCT = 0.60   # account-wide, peak-equity-relative
+                            # kill switch (2026-07-29, explicit user request:
+                            # "what percentage of [the account] should we lose
+                            # before automatic stop"). Same mechanism as
+                            # MOMENTUM_DRAWDOWN_KILL_SWITCH_PCT below (peak-
+                            # equity watermark persisted in a small JSON state
+                            # file, drawdown = 1 - equity/peak), generalized to
+                            # gate NEW entries for BOTH strategies, not just
+                            # momentum's own. On top of (not instead of)
+                            # MIN_EQUITY_FLOOR/margin-utilization -- whichever
+                            # gate trips first blocks new entries; existing
+                            # positions keep their own live SL/TP regardless.
+                            # 60% is the user's own stated example off a ~$200
+                            # starting balance, not a mathematically derived
+                            # optimum -- tune here if that changes.
 
 MAX_ADVERSE_HOLD_DAYS = 4.0   # stale-thesis exit (2026-07-24, explicit user
                             # request): a position held this many days while
@@ -262,7 +286,14 @@ MAX_ADVERSE_HOLD_DAYS = 4.0   # stale-thesis exit (2026-07-24, explicit user
                             # different protection (time-in-a-loser), not a
                             # disagreement with a live signal.
 
-MAX_PORTFOLIO_MARGIN_UTILIZATION_PCT = 60.0   # book-wide cap on already-committed
+MAX_PORTFOLIO_MARGIN_UTILIZATION_PCT = 80.0   # was 60.0 -- raised 2026-07-29
+                            # (explicit user request: "we will be using 80
+                            # percent of our folder") now that
+                            # OVERALL_DRAWDOWN_KILL_SWITCH_PCT above is the
+                            # primary account-level brake -- this ceiling's job
+                            # is just capping how much of equity is committed
+                            # as margin at once, not drawdown protection.
+                            # book-wide cap on already-committed
                             # margin (existing positions), as a % of equity, before
                             # NEW entries are blocked outright. apply_portfolio_risk_
                             # adjustments()'s gross-exposure cap only ever looked at
@@ -395,11 +426,36 @@ MOMENTUM_MAX_RISK_PCT = 0.045
 MOMENTUM_MIN_LEVERAGE = 2.0
 MOMENTUM_MAX_LEVERAGE = 3.5
 MOMENTUM_MAX_POSITION_PCT = 70.0
-MOMENTUM_SQUEEZE_SL_MULT = 4.5   # was 3.0 -- widened 2026-07-23, see 48_momentum_executor.py's
-                                   # own SQUEEZE_SL_MULT comment for the full reasoning (extra
-                                   # margin on top of the signal-invalidation fix, not a fix by
-                                   # itself -- kept in sync with that file's constant)
-MOMENTUM_SQUEEZE_TP_MULT = 30.0
+MOMENTUM_SQUEEZE_SL_HOLD_BARS = 32   # ~8h at the day/15m timeframe cv is computed on --
+                                   # 2026-07-30, real closed momentum trades this session
+                                   # actually held 7.7-14.8h (31-59 bars), not one bar.
+                                   # compute_squeeze_trade_levels() now scales cv (single-
+                                   # BAR return std) up to a multi-bar magnitude via
+                                   # sqrt(this) before applying MOMENTUM_SQUEEZE_SL_MULT --
+                                   # ordinary multi-bar drift over an hours-long hold
+                                   # otherwise blows through a stop sized for one bar's
+                                   # typical range regardless of the multiplier on it.
+MOMENTUM_SQUEEZE_SL_MULT = 1.75   # was 4.5 (flat, single-bar-cv-based) -- widened AND
+                                   # re-based 2026-07-30 (real losses: 4 of 5 recent closed
+                                   # momentum trades -- XMR/XRP/BNB/ETH -- stopped out at
+                                   # 1.8%-2.4% ROE, noise-level for a position held hours,
+                                   # not the single 15-min bar the old flat multiplier was
+                                   # implicitly calibrated for). Was 3.0 -> 4.5 on
+                                   # 2026-07-23 (see 48_momentum_executor.py's own
+                                   # SQUEEZE_SL_MULT comment) -- that fix widened the
+                                   # multiplier but never addressed the single-bar-vol
+                                   # mismatch itself, which is what this change targets.
+                                   # 1.75x is smaller than 4.5x on paper but multiplies a
+                                   # sqrt(32)=5.66x-larger multi-bar cv, netting a WIDER
+                                   # stop overall (confirmed on the 5 real trades above:
+                                   # 1.8-2.4% ROE at the old stop -> 3.9-20% ROE at the new
+                                   # one). Smaller position size follows automatically from
+                                   # calc_position_size's existing stop_pct-vs-max_risk_pct
+                                   # relationship -- wider stop, same $ risk per trade.
+MOMENTUM_SQUEEZE_TP_MULT = 30.0   # unchanged -- already a wide backstop relative to either
+                                   # SL formula (never the actual exit in practice; the
+                                   # ratchet is), stays sized off raw single-bar cv on
+                                   # purpose, see compute_squeeze_trade_levels()'s docstring.
 MOMENTUM_RATCHET_TRIGGER_ROE = 0.12
 MOMENTUM_RATCHET_LOCK_FRACTION = 0.40
 MOMENTUM_RATCHET_MIN_STEP_PCT = 0.01
@@ -413,7 +469,8 @@ MOMENTUM_DRAWDOWN_KILL_SWITCH_PCT = 0.35   # was 0.20 -- raised 2026-07-22 after
                             # peak-equity watermark, NOT this file's own absolute-
                             # dollar MIN_EQUITY_FLOOR -- gates ONLY momentum's own new
                             # entries, on top of (not instead of) the shared
-                            # MIN_EQUITY_FLOOR/margin-utilization gates both
+                            # MIN_EQUITY_FLOOR/margin-utilization/
+                            # OVERALL_DRAWDOWN_KILL_SWITCH_PCT gates both
                             # strategies share below. Still a real floor, just wider.
 # MIN_TRADE_NOTIONAL_FLOOR/MIN_TRADE_MARGIN_FLOOR are numerically identical
 # between the two strategies today -- momentum reuses this file's own constants
@@ -422,6 +479,12 @@ MOMENTUM_DRAWDOWN_KILL_SWITCH_PCT = 0.35   # was 0.20 -- raised 2026-07-22 after
 SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(SUITE_DIR, "live_orders_log.csv")
 MOMENTUM_STATE_PATH = os.path.join(SUITE_DIR, "main_momentum_gate_state.json")   # remapped per-profile in main()
+OVERALL_STATE_PATH = os.path.join(SUITE_DIR, "main_overall_gate_state.json")   # OVERALL_DRAWDOWN_KILL_SWITCH_PCT's
+                                                                                # peak-equity watermark; separate file
+                                                                                # from MOMENTUM_STATE_PATH so the two
+                                                                                # kill switches don't stomp each
+                                                                                # other's peak. Remapped per-profile
+                                                                                # in main(), same as momentum's.
 LOG_COLS = ["timestamp", "mode", "ticker", "coin", "direction", "leverage",
             "entry_price", "size", "sl1", "tp1", "tp2", "tp1_sz", "tp2_sz",
             "status", "detail",
@@ -532,20 +595,45 @@ def _save_momentum_state(state):
         json.dump(state, f)
 
 
+def _load_overall_state():
+    """Account-wide peak-equity watermark for OVERALL_DRAWDOWN_KILL_SWITCH_PCT --
+    same JSON-state pattern as _load_momentum_state() above, kept in a
+    separate file (OVERALL_STATE_PATH) so this gate and momentum's own don't
+    overwrite each other's peak. Per-profile (see main()'s remap)."""
+    if os.path.exists(OVERALL_STATE_PATH):
+        try:
+            import json
+            with open(OVERALL_STATE_PATH) as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {"peak_equity": None}
+
+
+def _save_overall_state(state):
+    import json
+    with open(OVERALL_STATE_PATH, "w") as f:
+        json.dump(state, f)
+
+
 def compute_squeeze_trade_levels(price, cv, direction):
     """
-    Ported unchanged from 48_momentum_executor.py. Deliberately NOT Script
-    27's own compute_trade_levels() -- SL is wide enough to survive a normal
-    intra-squeeze retracement; TP is a wide backstop, not the intended exit
+    Was ported unchanged from 48_momentum_executor.py; SL formula re-based
+    2026-07-30 (see MOMENTUM_SQUEEZE_SL_MULT/_HOLD_BARS comments -- real
+    losses traced to sizing an hours-long hold's stop off a single 15-min
+    bar's volatility). TP still deliberately NOT Script 27's own
+    compute_trade_levels() -- TP is a wide backstop, not the intended exit
     (manage_open_positions()'s per-strategy ratchet, using MOMENTUM_RATCHET_*
-    params, is what's meant to actually capture a staged move).
+    params, is what's meant to actually capture a staged move), so it stays
+    on raw single-bar cv on purpose -- only the SL needed the multi-bar fix.
     """
     cv = max(cv, 1e-4)
+    multi_bar_cv = cv * np.sqrt(MOMENTUM_SQUEEZE_SL_HOLD_BARS)
     if direction == "LONG":
-        sl = price * (1 - MOMENTUM_SQUEEZE_SL_MULT * cv)
+        sl = price * (1 - MOMENTUM_SQUEEZE_SL_MULT * multi_bar_cv)
         tp = price * (1 + MOMENTUM_SQUEEZE_TP_MULT * cv)
     else:
-        sl = price * (1 + MOMENTUM_SQUEEZE_SL_MULT * cv)
+        sl = price * (1 + MOMENTUM_SQUEEZE_SL_MULT * multi_bar_cv)
         tp = price * (1 - MOMENTUM_SQUEEZE_TP_MULT * cv)
     return sl, tp
 
@@ -576,10 +664,20 @@ def generate_momentum_signals():
         # 17_trade_planner.py's quantile branch already got on 2026-07-24
         # (see that fix's own comment). Uses the DAY timeframe's trend since
         # entry/SL/TP are already priced off DAY (see this function's own
-        # docstring), not swing's. Caught for real: KAITO/LIT/AAVE/BNB were
-        # all shorted as "exhausted" while day['trend'] would have read
-        # BULLISH the whole time -- this veto would have blocked every one
-        # of them.
+        # docstring), not swing's.
+        #
+        # Corrected 2026-07-29 (an earlier version of this comment overclaimed
+        # its own scope): rigorously reconstructed day_trend at the EXACT
+        # entry bar for all four incident tickers. Only KAITO was genuinely
+        # BULLISH (+0.80% 3h lookback) -- this veto DOES block that one,
+        # confirmed. LIT (-0.95%) and AAVE (-0.92%) actually read BEARISH at
+        # entry -- this veto would NOT have blocked either of them (BEARISH
+        # passes the SHORT check); their losses came from a different cause
+        # (a false top inside a choppy range, price reverting against the
+        # short within an hour -- a signal-quality/timing problem, not a
+        # trend-conflict one). BNB was borderline (+0.47%, just under the
+        # 0.5% BULLISH threshold). Don't cite "would have blocked every one
+        # of them" as settled fact -- it wasn't, for 3 of the 4.
         day_trend = dy.get("trend", "NEUTRAL")
 
         if (sw["explosion_score"] >= MOMENTUM_EXPLOSION_SCORE_MIN
@@ -658,12 +756,24 @@ def reconcile_live_orders(broker):
     Close fill for that coin in the window belongs to this row) into a
     realized exit price and P&L. Mirrors Script 29's resolve_open_trades()
     for paper trades, applied to real fills instead of daily OHLC.
+
+    Also computes MFE/MAE (Maximum Favorable/Adverse Excursion, 2026-07-29)
+    at the same time -- unlike Script 29's paper trades (daily bars, day-
+    scale holds), real trades here often resolve within hours, so this
+    fetches 1h intraday bars (via fetch_intraday, cheap/cached) spanning
+    entry->exit and walks the actual high/low path, not daily OHLC. Same
+    interpretation as Script 29's version: large MAE on winners suggests
+    sl1 is cutting some short before they'd have recovered; large MFE on
+    losers suggests tp1 is leaving profit on the table before reversal.
+    Best-effort -- if intraday history doesn't reach back far enough (a
+    long-held trade, or one from before this feature existed), mfe_pct/
+    mae_pct are just left NaN; never blocks the P&L reconciliation itself.
     """
     log_df = _load_log()
     if log_df.empty:
         return log_df, []
 
-    for col in ("exit_price", "realized_pnl", "exit_time"):
+    for col in ("exit_price", "realized_pnl", "exit_time", "mfe_pct", "mae_pct"):
         if col not in log_df.columns:
             log_df[col] = np.nan
     if "closed" not in log_df.columns:
@@ -704,14 +814,44 @@ def reconcile_live_orders(broker):
         log_df.loc[idx, "realized_pnl"] = total_pnl
         log_df.loc[idx, "exit_time"]    = exit_time
         log_df.loc[idx, "closed"]       = True
+
+        try:
+            intraday = fetch_intraday(f"{coin}/USDC:USDC", interval="1h", limit=720)
+            if intraday is not None and len(intraday):
+                entry_ts = pd.Timestamp(row["timestamp"])
+                exit_ts = pd.Timestamp(exit_time)
+                window = intraday[(intraday.index >= entry_ts) & (intraday.index <= exit_ts)]
+                if len(window):
+                    entry_price = float(row["entry_price"])
+                    if row["direction"] == "LONG":
+                        mfe_pct = (float(window["high"].max()) - entry_price) / entry_price
+                        mae_pct = (entry_price - float(window["low"].min())) / entry_price
+                    else:
+                        mfe_pct = (entry_price - float(window["low"].min())) / entry_price
+                        mae_pct = (float(window["high"].max()) - entry_price) / entry_price
+                    log_df.loc[idx, "mfe_pct"] = mfe_pct
+                    log_df.loc[idx, "mae_pct"] = mae_pct
+        except Exception:
+            pass   # best-effort -- MFE/MAE unavailable must never block P&L reconciliation itself
+
         newly_closed.append({"ticker": row["ticker"], "coin": coin, "pnl": total_pnl, "exit_px": exit_px})
 
     _save_log(log_df)
     return log_df, newly_closed
 
 
-def reconcile_pending_entries(broker, open_positions=None, resting_coins=None):
+def reconcile_pending_entries(broker, open_positions=None, resting_coins=None, live=True):
     """
+    live=False (2026-07-29): makes "dry run" actually mean dry run. Before
+    this, --live only gated NEW entry placement -- every reconcile/manage
+    function still wrote real orders (TP attach, stale-entry cancel here)
+    for any REAL position/order already on the account, regardless of the
+    flag. Confirmed this caused a real, unintended position close during a
+    supposedly-inert timing test. When live=False, every broker WRITE call
+    below is skipped and replaced with a print describing what WOULD have
+    happened -- read-only calls (get_open_positions, get_open_orders) still
+    run, so the printed preview is accurate, just never executed.
+
     A PENDING row means a GTC entry+SL bracket (see
     hyperliquid_broker.bracket_entry) was submitted but hadn't filled as
     of that run -- the SL is already safely tied to the position the
@@ -785,6 +925,11 @@ def reconcile_pending_entries(broker, open_positions=None, resting_coins=None):
                     raise RuntimeError("; ".join(errors))
                 return resp
 
+            if not live:
+                print(f"  [DRY RUN] {row['ticker']} ({coin}): bracket filled -- would attach "
+                      f"TP now, no order sent.")
+                continue
+
             if strategy == "momentum":
                 # Momentum: one TP leg at the full size (Script 27 produces
                 # one target, not two) -- stored in tp1_oid like meanrevert's
@@ -827,6 +972,10 @@ def reconcile_pending_entries(broker, open_positions=None, resting_coins=None):
             if strategy == "momentum":
                 age_min = (datetime.now() - pd.Timestamp(row["timestamp"]).to_pydatetime()).total_seconds() / 60.0
                 if age_min >= MOMENTUM_STALE_ENTRY_MINUTES:
+                    if not live:
+                        print(f"  [DRY RUN] {row['ticker']} ({coin}): stale unfilled entry "
+                              f"({age_min:.0f}min) -- would cancel now, no order sent.")
+                        continue
                     try:
                         for o in broker.get_open_orders():
                             if o.get("coin") == coin:
@@ -844,8 +993,12 @@ def reconcile_pending_entries(broker, open_positions=None, resting_coins=None):
     return log_df, newly_filled
 
 
-def reconcile_tranches(broker, open_positions=None, open_orders=None):
+def reconcile_tranches(broker, open_positions=None, open_orders=None, live=True):
     """
+    live=False (2026-07-29): same contract as reconcile_pending_entries()'s
+    own live param -- every broker WRITE below (cancel/SL/TP) is skipped
+    and replaced with a preview print when False.
+
     Resolves rows still watching for a tranche-2 add (status SL_ONLY,
     tranche2_status RESTING -- see reconcile_pending_entries(), which routes
     them here instead of attaching TP immediately). Checked against the
@@ -917,6 +1070,10 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None):
         if coin not in open_positions:
             # Original SL fired before tranche 2 filled -- drop the now-stale
             # add order so it can never fill later into an unprotected position.
+            if not live:
+                print(f"  [DRY RUN] {row['ticker']} ({coin}): original SL fired before tranche 2 "
+                      f"filled -- would cancel the stale add order now, no order sent.")
+                continue
             if pd.notna(tranche2_oid):
                 try:
                     broker.cancel_order(coin, int(tranche2_oid))
@@ -929,6 +1086,10 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None):
         current_sz = abs(open_positions[coin]["szi"])
 
         if current_sz > tranche_sz * 1.5:
+            if not live:
+                print(f"  [DRY RUN] {row['ticker']} ({coin}): tranche 2 filled -- would finalize "
+                      f"(replace SL, attach TP1/TP2 for the combined size) now, no order sent.")
+                continue
             # Tranche 2 filled too (position roughly doubled) -- finalize.
             entry_orig = float(row["entry_price"])
             sl1_orig = float(row["sl1"])
@@ -990,6 +1151,11 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None):
             last_protected = row.get("tranche_partial_protected_sz")
             last_protected = float(last_protected) if pd.notna(last_protected) else tranche_sz
             if current_sz > last_protected:
+                if not live:
+                    print(f"  [DRY RUN] {row['ticker']} ({coin}): tranche 2 partially filled "
+                          f"({current_sz:.6g}) -- would widen SL to cover full current size now, "
+                          f"no order sent.")
+                    continue
                 sl1_orig = float(row["sl1"])
                 try:
                     new_sl_resp = _retry(lambda: broker.stop_loss(coin, not is_buy, current_sz, sl1_orig))
@@ -1012,6 +1178,10 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None):
             # Tranche 2 expired/was cancelled without filling -- only tranche
             # 1 ever filled, attach TP against the ORIGINAL entry (nothing to
             # recompute).
+            if not live:
+                print(f"  [DRY RUN] {row['ticker']} ({coin}): tranche 2 never filled -- would "
+                      f"attach TP for tranche 1 only now, no order sent.")
+                continue
             tp1_sz = float(row["tp1_sz"]) if pd.notna(row.get("tp1_sz")) else 0.0
             tp2_sz = float(row["tp2_sz"]) if pd.notna(row.get("tp2_sz")) else 0.0
             try:
@@ -1035,8 +1205,17 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None):
 
 def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_params_by_strategy,
                            open_positions=None, open_orders=None,
-                           skip_invalidation_coins=None):
+                           skip_invalidation_coins=None, live=True):
     """
+    live=False (2026-07-29): makes "dry run" mean dry run for THIS function
+    too -- the one confirmed to have actually closed real positions (NEAR,
+    FET) during a supposedly-inert timing test that never passed --live.
+    The profit ratchet, stale-thesis close, and signal-invalidation close
+    below all touch the real broker regardless of --live in the original
+    design (only NEW entries were ever gated) -- each now skips its
+    market_close/stop_loss/cancel_order calls and prints a preview instead
+    when live=False.
+
     Owns two live-position management behaviors that run every cycle,
     independent of whether this run's own gates (equity floor, margin
     ceiling, further down in run_once()) currently allow NEW entries --
@@ -1191,6 +1370,10 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
         days_held = (now_ts - entry_ts).total_seconds() / 86400
         if (days_held >= MAX_ADVERSE_HOLD_DAYS and pos.get("unrealized_pnl", 0) <= 0
                 and origin != "adopted"):
+            if not live:
+                print(f"  [DRY RUN] {row['ticker']} ({coin}): stale thesis ({days_held:.1f}d, "
+                      f"still a loser) -- would close now, no order sent.")
+                continue
             try:
                 broker.market_close(coin)
             except Exception as e:
@@ -1257,6 +1440,10 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
                       f"{current_direction}) but position is in profit (unrealized pnl "
                       f"${pos['unrealized_pnl']:.2f}) -- leaving open, not closing a winner.")
                 continue
+            if not live:
+                print(f"  [DRY RUN] {row['ticker']} ({coin}): signal invalidated ({pos['side']} "
+                      f"-> {current_direction}) -- would close now, no order sent.")
+                continue
             try:
                 broker.market_close(coin)
             except Exception as e:
@@ -1315,6 +1502,13 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
         if not improved:
             continue
 
+        if not live:
+            print(f"  [DRY RUN] {row['ticker']} ({coin}): profit ratchet would move SL to "
+                  f"${target_sl:,.4g} (ROE {roe:+.1%}, peak ${peak_px:,.4g}) -- no order sent. "
+                  f"NOTE: peak_price was still updated in the log above for accurate tracking "
+                  f"even in dry run.")
+            continue
+
         sz = abs(pos["szi"])
         try:
             new_sl_resp = _retry(lambda: broker.stop_loss(coin, not is_buy, sz, target_sl))
@@ -1332,29 +1526,21 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
             log_df.loc[idx, "sl_oid"] = new_oids[0] if new_oids else row["sl_oid"]
             log_df.loc[idx, "sl1"] = target_sl
 
-            # First ratchet activation: cancel TP1/TP2 so the position can
-            # ONLY exit via the trailing SL from here on, instead of still
-            # capping at the original fixed targets while the SL trails
-            # behind it. Only fires once per leg -- each oid is cleared to
-            # NaN right after its cancel succeeds, so later ratchet updates
-            # (which just move the SL further) don't retry an already-
-            # cancelled order every cycle.
-            tp_note = ""
-            for leg, col in (("tp1", "tp1_oid"), ("tp2", "tp2_oid")):
-                if pd.notna(row.get(col)):
-                    try:
-                        broker.cancel_order(coin, int(row[col]))
-                        log_df.loc[idx, col] = np.nan
-                        tp_note += f" {leg} cancelled;"
-                    except Exception as e:
-                        tp_note += f" {leg} cancel failed ({e}), will retry;"
-            if tp_note:
-                tp_note = " --" + tp_note.rstrip(";") + " -- rides on the trailing SL only from here"
+            # Changed 2026-07-30 (explicit user request): this used to cancel
+            # TP1/TP2 the first time the ratchet fired, so the position could
+            # ONLY exit via the trailing SL from then on -- no profit cap, but
+            # also nothing capturing gains if price snapped back hard between
+            # cycles. User wants the original TP(s) left resting instead: the
+            # trailing SL keeps tightening as before, but TP1/TP2 (wherever
+            # they were originally set) stay live as an upper backstop the
+            # whole time. Nothing to do here now -- simply not touching tp1_oid/
+            # tp2_oid is the fix; they were never modified by the ratchet in
+            # the first place, only cancelled by the block this replaced.
 
             log_df.loc[idx, "detail"] = (f"profit ratchet: SL moved to {target_sl:.6g} "
-                                          f"(ROE {roe:.1%}, peak {peak_px:.6g}){tp_note}")
+                                          f"(ROE {roe:.1%}, peak {peak_px:.6g})")
             print(f"  {row['ticker']} ({coin}): profit ratchet — SL moved to ${target_sl:,.4g} "
-                  f"(ROE {roe:+.1%}, peak ${peak_px:,.4g}){tp_note}.")
+                  f"(ROE {roe:+.1%}, peak ${peak_px:,.4g}).")
         except Exception as e:
             print(f"  {row['ticker']} ({coin}): profit ratchet SL update FAILED "
                   f"(original SL still live): {e}")
@@ -1363,9 +1549,61 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
     return log_df, invalidated
 
 
-def adopt_unprotected_positions(broker, plan_by_coin_meanrevert, plan_by_coin_momentum,
-                                 open_positions=None, open_orders=None):
+def _load_scalp_owned_coins(profile):
+    """Coins with a currently OPEN position that 54_scalp_trader.py's own
+    log knows about, for THIS profile -- {profile}_scalp_orders_log.csv,
+    same naming convention scalp's own main() uses (always profile-prefixed,
+    unlike this file's own LOG_PATH which is unprefixed for "main").
+
+    2026-07-30 fix (confirmed real, live-money interaction, not hypothetical):
+    adopt_unprotected_positions() below has zero awareness of scalp as a
+    concept -- to it, "untracked open position with a live protective order"
+    is indistinguishable from "opened manually" or "opened by scalp". Since
+    a scalp entry always has a live SL the instant it fills (bracket_entry,
+    atomic), EVERY scalp position was getting swept into THIS file's own
+    tracking within one cycle of opening (the "untracked, has existing
+    protection, just adopt" branch), origin="adopted", strategy=None. From
+    that point on, manage_open_positions()'s profit ratchet -- which is NOT
+    exempted for adopted positions, only signal-invalidation/stale-thesis
+    force-close is -- would treat it as its own, and could replace scalp's
+    SL with a ratcheted one on meanrevert's trigger/lock parameters, entirely
+    invisible to scalp's own log/reconcile() (which never learns the sl_oid
+    changed). Not fund-losing (the position stays protected throughout,
+    reduce-only orders don't stack), but two independently-designed
+    management philosophies (scalp's fixed-TP + max-hold timeout vs this
+    file's trailing ratchet) silently fighting over the same position's
+    stop order was never intended. Fix: never adopt a coin scalp's own log
+    still considers open -- leave it alone entirely, same as any other
+    coin this bot has no business touching. Best-effort: a missing/corrupt
+    scalp log just means nothing gets excluded (today's exact pre-fix
+    behavior), never blocks adoption of genuinely orphaned positions.
     """
+    scalp_log_path = os.path.join(SUITE_DIR, f"{profile}_scalp_orders_log.csv")
+    if not os.path.exists(scalp_log_path):
+        return set()
+    try:
+        scalp_df = pd.read_csv(scalp_log_path)
+        if scalp_df.empty or "coin" not in scalp_df.columns:
+            return set()
+        if "closed" in scalp_df.columns:
+            scalp_df["closed"] = scalp_df["closed"].fillna(False).astype(bool)
+        else:
+            scalp_df["closed"] = False
+        open_mask = scalp_df["status"].isin(["PENDING", "OPEN", "TP_FAILED"]) & (~scalp_df["closed"])
+        return set(scalp_df.loc[open_mask, "coin"].dropna())
+    except Exception:
+        return set()   # can't tell -- don't block adoption of a genuinely orphaned position over this
+
+
+def adopt_unprotected_positions(broker, plan_by_coin_meanrevert, plan_by_coin_momentum,
+                                 open_positions=None, open_orders=None, live=True, profile="main"):
+    """
+    live=False (2026-07-29): same contract as the other reconcile/manage
+    functions -- the SL/TP placement below is skipped and previewed instead
+    when False, so a run without --live never places a real protective
+    order either (position sizing/strategy-attribution logic above this
+    still runs normally, so the preview reflects real intended levels).
+
     Self-healing counterpart to manage_open_positions(): that function only
     manages positions with an existing tracked LIVE log row -- it has
     nothing to act on when a position is open on Hyperliquid but was never
@@ -1456,10 +1694,14 @@ def adopt_unprotected_positions(broker, plan_by_coin_meanrevert, plan_by_coin_mo
         except Exception:
             open_orders = []
 
+    scalp_owned_coins = _load_scalp_owned_coins(profile)
+
     adopted = []
     new_rows = []
     updated_any = False
     for coin, pos in open_positions.items():
+        if coin in scalp_owned_coins:
+            continue   # scalp's own position, scalp's own management -- not ours to touch
         already_tracked = coin in tracked_coins
         existing = [o for o in open_orders
                     if o.get("coin") == coin and float(o.get("sz", 0) or 0) > 0]
@@ -1574,6 +1816,13 @@ def adopt_unprotected_positions(broker, plan_by_coin_meanrevert, plan_by_coin_mo
             send_alert(f"{coin}: BOTH meanrevert and momentum signaled this coin the same "
                        f"cycle an untracked position was found -- defaulted to meanrevert "
                        f"attribution, worth verifying manually.")
+
+        if not live:
+            print(f"  [DRY RUN] {coin}: {'tracked' if already_tracked else 'untracked'} position "
+                  f"has NO live protection -- would place fresh SL ${sl_px:,.4g} / TP ${tp1_px:,.4g} "
+                  f"[{strategy}]{ambiguous_note} now, no order sent.")
+            adopted.append({"ticker": ticker, "coin": coin, "action": "dry-run-preview"})
+            continue
 
         try:
             sl_resp = _retry(lambda: broker.stop_loss(coin, not is_buy, sz, sl_px))
@@ -2133,12 +2382,12 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
     print(f"  Resting entry brackets: {list(resting_coins) or 'none'}")
 
     print("\n  Reconciling pending entry brackets (filled -> attach TP, expired -> stop tracking)...")
-    log_df, newly_filled = reconcile_pending_entries(broker, open_positions, resting_coins)
+    log_df, newly_filled = reconcile_pending_entries(broker, open_positions, resting_coins, live=args.live)
     for t in newly_filled:
         print(f"  {t['ticker']} ({t['coin']}) bracket filled — TP1/TP2 now attached.")
 
     print("\n  Reconciling tranche-2 (add) outcomes...")
-    log_df, tranche_finalized = reconcile_tranches(broker, open_positions, open_orders)
+    log_df, tranche_finalized = reconcile_tranches(broker, open_positions, open_orders, live=args.live)
     for t in tranche_finalized:
         print(f"  {t['ticker']} ({t['coin']}) tranche 2 filled — avg entry {t['avg_price']:.6g}, "
               f"final stop recomputed.")
@@ -2233,23 +2482,44 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         # next cycle.
         WALKFORWARD_SWEEP_BUDGET_PER_CYCLE = 3
         walkforward_sweeps_this_cycle = 0
-        for ticker, df in assets_data.items():
-            # Auto-pick this ticker's own best-backtested interval for JUST
-            # the quantile-extreme signal (see 16_backtesting.py's
-            # get_cached_quantile_timeframe) -- everything else generate_plan()
-            # does (regime, vol, forecast, SL/TP) still runs on `df` (daily),
-            # unchanged. Best-effort: any failure here (no cached module, no
-            # symbol mapping, a bad fetch) leaves quantile_returns_override
-            # None, which is exactly today's behavior (quantile check uses
-            # the same daily returns as everything else).
+
+        # Parallelized 2026-07-29: this loop was sequential, one ticker at a
+        # time, through the FULL generate_plan() pipeline (regime detection,
+        # GARCH vol, forecast, quantile fit, Monte Carlo+EVT, ML signal,
+        # Bayesian, control filter) -- confirmed live to take 10-20+ minutes
+        # across ~57 tickers even with the budget caps above (those only cap
+        # the cold-cache walk-forward SELECTION cost, not the rest of the
+        # per-ticker pipeline, which runs unconditionally regardless of cache
+        # state). On a fast-moving market, a --interval-5min cycle that takes
+        # 10+ minutes to just compute plans is stale by the time it's done.
+        # ThreadPoolExecutor mirrors data_loader.py's fetch_intraday_parallel
+        # -- same established pattern already used for the momentum
+        # screener's fetch step. Fewer workers than that one's 20: this is
+        # CPU-heavy (numpy/scipy/sklearn/cvxpy per call, some of which
+        # already thread internally), not lightweight I/O -- oversubscribing
+        # risks contention eating into the speedup rather than adding to it.
+        # The two budget counters are now genuinely shared mutable state
+        # across threads, so both go through `budget_lock` for their
+        # check-then-increment (must be atomic together, not just the
+        # increment) -- a plain increment alone would race two threads both
+        # reading "2 of 3 used" and both proceeding as the 3rd.
+        GENERATE_PLAN_MAX_WORKERS = 8
+        budget_lock = threading.Lock()
+
+        def _build_plan_for_ticker(ticker, df):
+            nonlocal quantile_sweeps_this_cycle, walkforward_sweeps_this_cycle
             quantile_returns_override = None
             if QUANTILE_TIMEFRAME_AVAILABLE:
                 try:
                     symbol = dl.SYMBOLS.get(ticker) or dl.COMMON_SYMBOLS.get(ticker)
                     already_cached = symbol and _r16.is_quantile_timeframe_cached(symbol)
-                    if symbol and (already_cached or quantile_sweeps_this_cycle < QUANTILE_TIMEFRAME_SWEEP_BUDGET_PER_CYCLE):
-                        if not already_cached:
-                            quantile_sweeps_this_cycle += 1
+                    claimed = False
+                    if symbol and not already_cached:
+                        with budget_lock:
+                            if quantile_sweeps_this_cycle < QUANTILE_TIMEFRAME_SWEEP_BUDGET_PER_CYCLE:
+                                quantile_sweeps_this_cycle += 1
+                                claimed = True
+                    if symbol and (already_cached or claimed):
                         q_interval = get_cached_quantile_timeframe(symbol)
                         if q_interval != "1d":
                             alt_df = fetch_intraday(symbol, interval=q_interval)
@@ -2266,20 +2536,28 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                 controller_cached = (not BEST_CONTROLLER_PEEK_AVAILABLE) or is_best_controller_cached(ticker)
                 needs_cold_sweep = not (ml_cached and model_cached and controller_cached)
                 if needs_cold_sweep:
-                    if walkforward_sweeps_this_cycle < WALKFORWARD_SWEEP_BUDGET_PER_CYCLE:
-                        walkforward_sweeps_this_cycle += 1
-                    else:
-                        skip_walkforward = True
+                    with budget_lock:
+                        if walkforward_sweeps_this_cycle < WALKFORWARD_SWEEP_BUDGET_PER_CYCLE:
+                            walkforward_sweeps_this_cycle += 1
+                        else:
+                            skip_walkforward = True
             except Exception:
                 pass   # can't tell if it's cached -- don't block a plan over a peek failure
 
-            try:
-                with (_skip_uncached_walkforward_selection() if skip_walkforward else nullcontext()):
-                    plans.append(generate_plan(ticker, df, capital=equity,
-                                                quantile_returns_override=quantile_returns_override,
-                                                **plan_kwargs))
-            except Exception as e:
-                print(f"  {ticker}: plan error — {e}")
+            with (_skip_uncached_walkforward_selection() if skip_walkforward else nullcontext()):
+                return generate_plan(ticker, df, capital=equity,
+                                      quantile_returns_override=quantile_returns_override,
+                                      **plan_kwargs)
+
+        with ThreadPoolExecutor(max_workers=GENERATE_PLAN_MAX_WORKERS) as pool:
+            futures = {pool.submit(_build_plan_for_ticker, ticker, df): ticker
+                       for ticker, df in assets_data.items()}
+            for fut in as_completed(futures):
+                ticker = futures[fut]
+                try:
+                    plans.append(fut.result())
+                except Exception as e:
+                    print(f"  {ticker}: plan error — {e}")
 
         # Recalibrate drift_flag across THIS cycle's whole universe -- an
         # absolute PSI cutoff can't discriminate here (see PSI_SIGNIFICANT's
@@ -2377,7 +2655,8 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
     print("\n  Checking for untracked open positions (adopting/protecting anything opened or "
           "resized outside this bot)...")
     adopted = adopt_unprotected_positions(broker, plan_by_coin, plan_by_coin_momentum,
-                                           open_positions, open_orders)
+                                           open_positions, open_orders, live=args.live,
+                                           profile=args.profile)
     if adopted:
         # A freshly-adopted coin's new SL/TP orders aren't in the pre-adoption
         # open_orders snapshot yet -- refetch before manage_open_positions()
@@ -2398,7 +2677,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                         PROFIT_RATCHET_MIN_STEP_PCT),
          "momentum": (MOMENTUM_RATCHET_TRIGGER_ROE, MOMENTUM_RATCHET_LOCK_FRACTION, MOMENTUM_RATCHET_MIN_STEP_PCT)},
         open_positions, open_orders,
-        skip_invalidation_coins={a["coin"] for a in adopted})
+        skip_invalidation_coins={a["coin"] for a in adopted}, live=args.live)
     if invalidated:
         # Positions/orders changed underneath the earlier snapshot -- refetch
         # so everything below (utilization %, duplicate-entry skip) reflects
@@ -2419,6 +2698,24 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
               f"Raise MIN_EQUITY_FLOOR in 30_live_executor.py (or add capital) to resume.")
         return
 
+    ostate = _load_overall_state()
+    overall_peak_equity = ostate.get("peak_equity")
+    if overall_peak_equity is None or equity > overall_peak_equity:
+        overall_peak_equity = equity
+    ostate["peak_equity"] = overall_peak_equity
+    _save_overall_state(ostate)
+    overall_drawdown_pct = (1 - equity / overall_peak_equity) if overall_peak_equity > 0 else 0.0
+    print(f"  Account peak equity: ${overall_peak_equity:,.2f}  (current drawdown: {overall_drawdown_pct:.1%})")
+    if overall_drawdown_pct >= OVERALL_DRAWDOWN_KILL_SWITCH_PCT:
+        print(f"\n  !! ACCOUNT DRAWDOWN KILL SWITCH — equity ${equity:,.2f} is "
+              f"{overall_drawdown_pct:.1%} below its peak of ${overall_peak_equity:,.2f} "
+              f"(>= {OVERALL_DRAWDOWN_KILL_SWITCH_PCT:.0%} threshold). No NEW entries "
+              f"(either strategy) will be placed this run. Existing positions are still "
+              f"actively managed (profit ratchet, signal-invalidation close, above) -- "
+              f"only opening NEW exposure is blocked. Resumes automatically once equity "
+              f"recovers back above {1 - OVERALL_DRAWDOWN_KILL_SWITCH_PCT:.0%} of peak.")
+        return
+
     existing_margin_used = sum(p.get("margin_used", 0.0) for p in open_positions.values())
     utilization_pct = (existing_margin_used / equity * 100) if equity > 0 else 0.0
     print(f"  Portfolio margin utilization: ${existing_margin_used:,.2f} / ${equity:,.2f} "
@@ -2436,6 +2733,33 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
 
     log_rows = []
 
+    # Running utilization tracker (2026-07-29) -- utilization_ceiling above is
+    # only checked ONCE, before this whole cycle's entries. On a volatile
+    # cycle where many tickers clear the entry bar at once (confirmed live:
+    # 12 simultaneous entries pushed utilization to 77.6% despite a 60%
+    # ceiling), nothing re-checked it between individual entries -- each one
+    # only ever saw the SAME stale snapshot from the top of this function.
+    # Re-checked before EACH entry attempt below, using the plan's own
+    # already-risk-adjusted shares/leverage/entry as an estimate of the
+    # margin it's about to commit (apply_portfolio_risk_adjustments() has
+    # already run by this point, so these are the real intended sizes, not
+    # pre-scaling ones). Slightly conservative by design: a ticker later
+    # skipped inside _process_ticker/_process_momentum_ticker for an
+    # unrelated reason (notional floor, price divergence) still counts here
+    # as if it succeeded -- errs toward under-spending the budget, not over.
+    running_margin_used = existing_margin_used
+
+    def _over_utilization_ceiling(plan):
+        try:
+            est_margin = abs(plan["shares"]) * plan["entry"] / plan["leverage"]
+        except (KeyError, TypeError, ZeroDivisionError):
+            return False   # can't estimate -- don't block on incomplete data, _process_ticker's own checks still apply
+        projected_pct = (running_margin_used + est_margin) / equity * 100 if equity > 0 else 0.0
+        return projected_pct >= utilization_ceiling
+
+    trades = []   # default for a momentum-only cycle (do_meanrevert False) -- see below,
+                  # 2026-07-30 fix: apply_portfolio_risk_adjustments() needs this name
+                  # to exist regardless of which strategy(ies) are due this cycle.
     if do_meanrevert:
         trades = [pl for pl in plans if pl["direction"] != "NO TRADE"]
 
@@ -2459,62 +2783,29 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                   f"({', '.join(t['ticker'] for t in trades)}) instead of diluting across every "
                   f"actionable signal until most fall under the ${MIN_TRADE_NOTIONAL_FLOOR:.0f} worth-doing floor.")
 
-        # Cross-strategy concentration check (2026-07-24, confirmed real gap:
-        # apply_portfolio_risk_adjustments was never referenced anywhere in
-        # 48_momentum_executor.py) -- momentum's own simultaneous positions
-        # (opened independently, own vol-adaptive sizing, zero portfolio-
-        # level awareness of what meanrevert already holds) are now folded
-        # into the SAME gross-exposure/concentration scaling meanrevert's
-        # own trades already went through, instead of each book being risk-
-        # checked in isolation. apply_portfolio_risk_adjustments() mutates
-        # each plan dict's position_pct/shares IN PLACE, so momentum's
-        # scaled-down sizes flow straight back into plan_by_coin_momentum
-        # (same dict objects) for the momentum execution loop below to use,
-        # with no separate write-back needed.
-        #
-        # Real limit this does NOT fix: a correlation/tail-dependence check
-        # needs return HISTORY for both names in a pair -- a listing too new
-        # to have any (e.g. a brand-new momentum short like CASHCAT) still
-        # can't be scored against anything else this way, and isn't in
-        # `assets_data` at all if it fails the loader's own min-history bar.
-        # That's a structural property of correlation, not something this
-        # fix can paper over -- the actual protection for that class of
-        # asset is excluding insufficient-history listings from the
-        # shortable universe in the first place, a separate change.
-        momentum_actionable = [pl for pl in plan_by_coin_momentum.values() if pl["direction"] != "NO TRADE"]
-        # Fixed 2026-07-28: apply_portfolio_risk_adjustments() requires every
-        # trade dict to already have position_pct/shares (it reads
-        # p["position_pct"] unconditionally, mutates both in place) --
-        # generate_momentum_signals() never set either, so this call raised
-        # KeyError('position_pct') every single time momentum had an
-        # actionable candidate, an uncaught exception that crashed the
-        # WHOLE cycle (meanrevert's own entries included -- this line runs
-        # before either strategy's order-placement loop). Same leverage/
-        # sizing formula _process_momentum_ticker() itself uses, computed
-        # here instead so momentum's book can actually participate in the
-        # shared gross-exposure scaling the comment above already describes.
-        for pl in momentum_actionable:
-            m_leverage = round(MOMENTUM_MIN_LEVERAGE + pl["conviction"] * (MOMENTUM_MAX_LEVERAGE - MOMENTUM_MIN_LEVERAGE), 1)
-            m_stop_pct = abs(pl["entry"] - pl["sl1"]) / pl["entry"]
-            m_shares, m_position_pct = calc_position_size(
-                equity, pl["entry"], m_stop_pct, m_leverage,
-                max_risk_pct=MOMENTUM_MAX_RISK_PCT, max_position_pct=MOMENTUM_MAX_POSITION_PCT)
-            pl["leverage"] = m_leverage
-            pl["shares"] = m_shares
-            pl["position_pct"] = m_position_pct
-        apply_portfolio_risk_adjustments(trades + momentum_actionable, assets_data)
-
         if not trades:
             print("\n  No actionable meanrevert trades this run.")
         else:
             print(f"\n  {len(trades)} actionable meanrevert plan(s):")
             for plan in sorted(trades, key=lambda x: -x["conviction"]):
                 ticker = plan["ticker"]
+                if _over_utilization_ceiling(plan):
+                    print(f"  {ticker}: would push portfolio utilization at/above the "
+                          f"{utilization_ceiling:.0f}% ceiling (already committed this cycle) — skipping.")
+                    log_rows.append({"timestamp": datetime.now().isoformat(), "mode": mode, "ticker": ticker,
+                                      "coin": None, "direction": plan.get("direction"), "leverage": plan.get("leverage"),
+                                      "entry_price": plan.get("entry"), "size": 0, "sl1": plan.get("sl1"),
+                                      "tp1": plan.get("tp1"), "tp2": plan.get("tp2"), "strategy": "meanrevert",
+                                      "status": "SKIPPED", "detail": "would exceed utilization ceiling this cycle"})
+                    continue
                 if mode == "LIVE" and plan["conviction"] >= HIGH_CONVICTION_ALERT_THRESHOLD:
                     send_alert(f"HIGH CONVICTION ({plan['conviction']:.0%}) {ticker}: {plan['direction']}  "
                                f"entry~${plan['entry']:,.6g}  sl=${plan['sl1']:,.6g}  tp1=${plan['tp1']:,.6g}")
                 try:
-                    log_rows.append(_process_ticker(plan, broker, dl, mode, args, open_positions, resting_coins, live_mids))
+                    row = _process_ticker(plan, broker, dl, mode, args, open_positions, resting_coins, live_mids)
+                    log_rows.append(row)
+                    if row.get("status") in ("PENDING", "DRY_RUN"):
+                        running_margin_used += abs(plan["shares"]) * plan["entry"] / plan["leverage"]
                 except Exception as e:
                     # A single ticker's failure (bad coin mapping, unexpected API
                     # shape, etc.) must never take down every other actionable
@@ -2525,6 +2816,70 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                                       "entry_price": plan.get("entry"), "size": 0, "sl1": plan.get("sl1"),
                                       "tp1": plan.get("tp1"), "tp2": plan.get("tp2"), "strategy": "meanrevert",
                                       "status": "ERROR", "detail": f"unexpected error: {e}"})
+
+    # Cross-strategy concentration check (2026-07-24, confirmed real gap:
+    # apply_portfolio_risk_adjustments was never referenced anywhere in
+    # 48_momentum_executor.py) -- momentum's own simultaneous positions
+    # (opened independently, own vol-adaptive sizing, zero portfolio-
+    # level awareness of what meanrevert already holds) are now folded
+    # into the SAME gross-exposure/concentration scaling meanrevert's
+    # own trades already went through, instead of each book being risk-
+    # checked in isolation. apply_portfolio_risk_adjustments() mutates
+    # each plan dict's position_pct/shares IN PLACE, so momentum's
+    # scaled-down sizes flow straight back into plan_by_coin_momentum
+    # (same dict objects) for the momentum execution loop below to use,
+    # with no separate write-back needed.
+    #
+    # Real limit this does NOT fix: a correlation/tail-dependence check
+    # needs return HISTORY for both names in a pair -- a listing too new
+    # to have any (e.g. a brand-new momentum short like CASHCAT) still
+    # can't be scored against anything else this way, and isn't in
+    # `assets_data` at all if it fails the loader's own min-history bar.
+    # That's a structural property of correlation, not something this
+    # fix can paper over -- the actual protection for that class of
+    # asset is excluding insufficient-history listings from the
+    # shortable universe in the first place, a separate change.
+    #
+    # Moved out of `if do_meanrevert:` (2026-07-30, confirmed real live bug):
+    # this used to only run on cycles where meanrevert was ALSO due, so on
+    # every momentum-only cycle (do_meanrevert=False, the common case since
+    # --momentum-interval < --interval) momentum_actionable plans never got
+    # "shares"/"leverage" set here at all. The entry loop below still placed
+    # the order fine (_process_momentum_ticker has its own defensive
+    # fallback that computes shares locally when missing), but this file's
+    # own running-utilization bookkeeping (`running_margin_used += abs(
+    # plan["shares"]) ...` in the momentum loop below) then crashed with
+    # KeyError('shares') on the SAME plan object, caught and logged as a
+    # noisy but real ERROR row every time -- confirmed live overnight
+    # 2026-07-29/30 (KAITO, BNB, ETH all hit this within seconds of a
+    # successful entry/ratchet). Worse than the noise: momentum's new
+    # entries on those cycles skipped gross-exposure/concentration risk
+    # scaling ENTIRELY, silently, every momentum-only cycle -- exactly the
+    # cross-strategy gap this check exists to close. Now runs whenever
+    # momentum entries are being considered at all, independent of whether
+    # meanrevert is also due this cycle.
+    momentum_actionable = []
+    if args.enable_momentum and do_momentum:
+        momentum_actionable = [pl for pl in plan_by_coin_momentum.values() if pl["direction"] != "NO TRADE"]
+        for pl in momentum_actionable:
+            m_leverage = round(MOMENTUM_MIN_LEVERAGE + pl["conviction"] * (MOMENTUM_MAX_LEVERAGE - MOMENTUM_MIN_LEVERAGE), 1)
+            m_stop_pct = abs(pl["entry"] - pl["sl1"]) / pl["entry"]
+            m_shares, m_position_pct = calc_position_size(
+                equity, pl["entry"], m_stop_pct, m_leverage,
+                max_risk_pct=MOMENTUM_MAX_RISK_PCT, max_position_pct=MOMENTUM_MAX_POSITION_PCT)
+            pl["leverage"] = m_leverage
+            pl["shares"] = m_shares
+            pl["position_pct"] = m_position_pct
+
+    if trades or momentum_actionable:
+        # assets_data is {} (not None) on a momentum-only cycle (meanrevert's
+        # own load_all_assets() didn't run this tick, see do_meanrevert's
+        # plan-generation branch above) -- pass None explicitly rather than
+        # an empty dict so apply_portfolio_risk_adjustments' own `assets_data
+        # is not None` check correctly skips ONLY the correlation/copula step
+        # (no return history available to correlate against anyway) while
+        # still applying its gross-exposure cap to momentum_actionable alone.
+        apply_portfolio_risk_adjustments(trades + momentum_actionable, assets_data if assets_data else None)
 
     if args.enable_momentum and do_momentum:
         # Momentum's own relative peak-equity drawdown gate -- ADDITIONAL to
@@ -2548,19 +2903,43 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                   f"automatically once equity recovers back above "
                   f"{1 - MOMENTUM_DRAWDOWN_KILL_SWITCH_PCT:.0%} of peak.")
         else:
-            momentum_trades = sorted(plan_by_coin_momentum.values(), key=lambda x: -x["conviction"])
+            # direction != "NO TRADE" filter added 2026-07-29: generate_momentum_
+            # signals() itself never produces a "NO TRADE" entry (it only ever
+            # appends a plan when EXPLOSIVE/EXHAUSTION actually fires), so this
+            # filter was previously redundant -- but the SAME-cycle cross-strategy
+            # conflict resolution added earlier tonight can now downgrade a
+            # momentum plan's direction to "NO TRADE" in place. Without this
+            # filter, that downgraded plan still reached _process_momentum_ticker()
+            # unfiltered, where `is_buy = plan["direction"] == "LONG"` evaluates
+            # False for "NO TRADE" too -- silently treating a suppressed conflict
+            # as a real SHORT and placing an order the conflict resolution was
+            # specifically supposed to prevent. Caught in review, not live.
+            momentum_trades = sorted((pl for pl in plan_by_coin_momentum.values() if pl["direction"] != "NO TRADE"),
+                                      key=lambda x: -x["conviction"])
             if not momentum_trades:
                 print("\n  No actionable momentum trades this cycle.")
             else:
                 print(f"\n  {len(momentum_trades)} actionable momentum plan(s):")
                 for plan in momentum_trades:
                     ticker = plan["ticker"]
+                    if _over_utilization_ceiling(plan):
+                        print(f"  {ticker} [momentum]: would push portfolio utilization at/above "
+                              f"the {utilization_ceiling:.0f}% ceiling (already committed this "
+                              f"cycle) — skipping.")
+                        log_rows.append({"timestamp": datetime.now().isoformat(), "mode": mode, "ticker": ticker,
+                                          "coin": None, "direction": plan.get("direction"), "size": 0,
+                                          "strategy": "momentum",
+                                          "status": "SKIPPED", "detail": "would exceed utilization ceiling this cycle"})
+                        continue
                     if mode == "LIVE" and plan["conviction"] >= HIGH_CONVICTION_ALERT_THRESHOLD:
                         send_alert(f"HIGH CONVICTION ({plan['conviction']:.0%}) {ticker} [momentum]: "
                                    f"{plan['direction']}  entry~${plan['entry']:,.6g}  "
                                    f"sl=${plan['sl1']:,.6g}  tp1=${plan['tp1']:,.6g}")
                     try:
-                        log_rows.append(_process_momentum_ticker(plan, broker, mode, args, open_positions, resting_coins, live_mids))
+                        row = _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_coins, live_mids)
+                        log_rows.append(row)
+                        if row.get("status") in ("PENDING", "DRY_RUN"):
+                            running_margin_used += abs(plan["shares"]) * plan["entry"] / plan["leverage"]
                     except Exception as e:
                         print(f"  {ticker}: unexpected ERROR, skipping this ticker only — {e}")
                         log_rows.append({"timestamp": datetime.now().isoformat(), "mode": mode, "ticker": ticker,
@@ -2620,10 +2999,11 @@ def main():
     args = p.parse_args()
     mode = "LIVE" if args.live else "DRY_RUN"
 
-    global LOG_PATH, MOMENTUM_STATE_PATH
+    global LOG_PATH, MOMENTUM_STATE_PATH, OVERALL_STATE_PATH
     if args.profile != "main":
         LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_orders_log.csv")
         MOMENTUM_STATE_PATH = os.path.join(SUITE_DIR, f"{args.profile}_momentum_gate_state.json")
+        OVERALL_STATE_PATH = os.path.join(SUITE_DIR, f"{args.profile}_overall_gate_state.json")
 
     from hyperliquid_broker import HyperliquidBroker
     broker = HyperliquidBroker(profile=args.profile)
