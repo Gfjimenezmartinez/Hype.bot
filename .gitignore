@@ -17,12 +17,22 @@ live_orders_log.csv
 live_orders_log_manual.csv
 *_gate_state.json
 *_bets_log.csv
+*_adoption_candidates_state.json
+*_signal_streak_state.json
+*_pending_news_flips_state.json
+momentum_market_regime_state.json
+momentum_oi_history_state.json
+delisted_tickers_log.csv
 predictions_log.csv
 trade_outcomes_log.csv
 pairs_outcomes_log.csv
 eval_results.csv
 trade_history_ground_truth.csv
 logs_archive/
+
+# Cross-process entry-lock files (30_live_executor.py's _acquire_entry_lock) --
+# transient coordination state, never source.
+.entry_locks/
 
 # Local tooling config (machine-specific permissions, not shareable)
 .claude/
@@ -40,4 +50,6 @@ config.conservative.json
 config.scout.json
 config.momentum.json
 config.scalp.json
+config.fade.json
+config.restart.json
 alerts_config.json

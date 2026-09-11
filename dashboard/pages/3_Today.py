@@ -62,6 +62,7 @@ if st.button("Generate today's plan"):
         "max_risk_pct": preset["max_risk_pct"],
         "max_leverage": preset["max_leverage"],
         "max_position_pct": preset["max_position_pct"],
+        "quantile_extreme_pct": preset["quantile_extreme_pct"],
     }.items() if v is not None}
 
     with st.spinner("Loading cached OHLCV and generating plans..."):

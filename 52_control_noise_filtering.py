@@ -30,13 +30,15 @@ Directly ports four concepts from control design:
 Reference:
   • Lavretsky & Wise, "Robust and Adaptive Control" (2013), Ch 4-5
 
-Not wired into any live trading path (17_trade_planner.py) yet -- same
-"surface and measure before it ever gates a live trade" discipline this
-project has used all session (LTR, projective control, PSI drift). If
-you want it feeding 17_trade_planner.py's conviction as a bounded
-modulator (same pattern already used there for ML/Bayes confirmation),
-that's a small, separate follow-up once you've seen what it reports on
-real data here.
+STATUS (corrected 2026-08-05 -- this docstring previously claimed the
+opposite): IS wired into the live trading path. 17_trade_planner.py
+imports ControlFilteredForecast and uses control_result["should_trade"]
++ control_result["adaptive_lambda"] to gate/scale conviction (see that
+file's control_weight block). Found stale during an audit of which of
+this suite's control-theory ports actually reach a live trade vs. which
+are still standalone research -- if you touch this file's live-wiring
+behavior, update 17_trade_planner.py's usage in the same change, not
+just this comment.
 ================================================================
 """
 

@@ -79,10 +79,15 @@ import warnings
 warnings.filterwarnings("ignore")
 
 from data_loader import fetch_intraday, fetch_ohlcv
+import seasonal_bias
+import daily_structure
+import macro_events
 
 _r27 = _im("27_momentum_screener")
 _r17 = _im("17_trade_planner")
 calc_position_size = _r17.calc_position_size
+_r15 = _im("15_regime_detection")
+detect_regime = _r15.detect_regime
 
 # Telegram alerting (2026-07-21) -- reuses 30_live_executor.py's send_alert()
 # and shared alerts_config.json rather than duplicating the Telegram-post
@@ -107,7 +112,151 @@ send_alert = _r30.send_alert
 # ============================================================
 EXPLOSION_SCORE_MIN  = 65.0   # 0-100 scale from Script 27 -- must clear this on
 EXHAUSTION_SCORE_MIN = 65.0   # BOTH swing and day timeframes to be actionable (see
-                                # module docstring for why single-timeframe isn't enough)
+                                # module docstring for why single-timeframe isn't enough).
+                                # 2026-08-05: briefly raised to 72.0 after LIT/AVAX/DOT/
+                                # HYPE, then reverted the SAME day after a dry-run backtest
+                                # against real graded trades (60_momentum_accuracy_check.py)
+                                # showed it was miscalibrated -- day_score's own real
+                                # distribution rarely reaches 72 (median 68, 75th pctile
+                                # 70.3 across 75 real entries) regardless of outcome, so a
+                                # shared 72.0 floor would have blocked 89% of everything on
+                                # day_score alone, including CASHCAT (day_score 66.0, the
+                                # single BEST trade at +$16.13) right alongside HYPE
+                                # (day_score 66.3, the loser) -- no threshold in this data
+                                # separates them. n=5 graded trades is too small to
+                                # calibrate a real floor from (same "too small to trust"
+                                # bar Script 60 already uses); revisit once there's more
+                                # graded history. See MOMENTUM_SIGNAL_PERSISTENCE_SCANS
+                                # below, kept, for the persistence half of that fix.
+MOMENTUM_SIGNAL_PERSISTENCE_SCANS = 3   # 2026-08-05, same fix as above: a coin's signal
+                                # must appear with the SAME direction on this many
+                                # CONSECUTIVE scans before a NEW entry is taken (existing
+                                # open positions are unaffected -- see
+                                # _filter_by_signal_persistence()). One single-scan score
+                                # crossing the floor above isn't enough on its own anymore;
+                                # it has to still be there for 2 MORE cycles after (~9min
+                                # at the default 3min --interval, was 2/~6min). Only gates
+                                # NEW entries, not existing position management, so this
+                                # doesn't slow down protecting/exiting what's already open
+                                # -- costs some speed on genuinely fast setups (this
+                                # strategy's whole premise), which is the deliberate
+                                # trade-off the user chose over letting flip-floppy single-
+                                # scan signals keep firing.
+MARKET_REGIME_TICKER = "BTC/USDC:USDC"   # single market-wide proxy, not per-coin --
+                                # per-coin daily regime detection (60+ bar HMM fit) for
+                                # all ~34 scanned coins every 3min cycle would blow well
+                                # past this file's own "~12-15s scan, 3min leaves plenty
+                                # of headroom" budget. BTC as the market proxy is the
+                                # same assumption 21_optimal_control.py's own trend/regime
+                                # reads lean on elsewhere in this suite.
+MARKET_REGIME_CACHE_TTL_HOURS = 1.0   # regime is a slower-moving read than momentum
+                                # scores -- no need to refit the HMM every scan cycle.
+MARKET_REGIME_STATE_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "momentum_market_regime_state.json")
+                                # 2026-08-06, explicit user request ("why not add regime
+                                # detection"). Earlier comment above (see MAX_RISK_PCT's
+                                # neighbor) argued regime detection was redundant for LEVERAGE
+                                # sizing specifically, since Script 27's own score already
+                                # reads as a per-coin regime -- that reasoning still holds for
+                                # sizing. This is a DIFFERENT use: a market-wide (not per-coin)
+                                # regime as an entry-timing filter. An EXPLOSIVE/breakout LONG
+                                # is much more likely to be a false breakout that reverts
+                                # during a Mean-Revert regime -- exactly the FARTCOIN/XPL/LIT
+                                # pattern (all LONG explosive entries that reverted). See
+                                # get_market_regime()/generate_momentum_signals() below.
+                                # Deliberately NOT remapped per --profile in main() (unlike
+                                # LOG_PATH/STATE_PATH/SIGNAL_STREAK_STATE_PATH) -- BTC's
+                                # market regime is the same real read no matter which
+                                # profile asks, so every profile shares one cache instead
+                                # of each re-fitting its own redundant copy.
+
+OI_HISTORY_STATE_PATH = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "momentum_oi_history_state.json")
+                                # Also deliberately NOT remapped per --profile, same reason
+                                # as MARKET_REGIME_STATE_PATH -- a coin's real OI doesn't
+                                # depend on which profile is watching it, so every profile
+                                # contributes to and benefits from one shared history
+                                # instead of each building its own slower-to-fill copy.
+OI_TREND_LOOKBACK_HOURS = 4.0   # matches swing's own 4h timeframe horizon
+OI_TREND_MIN_HISTORY_HOURS = 2.0   # don't trust an OI trend read until there's at
+                                # least this much real history behind it -- same
+                                # "don't guess with insufficient data" discipline as
+                                # everything else in this suite
+OI_FALLING_VETO_PCT = -0.03   # 2026-08-06, explicit user request ("use the OI trend").
+                                # oi_usd was computed by Script 27 every scan and never
+                                # used anywhere. Price rising while OI FALLS is the classic
+                                # short-covering/squeeze signature, not new money -- a much
+                                # less durable move than price rising WITH OI. Vetoes a new
+                                # EXPLOSIVE/LONG entry if OI has fallen at least 3% over the
+                                # lookback window. Deliberately NOT applied to EXHAUSTION/
+                                # SHORT entries yet -- a clean OI-divergence read for topping
+                                # calls needs more care than a flat rising/falling threshold,
+                                # left for a later pass once this side has real data behind it.
+MAX_EXHAUSTION_FOR_LONG_ENTRY = 50.0   # 2026-08-14, real incidents same day: ACE bought
+                                # LONG at $0.27-0.315 after it had ALREADY spiked ~106%
+                                # intraday ($0.122->$0.252), immediately gave most of it
+                                # back to $0.199; AVAX bought LONG live mid-explosion,
+                                # same "catching the top" pattern. Root cause: explosion_
+                                # score (vol_surge/accel/squeeze/funding) has NO extension
+                                # penalty -- a coin can be both genuinely exploding AND
+                                # already overbought/overextended (Script 27's OWN
+                                # exhaustion_score -- z_ext/RSI/decel/crowded-funding --
+                                # already measures exactly this, just was never cross-
+                                # checked against explosion_score before entry). Vetoes a
+                                # new EXPLOSIVE/LONG entry if the DAY timeframe (entry/SL/
+                                # TP are priced off DAY, same convention as the trend veto
+                                # above) is ALSO already reading at/above this on
+                                # exhaustion_score -- "still early in the move" and
+                                # "already ripe for reversal" shouldn't both be true at
+                                # once. 50.0 (the midpoint) is a provisional starting point,
+                                # not walk-forward calibrated yet -- revisit with
+                                # 60_momentum_accuracy_check.py once there's graded history
+                                # under this veto specifically.
+DAILY_LEVEL_PROXIMITY_PCT = daily_structure.DEFAULT_PROXIMITY_PCT   # 2.5% -- see
+                                # daily_structure.py module docstring (2026-08-19). This
+                                # function only ever looked at 4h/15m bars, no concept of
+                                # where price sits on the actual daily chart -- happy to fire
+                                # a fresh LONG right into overhead daily resistance or a fresh
+                                # SHORT right into underlying daily support (backwards, and
+                                # exactly the setup a squeeze off that level runs over -- SOL/
+                                # XRP/UNI/ETH 2026-08-19, on the "main"/"aggressive" twin of
+                                # this function in 30_live_executor.py). How close price has
+                                # to be to an as-yet-uncleared daily level before it's vetoed.
+CHASE_RSI_MAX = 90.0   # 2026-08-21, real incident: ETH swing RSI hit 97.5 then 98.8 while
+                        # the account tried to time entries off single scans of it. See
+                        # 30_live_executor.py's MOMENTUM_CHASE_RSI_MAX (identical, that file's
+                        # own copy) for the full rationale -- explosion_score/exhaustion_score
+                        # are weighted composites (RSI is only a 0.20-weight factor in
+                        # exhaustion_score, zero weight in explosion_score), so a single
+                        # extreme RSI reading can get diluted past the point where it should
+                        # still block something. Standalone hard veto, independent of both
+                        # composite scores.
+CHASE_RSI_MIN = 10.0   # mirror, for EXHAUSTION/SHORT chasing an already-oversold dump.
+STRUCTURE_FADE_RSI_OVERSOLD = 40.0     # 2026-08-19, explicit user request ("open shorts
+STRUCTURE_FADE_RSI_OVERBOUGHT = 60.0   # and longs at support and resistance") -- the mirror
+                                # image of the vetoes above: instead of just refusing to
+                                # fight a daily level, actively trade it. LONG needs day RSI
+                                # at/below OVERSOLD (some real pullback into support, not a
+                                # fleeting wick through it mid-uptrend); SHORT needs day RSI
+                                # at/above OVERBOUGHT. Combined with the same near_support/
+                                # near_resistance + trend-not-opposing checks already computed
+                                # for the vetoes -- see the block below. UNVALIDATED (brand new,
+                                # zero graded trade history) -- conviction is deliberately capped
+                                # low (see STRUCTURE_FADE_CONVICTION_BASE) until
+                                # 60_momentum_accuracy_check.py has real closed trades tagged
+                                # signal_type=="structure_fade" to grade.
+STRUCTURE_FADE_CONVICTION_BASE = 0.55   # + up to +0.15 for a level tested 3+ times (see
+                                # daily_structure.py's `touches`) -- caps out at 0.70, below
+                                # EXPLOSION/EXHAUSTION's typical 0.65-0.85 range on purpose:
+                                # this signal has no track record yet, so leverage/sizing
+                                # (conviction-scaled, see calc_leverage below) should stay
+                                # conservative until it does.
+STRUCTURE_FADE_LEVEL_SL_BUFFER_PCT = 0.005   # SL sits 0.5% beyond the level itself, not
+                                # just a vol multiple off entry -- see the SL-placement
+                                # comment where this is used. Without it, a structure-fade
+                                # trade's stop can sit INSIDE the level it's betting will
+                                # hold and get stopped by ordinary noise before the level is
+                                # ever actually tested.
 MAX_RISK_PCT      = 0.045   # 4.5% of equity risked per trade. Started at 2% (half of
                              # Script 17's 4% default, since this strategy takes more
                              # concurrent/sequential trades than the daily system) but
@@ -262,6 +411,8 @@ STALE_ENTRY_MINUTES = 45   # a still-unfilled resting entry this old is chasing 
 SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(SUITE_DIR, "momentum_orders_log.csv")
 STATE_PATH = os.path.join(SUITE_DIR, "momentum_state.json")
+SIGNAL_STREAK_STATE_PATH = os.path.join(SUITE_DIR, "momentum_signal_streak_state.json")
+                             # remapped per-profile in main(), same pattern as STATE_PATH
 LOG_COLS = ["timestamp", "mode", "ticker", "coin", "direction", "leverage",
             "entry_price", "size", "sl1", "tp1", "status", "detail",
             "closed", "exit_price", "realized_pnl", "exit_time",
@@ -286,6 +437,186 @@ def _save_state(state):
     import json
     with open(STATE_PATH, "w") as f:
         json.dump(state, f)
+
+
+def _withdrawal_adjusted_peak(broker, state):
+    """Shifts the stored peak-equity watermark down by any WITHDRAWAL since
+    this state was last checked, BEFORE the caller compares current equity
+    to it -- otherwise a withdrawal reads identically to a real trading
+    drawdown and can trip the kill switch off a cash-out instead of a losing
+    streak. Confirmed live 2026-08-06: the kill switch fired at a reported
+    47.5% drawdown right after money was withdrawn; real trading drawdown
+    was ~6%. Deposits are deliberately NOT netted in here -- see
+    hyperliquid_broker.py's get_total_withdrawals() docstring; a deposit
+    already flows into the peak through this function's own caller (`if
+    equity > peak_equity: peak_equity = equity`), so adjusting for it here
+    too double-counts it (confirmed live: this exact bug briefly inflated
+    the overall-account peak from ~$374 to ~$1020 off one funding deposit
+    and halted ALL new entries). First run after this shipped (no
+    last_ledger_check_ms yet) looks back 30 days so an existing stale peak
+    self-heals from real ledger history instead of needing a manual
+    state-file reset."""
+    peak_equity = state.get("peak_equity")
+    if peak_equity is not None:
+        now_ms = int(time.time() * 1000)
+        last_check_ms = state.get("last_ledger_check_ms")
+        lookback_ms = last_check_ms if last_check_ms is not None else now_ms - 30 * 24 * 3600 * 1000
+        withdrawn = broker.get_total_withdrawals(lookback_ms)
+        if withdrawn:
+            peak_equity -= withdrawn
+        state["last_ledger_check_ms"] = now_ms
+    return peak_equity
+
+
+def _load_signal_streak_state():
+    """{"COIN_DIRECTION": {"count": int, "last_seen": iso_ts}} for
+    MOMENTUM_SIGNAL_PERSISTENCE_SCANS -- same small-JSON pattern as
+    _load_state() above, kept in its own file so a corrupt/missing
+    streak file never risks the peak-equity watermark."""
+    if os.path.exists(SIGNAL_STREAK_STATE_PATH):
+        try:
+            import json
+            with open(SIGNAL_STREAK_STATE_PATH) as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+
+def _save_signal_streak_state(state):
+    import json
+    with open(SIGNAL_STREAK_STATE_PATH, "w") as f:
+        json.dump(state, f)
+
+
+def _filter_by_signal_persistence(plans, open_positions):
+    """Only gates NEW entries (a coin not already in open_positions) --
+    existing positions keep getting managed/protected every cycle
+    regardless, this never touches that. For everything else, a plan's
+    (ticker, direction) has to show up on MOMENTUM_SIGNAL_PERSISTENCE_SCANS
+    CONSECUTIVE calls to this function before it's allowed through; a
+    miss (direction flips, or the coin drops off the actionable list
+    entirely) resets that coin's streak to zero. See
+    MOMENTUM_SIGNAL_PERSISTENCE_SCANS' own comment for why this exists."""
+    streaks = _load_signal_streak_state()
+    now_iso = datetime.now().isoformat()
+    seen_keys = set()
+    passed = []
+
+    for plan in plans:
+        coin = plan["ticker"]
+        if coin in open_positions:
+            passed.append(plan)   # existing position -- persistence doesn't apply
+            continue
+        key = f"{coin}_{plan['direction']}"
+        seen_keys.add(key)
+        prior = streaks.get(key, {"count": 0})
+        count = int(prior.get("count", 0)) + 1
+        streaks[key] = {"count": count, "last_seen": now_iso}
+        if count >= MOMENTUM_SIGNAL_PERSISTENCE_SCANS:
+            passed.append(plan)
+        else:
+            print(f"  {coin} {plan['direction']}: signal seen {count}/"
+                  f"{MOMENTUM_SIGNAL_PERSISTENCE_SCANS} consecutive scans -- "
+                  f"waiting for persistence before entering.")
+
+    # Any (coin, direction) tracked from a prior cycle but NOT re-seen this
+    # cycle had its streak broken -- drop it so a later reappearance starts
+    # counting from zero again, not resuming a stale streak.
+    streaks = {k: v for k, v in streaks.items() if k in seen_keys}
+    _save_signal_streak_state(streaks)
+    return passed
+
+
+# ============================================================
+# Market regime gate (2026-08-06) -- see MARKET_REGIME_STATE_PATH's comment
+# ============================================================
+def _load_market_regime_cache():
+    if os.path.exists(MARKET_REGIME_STATE_PATH):
+        try:
+            import json
+            with open(MARKET_REGIME_STATE_PATH) as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return None
+
+
+def _save_market_regime_cache(entry):
+    import json
+    with open(MARKET_REGIME_STATE_PATH, "w") as f:
+        json.dump(entry, f)
+
+
+def get_market_regime():
+    """(regime_id, regime_name) for MARKET_REGIME_TICKER, refit at most once
+    per MARKET_REGIME_CACHE_TTL_HOURS. Never raises -- any failure (data
+    fetch, HMM fit) falls back to (0, "Low-Vol Trend"), the LEAST
+    restrictive regime, so a regime-detection outage degrades to today's
+    prior behavior (no extra veto) rather than silently blocking every
+    entry."""
+    cached = _load_market_regime_cache()
+    if cached is not None:
+        age_h = (datetime.now().timestamp() - cached.get("ts", 0)) / 3600
+        if age_h < MARKET_REGIME_CACHE_TTL_HOURS:
+            return cached["regime_id"], cached["regime_name"]
+    try:
+        df = fetch_ohlcv(MARKET_REGIME_TICKER)
+        regime_id, regime_name, _ = detect_regime(df, ticker="BTC")
+    except Exception as e:
+        print(f"  Market regime check failed ({e}) -- defaulting to Low-Vol Trend "
+              f"(no extra veto) rather than blocking on a data/fit failure.")
+        regime_id, regime_name = 0, "Low-Vol Trend"
+    _save_market_regime_cache({"regime_id": regime_id, "regime_name": regime_name,
+                                "ts": datetime.now().timestamp()})
+    return regime_id, regime_name
+
+
+# ============================================================
+# Open Interest trend (2026-08-06) -- see OI_HISTORY_STATE_PATH's comment.
+# oi_usd was already computed by Script 27 every scan and never used.
+# ============================================================
+def _load_oi_history():
+    if os.path.exists(OI_HISTORY_STATE_PATH):
+        try:
+            import json
+            with open(OI_HISTORY_STATE_PATH) as f:
+                return json.load(f)
+        except Exception:
+            pass
+    return {}
+
+
+def _save_oi_history(history):
+    import json
+    with open(OI_HISTORY_STATE_PATH, "w") as f:
+        json.dump(history, f)
+
+
+def _update_oi_history_and_get_trend(history, coin, oi_usd, now_dt):
+    """Appends (now_dt, oi_usd) to `coin`'s rolling history (mutates
+    `history` in place -- caller saves once after processing every coin,
+    not once per coin), prunes anything older than OI_TREND_LOOKBACK_HOURS
+    (with a little slack so the oldest kept point stays close to the exact
+    window edge), and returns the pct change from the oldest kept reading
+    to now -- or None if there isn't OI_TREND_MIN_HISTORY_HOURS of real
+    history yet for this coin."""
+    now_ts = now_dt.timestamp()
+    series = history.get(coin, [])
+    series.append([now_ts, oi_usd])
+    cutoff = now_ts - OI_TREND_LOOKBACK_HOURS * 3600 * 1.5   # 1.5x slack before pruning
+    series = [pt for pt in series if pt[0] >= cutoff]
+    history[coin] = series
+
+    window_start = now_ts - OI_TREND_LOOKBACK_HOURS * 3600
+    in_window = [pt for pt in series if pt[0] >= window_start]
+    if not in_window:
+        return None
+    oldest_ts, oldest_oi = in_window[0]
+    span_hours = (now_ts - oldest_ts) / 3600
+    if span_hours < OI_TREND_MIN_HISTORY_HOURS or oldest_oi <= 0:
+        return None
+    return (oi_usd - oldest_oi) / oldest_oi
 
 
 def _load_log():
@@ -408,6 +739,38 @@ def generate_momentum_signals():
     if swing is None or day is None:
         return []
 
+    # Market regime gate (2026-08-06) -- ONE call for the whole scan, not
+    # per-coin (see MARKET_REGIME_TICKER's comment on cost). Crisis/High-Vol
+    # blocks every new entry this cycle outright (too volatile/unpredictable
+    # for a fast momentum strategy to size safely); Mean-Revert blocks
+    # EXPLOSIVE/LONG entries specifically (a breakout is much more likely to
+    # be a false one reverting back into the range -- the FARTCOIN/XPL/LIT
+    # pattern). Low-Vol Trend adds no restriction beyond what's below.
+    regime_id, regime_name = get_market_regime()
+    if regime_id == 2:
+        print(f"  Market regime: {regime_name} -- skipping ALL new entries this cycle.")
+        return []
+    elif regime_id == 1:
+        print(f"  Market regime: {regime_name} -- EXPLOSIVE/LONG entries blocked this "
+              f"cycle, EXHAUSTION/SHORT still eligible.")
+
+    oi_history = _load_oi_history()
+    now_dt = datetime.now()
+
+    # Seasonal caution (2026-08-18, see seasonal_bias.py) -- BTC/ETH LONGs
+    # only, soft score+conviction dampener during the empirically weak
+    # Aug21-Sep25 stretch (backtested against 2018-2026 Binance closes,
+    # NOT the alt universe -- SOL/AVAX/LINK/XRP/BNB showed no consistent
+    # downside on the same data). Window doesn't vary by ticker so this is
+    # computed once per cycle, applied per-ticker below. Never blocks a
+    # trade outright, only raises the score floor / trims conviction.
+    _btc_seasonal = seasonal_bias.get_dampener("BTC", now_dt)
+    _eth_seasonal = seasonal_bias.get_dampener("ETH", now_dt)
+    _seasonal_by_ticker = {"BTC": _btc_seasonal, "ETH": _eth_seasonal}
+    if _btc_seasonal["active"]:
+        print(f"  {_btc_seasonal['reason']}")
+        print(f"  {_eth_seasonal['reason']}")
+
     common = swing.index.intersection(day.index)
     # Cross-sectional median of THIS cycle's own scan universe -- a coin
     # at the median gets vol_scale=1.0 (baseline leverage), a more volatile
@@ -430,37 +793,204 @@ def generate_momentum_signals():
         vol_scale = _vol_scale(cv)
         sufficient_history = _has_sufficient_history(name)
 
-        # Trend veto (2026-07-28): same fix as 30_live_executor.py's own
-        # generate_momentum_signals() -- don't chase an EXPLOSIVE breakout
-        # LONG against a bearish trend, and don't short an EXHAUSTION "top"
-        # while trend is still bullish. Uses DAY's trend since entry/SL/TP
-        # are priced off DAY. See 27_momentum_screener.py's compute_features()
-        # for where "trend" comes from (2026-07-28) and the KAITO/LIT/AAVE/
-        # BNB incident that motivated it.
+        # Trend veto (2026-07-28, widened to multi-timeframe 2026-08-06):
+        # same fix as 30_live_executor.py's own generate_momentum_signals()
+        # -- don't chase an EXPLOSIVE breakout LONG against a bearish trend,
+        # and don't short an EXHAUSTION "top" while trend is still bullish.
+        # See 27_momentum_screener.py's compute_features() for where "trend"
+        # comes from (2026-07-28) and the KAITO/LIT/AAVE/BNB incident that
+        # motivated it.
+        #
+        # Originally checked DAY's trend only (entry/SL/TP are priced off
+        # DAY). Real cost of that (2026-08-05/06, explicit user diagnosis):
+        # LIT got shorted repeatedly over ~18h while DAY's trend was still
+        # reading NEUTRAL -- each leg up read as a fresh "exhaustion" pullback
+        # on the noisy 15m timeframe even though SWING (4h, far less noisy)
+        # was already confirming BULLISH underneath it. DAY alone doesn't
+        # catch "one timeframe already disagrees" until DAY itself finally
+        # flips, by which point the bigger trend has been running a while.
+        # Now requires BOTH timeframes to not contradict the trade -- if
+        # EITHER swing or day already reads the opposing trend, that's
+        # enough to veto, not just day alone.
         day_trend = dy.get("trend", "NEUTRAL")
+        swing_trend = sw.get("trend", "NEUTRAL")
+        trend_bearish = "BEARISH" in (day_trend, swing_trend)
+        trend_bullish = "BULLISH" in (day_trend, swing_trend)
 
-        if (sw["explosion_score"] >= EXPLOSION_SCORE_MIN and dy["explosion_score"] >= EXPLOSION_SCORE_MIN
-                and day_trend != "BEARISH"):
+        # OI trend (2026-08-06) -- see OI_HISTORY_STATE_PATH's comment.
+        # Updates history for EVERY coin seen this scan (not just ones that
+        # otherwise clear the score floor), so the rolling window keeps
+        # building even on cycles where a coin isn't actionable.
+        oi_trend_pct = _update_oi_history_and_get_trend(
+            oi_history, name, float(dy.get("oi_usd", 0.0)), now_dt)
+        oi_falling = oi_trend_pct is not None and oi_trend_pct <= OI_FALLING_VETO_PCT
+
+        already_exhausted = float(dy.get("exhaustion_score", 0.0)) >= MAX_EXHAUSTION_FOR_LONG_ENTRY
+
+        seasonal = _seasonal_by_ticker.get(name, {"score_bump": 0.0, "conviction_mult": 1.0})
+        # Macro-event dampener (2026-08-19, see macro_events.py) -- FOMC +
+        # known crypto-policy dates (CLARITY Act, etc). Unlike seasonal_bias
+        # (one-sided, LONG only -- enough backtested sample to justify a
+        # direction), this applies to BOTH directions: an event day's risk
+        # is "elevated volatility either way," not a directional bet. Stacks
+        # ADDITIVELY with the seasonal score bump (different risk category,
+        # both can be true at once) rather than picking the larger of the two.
+        event = macro_events.get_event_risk(name, now_dt)
+        if event["active"]:
+            print(f"  {name}: {event['reason']}")
+        explosion_min_eff = EXPLOSION_SCORE_MIN + seasonal["score_bump"] + event["score_bump"]
+        exhaustion_min_eff = EXHAUSTION_SCORE_MIN + event["score_bump"]
+        event_conviction_mult = event["conviction_mult"]
+
+        # Squeeze-crowding veto (2026-08-19) -- don't ADD a fresh position
+        # into a funding regime that's already in the most-crowded tail of
+        # today's universe on the side that would get squeezed. See
+        # 27_momentum_screener.py's funding_fuel_pctile/crowded_long_pctile
+        # comments.
+        crowded_short = float(dy.get("funding_fuel_pctile", 0.0)) >= _r27.SQUEEZE_CROWDING_VETO_PCTILE
+        crowded_long_funding = float(dy.get("crowded_long_pctile", 0.0)) >= _r27.SQUEEZE_CROWDING_VETO_PCTILE
+
+        # Daily structure veto (2026-08-19, see daily_structure.py) -- 4h/
+        # 15m bars have no concept of the actual daily chart. fetch_ohlcv is
+        # 12h-cached so this is cheap after the first call per ticker each
+        # half-day.
+        struct = daily_structure.get_daily_structure(name, price=price)
+        near_resistance = (struct["resistance_dist_pct"] is not None
+                            and struct["resistance_dist_pct"] <= DAILY_LEVEL_PROXIMITY_PCT)
+        near_support = (struct["support_dist_pct"] is not None
+                         and struct["support_dist_pct"] <= DAILY_LEVEL_PROXIMITY_PCT)
+
+        # Chase veto (2026-08-21) -- see CHASE_RSI_MAX/_MIN's own comment.
+        # Standalone hard check, independent of explosion_score/exhaustion_
+        # score's own (diluted) RSI weighting.
+        chasing_long = float(sw.get("rsi", 50.0)) >= CHASE_RSI_MAX or float(dy.get("rsi", 50.0)) >= CHASE_RSI_MAX
+        chasing_short = float(sw.get("rsi", 50.0)) <= CHASE_RSI_MIN or float(dy.get("rsi", 50.0)) <= CHASE_RSI_MIN
+
+        if (sw["explosion_score"] >= explosion_min_eff and dy["explosion_score"] >= explosion_min_eff
+                and not trend_bearish and regime_id != 1 and not oi_falling and not already_exhausted
+                and not crowded_long_funding and not near_resistance and not chasing_long):
             conviction = (float(sw["explosion_score"]) + float(dy["explosion_score"])) / 200.0
+            conviction *= seasonal["conviction_mult"] * event_conviction_mult
             long_vol_scale = vol_scale if sufficient_history else vol_scale * MOMENTUM_NEW_LISTING_SIZE_SCALE
             sl, tp = compute_squeeze_trade_levels(price, cv, "LONG")
             plans.append({"ticker": name, "direction": "LONG", "entry": price, "sl1": sl, "tp1": tp,
                           "conviction": conviction, "swing_score": float(sw["explosion_score"]),
                           "day_score": float(dy["explosion_score"]), "vol_scale": long_vol_scale})
+        elif oi_falling and sw["explosion_score"] >= explosion_min_eff and dy["explosion_score"] >= explosion_min_eff:
+            print(f"  {name}: EXPLOSIVE score clears the floor but OI has fallen "
+                  f"{oi_trend_pct:+.1%} over {OI_TREND_LOOKBACK_HOURS:.0f}h -- looks like "
+                  f"short-covering, not new buying. Skipping LONG entry.")
+        elif already_exhausted and sw["explosion_score"] >= explosion_min_eff and dy["explosion_score"] >= explosion_min_eff:
+            print(f"  {name}: EXPLOSIVE score clears the floor but day exhaustion_score "
+                  f"({float(dy['exhaustion_score']):.0f}) is already at/above "
+                  f"{MAX_EXHAUSTION_FOR_LONG_ENTRY:.0f} -- already overextended, looks like "
+                  f"chasing the top (ACE/AVAX 2026-08-14 pattern). Skipping LONG entry.")
+        elif crowded_long_funding and sw["explosion_score"] >= explosion_min_eff and dy["explosion_score"] >= explosion_min_eff:
+            print(f"  {name}: EXPLOSIVE score clears the floor but funding is already in the "
+                  f"top {(1 - _r27.SQUEEZE_CROWDING_VETO_PCTILE) * 100:.0f}% most-crowded-long of "
+                  f"today's universe -- long-squeeze/flush-down risk. Skipping LONG entry.")
+        elif near_resistance and sw["explosion_score"] >= explosion_min_eff and dy["explosion_score"] >= explosion_min_eff:
+            print(f"  {name}: EXPLOSIVE score clears the floor but price ({price:.4g}) is within "
+                  f"{DAILY_LEVEL_PROXIMITY_PCT:.1%} of daily resistance ({struct['resistance']:.4g}, "
+                  f"{struct['lookback_days']}d lookback, {struct['resistance_touches']}x tested) and "
+                  f"hasn't cleared it -- would be longing the top. Skipping LONG entry.")
+        elif (seasonal["active"] or event["active"]) and sw["explosion_score"] >= EXPLOSION_SCORE_MIN and dy["explosion_score"] >= EXPLOSION_SCORE_MIN:
+            print(f"  {name}: EXPLOSIVE score clears the normal floor ({EXPLOSION_SCORE_MIN:.0f}) but "
+                  f"not the dampened floor ({explosion_min_eff:.0f}, seasonal+macro-event "
+                  f"combined) -- skipping LONG entry.")
+        elif chasing_long and sw["explosion_score"] >= explosion_min_eff and dy["explosion_score"] >= explosion_min_eff:
+            print(f"  {name}: EXPLOSIVE score clears the floor but RSI (swing={float(sw.get('rsi', 0)):.0f}, "
+                  f"day={float(dy.get('rsi', 0)):.0f}) is already at/above {CHASE_RSI_MAX:.0f} -- "
+                  f"chasing an already-stretched move (ETH 2026-08-21 pattern). Skipping LONG entry.")
 
         # No SHORT on insufficient-history listings -- see
         # MOMENTUM_MIN_HISTORY_DAYS' comment. Skipped entirely, not just
         # sized down: an exhaustion/topping read needs a real price history
         # to be topping OUT of, which doesn't exist here regardless of size.
-        if (sufficient_history and sw["exhaustion_score"] >= EXHAUSTION_SCORE_MIN
-                and dy["exhaustion_score"] >= EXHAUSTION_SCORE_MIN
-                and day_trend != "BULLISH"):
+        if (sufficient_history and sw["exhaustion_score"] >= exhaustion_min_eff
+                and dy["exhaustion_score"] >= exhaustion_min_eff
+                and not trend_bullish and not crowded_short and not near_support and not chasing_short):
             conviction = (float(sw["exhaustion_score"]) + float(dy["exhaustion_score"])) / 200.0
+            conviction *= event_conviction_mult
             sl, tp = compute_squeeze_trade_levels(price, cv, "SHORT")
             plans.append({"ticker": name, "direction": "SHORT", "entry": price, "sl1": sl, "tp1": tp,
                           "conviction": conviction, "swing_score": float(sw["exhaustion_score"]),
                           "day_score": float(dy["exhaustion_score"]), "vol_scale": vol_scale})
+        elif (sufficient_history and crowded_short and sw["exhaustion_score"] >= exhaustion_min_eff
+                and dy["exhaustion_score"] >= exhaustion_min_eff):
+            print(f"  {name}: EXHAUSTION score clears the floor but funding is already in the "
+                  f"top {(1 - _r27.SQUEEZE_CROWDING_VETO_PCTILE) * 100:.0f}% most-crowded-short of "
+                  f"today's universe -- short-squeeze risk (SOL/XRP/UNI/ETH 2026-08-19 pattern). "
+                  f"Skipping SHORT entry.")
+        elif (sufficient_history and near_support and sw["exhaustion_score"] >= exhaustion_min_eff
+                and dy["exhaustion_score"] >= exhaustion_min_eff):
+            print(f"  {name}: EXHAUSTION score clears the floor but price ({price:.4g}) is within "
+                  f"{DAILY_LEVEL_PROXIMITY_PCT:.1%} of daily support ({struct['support']:.4g}, "
+                  f"{struct['lookback_days']}d lookback, {struct['support_touches']}x tested) and "
+                  f"hasn't broken it -- would be shorting the bottom. Skipping SHORT entry.")
+        elif (sufficient_history and chasing_short and sw["exhaustion_score"] >= exhaustion_min_eff
+                and dy["exhaustion_score"] >= exhaustion_min_eff):
+            print(f"  {name}: EXHAUSTION score clears the floor but RSI (swing={float(sw.get('rsi', 0)):.0f}, "
+                  f"day={float(dy.get('rsi', 0)):.0f}) is already at/below {CHASE_RSI_MIN:.0f} -- "
+                  f"chasing an already-oversold dump. Skipping SHORT entry.")
+        elif (sufficient_history and event["active"] and sw["exhaustion_score"] >= EXHAUSTION_SCORE_MIN
+                and dy["exhaustion_score"] >= EXHAUSTION_SCORE_MIN):
+            print(f"  {name}: EXHAUSTION score clears the normal floor ({EXHAUSTION_SCORE_MIN:.0f}) but "
+                  f"not the macro-event-dampened floor ({exhaustion_min_eff:.0f}) -- skipping SHORT entry.")
 
+        # Structure-fade entries (2026-08-19, explicit user request: "open
+        # shorts and longs at support and resistance") -- independent of
+        # the EXPLOSION/EXHAUSTION score system above entirely: trades the
+        # daily level itself, not a momentum score. Only one plan per
+        # ticker per cycle (skip if EXPLOSION/EXHAUSTION already produced
+        # one above -- never stack a second, conflicting order on the same
+        # coin same cycle). UNVALIDATED -- see STRUCTURE_FADE_* constants.
+        already_planned = any(p["ticker"] == name for p in plans)
+        if (not already_planned and near_support and not trend_bearish and regime_id != 1
+                and not already_exhausted and float(dy.get("rsi", 50.0)) <= STRUCTURE_FADE_RSI_OVERSOLD):
+            conviction = STRUCTURE_FADE_CONVICTION_BASE + 0.15 * min(1.0, struct["support_touches"] / 3.0)
+            conviction *= event_conviction_mult
+            sl, tp = compute_squeeze_trade_levels(price, cv, "LONG")
+            # The vol-based SL alone can land ABOVE support (price is
+            # already within DAILY_LEVEL_PROXIMITY_PCT of it, often
+            # tighter than the vol multiple) -- that stops this out on
+            # ordinary noise before the level is even actually tested,
+            # defeating the trade's own thesis ("I'm betting support
+            # holds"). Push it to just below support instead, whichever
+            # is further (min = lower = wider for a LONG stop).
+            sl = min(sl, struct["support"] * (1 - STRUCTURE_FADE_LEVEL_SL_BUFFER_PCT))
+            if struct["resistance"] is not None:
+                tp = min(tp, struct["resistance"])   # cap at the nearest overhead level if
+                                                       # it's closer than the vol-based TP --
+                                                       # that's the natural stall point for a
+                                                       # bounce off support, not a wider target
+                                                       # this trade has no real thesis for
+            plans.append({"ticker": name, "direction": "LONG", "entry": price, "sl1": sl, "tp1": tp,
+                          "conviction": conviction, "swing_score": float(sw.get("exhaustion_score", 0.0)),
+                          "day_score": float(dy.get("rsi", 0.0)), "vol_scale": vol_scale,
+                          "signal_type": "structure_fade"})
+            print(f"  {name}: structure-fade LONG -- price ({price:.4g}) within "
+                  f"{DAILY_LEVEL_PROXIMITY_PCT:.1%} of daily support ({struct['support']:.4g}, "
+                  f"{struct['support_touches']}x tested), day RSI {float(dy['rsi']):.0f} "
+                  f"(<= {STRUCTURE_FADE_RSI_OVERSOLD:.0f}), trend not bearish. conviction={conviction:.2f}")
+        elif (not already_planned and sufficient_history and near_resistance and not trend_bullish
+                and float(dy.get("rsi", 50.0)) >= STRUCTURE_FADE_RSI_OVERBOUGHT):
+            conviction = STRUCTURE_FADE_CONVICTION_BASE + 0.15 * min(1.0, struct["resistance_touches"] / 3.0)
+            conviction *= event_conviction_mult
+            sl, tp = compute_squeeze_trade_levels(price, cv, "SHORT")
+            sl = max(sl, struct["resistance"] * (1 + STRUCTURE_FADE_LEVEL_SL_BUFFER_PCT))   # mirror of the LONG side's comment above
+            if struct["support"] is not None:
+                tp = max(tp, struct["support"])   # mirror of the LONG side's cap above
+            plans.append({"ticker": name, "direction": "SHORT", "entry": price, "sl1": sl, "tp1": tp,
+                          "conviction": conviction, "swing_score": float(sw.get("explosion_score", 0.0)),
+                          "day_score": float(dy.get("rsi", 0.0)), "vol_scale": vol_scale,
+                          "signal_type": "structure_fade"})
+            print(f"  {name}: structure-fade SHORT -- price ({price:.4g}) within "
+                  f"{DAILY_LEVEL_PROXIMITY_PCT:.1%} of daily resistance ({struct['resistance']:.4g}, "
+                  f"{struct['resistance_touches']}x tested), day RSI {float(dy['rsi']):.0f} "
+                  f"(>= {STRUCTURE_FADE_RSI_OVERBOUGHT:.0f}), trend not bullish. conviction={conviction:.2f}")
+
+    _save_oi_history(oi_history)
     return plans
 
 
@@ -1003,7 +1533,7 @@ def run_once(broker, args, mode):
     manage_trailing_stops(broker, open_positions, live=args.live)
 
     state = _load_state()
-    peak_equity = state.get("peak_equity")
+    peak_equity = _withdrawal_adjusted_peak(broker, state)
     if peak_equity is None or equity > peak_equity:
         peak_equity = equity
     state["peak_equity"] = peak_equity
@@ -1020,6 +1550,7 @@ def run_once(broker, args, mode):
 
     print("\n  Scanning momentum screener (swing 4h + day 15m, dual-timeframe confirm)...")
     plans = generate_momentum_signals()
+    plans = _filter_by_signal_persistence(plans, open_positions)
     if not plans:
         print("\n  No actionable trades this cycle.")
         return
@@ -1075,9 +1606,10 @@ def main():
     mode = "LIVE" if args.live else "DRY_RUN"
 
     if args.profile != "momentum":
-        global LOG_PATH, STATE_PATH
+        global LOG_PATH, STATE_PATH, SIGNAL_STREAK_STATE_PATH
         LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_orders_log.csv")
         STATE_PATH = os.path.join(SUITE_DIR, f"{args.profile}_momentum_state.json")
+        SIGNAL_STREAK_STATE_PATH = os.path.join(SUITE_DIR, f"{args.profile}_momentum_signal_streak_state.json")
 
     from hyperliquid_broker import HyperliquidBroker
     broker = HyperliquidBroker(profile=args.profile)

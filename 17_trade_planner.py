@@ -36,6 +36,14 @@ warnings.filterwarnings("ignore")
 
 from data_loader import (load_all_assets, LOOKBACK_DAYS, DISPLAY_NAMES,
                           format_price, price_decimals, SYMBOLS, COMMON_SYMBOLS, load_all_funding)
+import macro_events   # FOMC/crypto-policy calendar + live news dampener (2026-08-19) --
+                       # see that module's docstring. generate_plan() is meanrevert's own
+                       # signal generator -- the strategy that actually opened the SOL/AVAX
+                       # shorts held straight through the 2026-08-19 White House summit with
+                       # zero awareness it was happening. Was already wired into both
+                       # momentum executors; this closes the gap on the OTHER, more heavily
+                       # used strategy (30_live_executor.py's default, no --enable-momentum
+                       # needed -- this is what "main" actually runs).
 
 try:
     from importlib import import_module as _im
@@ -187,10 +195,14 @@ MAX_RISK_PCT  = 0.08       # max 8% of capital per trade (raised from 5%, itself
 MAX_LEVERAGE  = 15.0       # hard leverage ceiling (raised from 5x) -- vol_scale in
                             # calc_leverage() still de-leverages high-vol/wide-stop
                             # tickers below this automatically
-MAX_POSITION_PCT     = 50.0   # hard ceiling on any single position, % of capital
-                                # (raised from 20.0 -- this, not leverage, is what
-                                # actually caps position notional in practice; every
-                                # trade so far has hit this cap, not MAX_RISK_PCT)
+MAX_POSITION_PCT     = 100.0  # hard ceiling on any single position, % of capital
+                                # (raised from 50.0, itself raised from 20.0 -- this,
+                                # not leverage, is what actually caps position notional
+                                # in practice; every trade so far has hit this cap, not
+                                # MAX_RISK_PCT. NOTE: at 100% a single position can use
+                                # the whole book -- MAX_GROSS_EXPOSURE_PCT (also 100%)
+                                # no longer provides any additional diversification
+                                # backstop once one ticket is sized this large)
 MAX_GROSS_EXPOSURE_PCT = 100.0  # hard ceiling on sum of all position_pct across the book
 FORECAST_SANITY_CLIP_SIGMAS = 4.0   # bounds forecast_return()'s output to this many
                                     # standard deviations of recent realized volatility
@@ -431,7 +443,7 @@ def _fit_return_distribution(r):
     return best_dist, best_params
 
 
-def quantile_extreme_signal(returns, lookback=60):
+def quantile_extreme_signal(returns, lookback=60, extreme_pct=0.90):
     """Was this bar's REALIZED return itself extreme, relative to the
     recent return distribution? Compares like-to-like (return vs. return
     quantile, both in log-return space) -- unlike a price-vs-price-level
@@ -442,6 +454,15 @@ def quantile_extreme_signal(returns, lookback=60):
     2026-07-27 after this was caught live-testing generate_plan(), where
     it meant the quantile-extreme branch essentially never fired).
 
+    `extreme_pct` (default 0.90, every existing caller unaffected): the
+    two-sided threshold -- triggers below the (1-extreme_pct) quantile or
+    above the extreme_pct quantile. 30_live_executor.py's aggressive
+    profile passes a stricter value (2026-07-30: same leverage/size tier
+    should require a rarer, more extreme move before committing that much
+    capital, not fire on the same everyday 90th-percentile wiggle main
+    does -- "bigger bets on the same weak signal" isn't what higher
+    leverage should buy you).
+
     Returns {"direction": "LONG"/"SHORT"/None, "last_return": float,
     "threshold": float or None}."""
     r = returns.iloc[-lookback:].values
@@ -451,12 +472,12 @@ def quantile_extreme_signal(returns, lookback=60):
     if best_dist is None:
         return {"direction": None, "last_return": last_return, "threshold": None}
 
-    q10 = float(best_dist.ppf(0.10, *best_params))
-    q90 = float(best_dist.ppf(0.90, *best_params))
-    if last_return < q10:
-        return {"direction": "LONG", "last_return": last_return, "threshold": q10}
-    if last_return > q90:
-        return {"direction": "SHORT", "last_return": last_return, "threshold": q90}
+    q_lo = float(best_dist.ppf(1.0 - extreme_pct, *best_params))
+    q_hi = float(best_dist.ppf(extreme_pct, *best_params))
+    if last_return < q_lo:
+        return {"direction": "LONG", "last_return": last_return, "threshold": q_lo}
+    if last_return > q_hi:
+        return {"direction": "SHORT", "last_return": last_return, "threshold": q_hi}
     return {"direction": None, "last_return": last_return, "threshold": None}
 
 
@@ -590,7 +611,18 @@ def trend_filter_response(fast=10, slow=30, order=TREND_FILTER_ORDER, worN=512, 
     return out
 
 
-def detect_trend(close, fast=10, slow=30):
+def detect_trend(close, fast=10, slow=30, min_strength=0.03):
+    """min_strength floor added 2026-08-14 (real incident: TRUMP shorted
+    live at conviction 0.34 off a "BEARISH" read whose strength was 0.0204
+    -- price right at the fast/slow crossover boundary, essentially noise,
+    not a confirmed multi-day move. Below min_strength, treat the crossover
+    as NEUTRAL rather than a directional confirmation -- same bar every
+    caller (generate_plan's trend veto/confirmation branches, scalp_trader,
+    16_backtesting's walk-forward check) already applies to a NEUTRAL read.
+    0.03 is a provisional starting point (rejects TRUMP's 0.0204, passes
+    APT's 0.0608 and AVNT's 0.2302) -- see the same day's walk-forward
+    backtest run for whether it holds up net across the full universe,
+    same discipline the 2026-07-30 trend_lean revert used."""
     if len(close) < slow:
         return "NEUTRAL", 0.0
     c_arr = np.asarray(close, dtype=float)
@@ -599,11 +631,27 @@ def detect_trend(close, fast=10, slow=30):
     c    = float(c_arr[-1])
     if c > ma_f > ma_s:
         strength = (c - ma_s) / ma_s
-        return "BULLISH", strength
+        return ("BULLISH", strength) if strength >= min_strength else ("NEUTRAL", 0.0)
     if c < ma_f < ma_s:
         strength = (ma_s - c) / ma_s
-        return "BEARISH", strength
+        return ("BEARISH", strength) if strength >= min_strength else ("NEUTRAL", 0.0)
     return "NEUTRAL", 0.0
+
+
+# 2026-08-07: tried a second, faster-firing "trend_lean" companion to
+# detect_trend() (price vs a 10-bar filter alone, ignoring the slow filter)
+# as an ADDITIONAL veto in generate_plan()'s regime_id==1 branch below,
+# after confirming it would have caught a real incident (ADA read NEUTRAL
+# here 2026-07-30/08-01 while price climbed, and repeated SHORTs fought
+# that move). Reverted after validating against the fuller walk-forward
+# record (38 signals, ~8 months, ADA/XPL/ENA/LIT/FARTCOIN): it DID catch
+# that exact case, but net-blocked more good trades than bad ones overall
+# -- the 14 signals it would have blocked averaged +0.96% (50% win rate) if
+# taken anyway, while the 24 it let through averaged -0.09% (42%). With it:
+# -2.25% total. Without: +11.20%. The faster filter is too trigger-happy on
+# short-term noise to reliably separate "this is really turning" from
+# "this is a normal wiggle" -- see this file's git history / conversation
+# log for the full comparison, not just this summary.
 
 
 # ============================================================
@@ -684,7 +732,8 @@ def calc_position_size(capital, price, stop_pct, leverage, max_risk_pct=MAX_RISK
 # ============================================================
 def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
                    max_leverage=MAX_LEVERAGE, max_position_pct=MAX_POSITION_PCT,
-                   quantile_returns_override=None):
+                   quantile_returns_override=None, quantile_extreme_pct=0.90,
+                   fc_total_threshold=0.005):
     """`max_risk_pct`/`max_leverage`/`max_position_pct` default to this
     module's own constants (today's single-tier behavior, every existing
     caller -- 16_backtesting.py, 29_live_accuracy_check.py, run.py's manual
@@ -692,6 +741,13 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     (see its RISK_PROFILES) so the identical signal/controller stack runs
     at a different risk-tier ceiling per bot, without duplicating this
     function three times.
+
+    `quantile_extreme_pct` (default 0.90, unaffected for every existing
+    caller): threaded straight through to quantile_extreme_signal() below
+    -- see that function's own docstring. A higher-leverage profile can
+    pass e.g. 0.97 to require a rarer/more extreme move before its
+    quantile-extreme branches fire at all, instead of taking the same
+    everyday signal main does just sized up.
 
     `quantile_returns_override`: an alternate log-return Series (e.g. 1h/4h
     bars) for ONLY the quantile-extreme direction check
@@ -701,7 +757,25 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     everything else in this function (regime, vol, forecast, SL/TP
     quantile_levels) still runs on. None (every existing caller) means
     today's exact behavior -- the quantile check uses the same daily
-    `returns` as everything else."""
+    `returns` as everything else.
+
+    `fc_total_threshold` (default 0.005, unaffected for every existing
+    caller -- nothing in this suite currently passes anything else): the
+    bar the regime_id==1 fc_total fallback branches (below) must clear to
+    fire. Measured live 2026-08-10 that this branch (not qsig) actually
+    decides direction 87% of the time across a real 45-signal walk-forward
+    sample (ADA/XPL/ENA/LIT/FARTCOIN), underperforming qsig's own 13%
+    (-0.09% mean return vs qsig's +0.93%) -- the hypothesis this parameter
+    was added to test was that a stricter bar would filter out the weak
+    fc_total calls and keep the strong ones. Tested at 0.015 (3x): WRONG.
+    n=45->43, total return +1.87%->-23.63%, win rate 40%->37% -- the
+    stricter bar cut two of the sample's biggest winners (FARTCOIN
+    +15.86%/+11.52%) along with the losers, net worse, not better. Left as
+    a real, working parameter (not reverted to a hardcoded constant) since
+    a DIFFERENT value might still be worth testing later -- but don't
+    re-test 0.015 specifically, that number is already disproven, and
+    don't enable any value live without redoing this same walk-forward
+    check first."""
     price   = float(df["close"].iloc[-1])
     returns = df["log_return"].dropna()
     quantile_returns = quantile_returns_override if quantile_returns_override is not None else returns
@@ -731,7 +805,21 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     gpd = gpd_var_levels(returns, price)
 
     # 6. Trend
-    trend, trend_strength = detect_trend(df["close"])
+    # 2026-08-14 fix (real incident: APT LONG kept re-firing for 8+ hours
+    # live while price fell steadily) -- df's last row is TODAY's
+    # still-forming bar (data_loader's fetch_ohlcv/ccxt daily candle
+    # updates continuously intraday, not just at close), so a trend read
+    # off the full series can sit in NEUTRAL (which vetoes nothing, see
+    # the fc_total branches below) and get whipsawed as today's price
+    # moves, instead of reflecting the actual multi-day picture it's
+    # supposed to anchor against. Excluding it makes this a genuine
+    # higher-timeframe confirmation: "what did price do through yesterday's
+    # close," not "what is it doing right now." Applies identically in
+    # backtest (window.iloc[:i+1] in 16_backtesting.py's walk-forward --
+    # df's last row there is day i's own already-closed bar, so this shifts
+    # the trend read to i-1-and-earlier there too) -- same logic, live and
+    # backtested, not two different behaviors.
+    trend, trend_strength = detect_trend(df["close"].iloc[:-1])
 
     # ── Direction Decision ──────────────────────────────────
     direction = "NO TRADE"
@@ -762,7 +850,8 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
             except Exception:
                 eligible = False
             if eligible:
-                crisis_qsig = quantile_extreme_signal(quantile_returns, lookback=60)
+                crisis_qsig = quantile_extreme_signal(quantile_returns, lookback=60,
+                                                       extreme_pct=quantile_extreme_pct)
                 # Trend veto added 2026-07-28 -- this branch had NO check
                 # against `trend` at all, the exact gap already found and
                 # fixed (2026-07-24) on the regime_id==1 quantile-extreme
@@ -811,7 +900,7 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
         # the REALIZED return against the return-distribution's quantile
         # directly via quantile_extreme_signal() -- same unit on both
         # sides, no circularity.
-        qsig = quantile_extreme_signal(quantile_returns, lookback=60)
+        qsig = quantile_extreme_signal(quantile_returns, lookback=60, extreme_pct=quantile_extreme_pct)
         if qsig["direction"] == "LONG" and trend != "BEARISH":
             direction = "LONG"
             conviction = min(0.4 + abs(qsig["last_return"] - qsig["threshold"]) * 10, 1.0)
@@ -820,10 +909,10 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
             direction = "SHORT"
             conviction = min(0.4 + abs(qsig["last_return"] - qsig["threshold"]) * 10, 1.0)
             quantile_signal = True
-        elif fc_total > 0.005 and trend in ("BULLISH", "NEUTRAL"):
+        elif fc_total > fc_total_threshold and trend in ("BULLISH", "NEUTRAL"):
             direction = "LONG"
             conviction = min(0.2 + abs(fc_total) * 3, 0.85)
-        elif fc_total < -0.005 and trend in ("BEARISH", "NEUTRAL"):
+        elif fc_total < -fc_total_threshold and trend in ("BEARISH", "NEUTRAL"):
             direction = "SHORT"
             conviction = min(0.2 + abs(fc_total) * 3, 0.85)
 
@@ -838,6 +927,7 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
             "fc_total": fc_total, "fc_source": fc_source, "ml": None, "bayes_detect": None,
             "control_filter": None,
             "crisis_pilot": False, "quantile_signal": False, "controller_method": "n/a",
+            "event_risk": {"active": False},
         }
 
     # ── ML confirmation (Script 25) — bounded conviction modulator ──
@@ -942,6 +1032,29 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
         except Exception:
             pass
 
+    # ── Macro-event confirmation (Script 45... no, macro_events.py) ──
+    # Same bounded-conviction-modulator pattern as ML/Bayes/control-filter
+    # above (2026-08-19) -- checks the FOMC/crypto-policy calendar AND live
+    # RSS headlines (news_feed.py) for this ticker. Bidirectional (applies
+    # to LONG and SHORT alike, unlike seasonal_bias.py's one-sided dampener
+    # elsewhere in this suite) -- event-day risk is elevated volatility
+    # either way, not a directional bet. Never flips direction to NO TRADE
+    # by itself, same "dampen, don't veto" philosophy as the three
+    # modulators above -- direction is meanrevert's own call; this only
+    # says "trust it a bit less, size it down" while something real is
+    # happening. Skipped entirely (no-op) when direction is already NO
+    # TRADE -- nothing to dampen.
+    event_risk = {"active": False}
+    if direction != "NO TRADE":
+        try:
+            event_risk = macro_events.get_event_risk(ticker)
+            if event_risk["active"]:
+                conviction = conviction * event_risk["conviction_mult"]
+        except Exception:
+            pass   # a feed/calendar hiccup should never block a plan generate_plan()
+                   # would otherwise have produced -- same fail-open philosophy as
+                   # every other confirmation layer in this function.
+
     # ── Leverage ────────────────────────────────────────────
     # calc_leverage's own regime_cap (1.0 for regime_id==2) combined with its
     # max(1.0, ...) floor already forces exactly 1x for any Crisis-regime
@@ -954,6 +1067,23 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     # TP multipliers scale with conviction: stronger setups get wider
     # profit targets, so R:R reflects actual signal strength instead of
     # being a fixed constant.
+    #
+    # 2026-08-07: tried halving TP1/TP2 off a real-but-small sample (11
+    # trades over one week across ADA/XPL/ENA/LIT/FARTCOIN, where TP was
+    # only reached 2/11 times) on the theory that these targets are sized
+    # for a hold longer than any position actually gets. Reverted after
+    # validating against the FULLER walk-forward record (38 signals, ~8
+    # months, same 5 tickers): the halved TP1 did reach target more often
+    # (16/38 -> 18/38) and nudged win rate up (45% -> 50%), but cutting the
+    # reward on every win roughly in half cost far more than the better
+    # hit-rate gained -- total walk-forward return went from +11.41% (this,
+    # the original sizing) to -60.34% (halved). The bad one-week stretch
+    # that motivated the change was real but not representative -- see
+    # this file's git history / conversation log for the full comparison,
+    # not just this comment's summary. Left unchanged pending a fix that
+    # targets the actual cause (an emerging-trend detection lag letting
+    # counter-trend entries through -- see 15_regime_detection.py /
+    # detect_trend()'s known gap) rather than the symptom.
     atr_mult_sl1 = 1.5
     atr_mult_sl2 = 3.0
     atr_mult_tp1 = 1.5 + conviction * 1.5   # R:R ranges ~1.0R to ~2.0R
@@ -1037,6 +1167,7 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
         "control_filter": control_result,
         "crisis_pilot": crisis_pilot, "quantile_signal": quantile_signal,
         "controller_method": controller_method,
+        "event_risk": event_risk,
     }
 
 
@@ -1060,10 +1191,19 @@ def apply_portfolio_risk_adjustments(trades, assets_data=None):
             scale = new_pct / p["position_pct"] if p["position_pct"] > 0 else 0.0
             p["position_pct"] = new_pct
             p["shares"] *= scale
-        print(f"\n  !! GROSS EXPOSURE {raw_total_alloc:.1f}% exceeds "
-              f"{MAX_GROSS_EXPOSURE_PCT:.0f}% cap — redistributing by "
-              f"conviction (higher-conviction trades keep more, weaker "
-              f"ones cut more)")
+        # NOTE: this is raw leveraged notional (sum of shares*entry / capital
+        # across THIS cycle's new candidate trades, before dividing by each
+        # trade's leverage) -- not real margin/capital committed. It will
+        # routinely run into the hundreds of percent at 10-15x leverage even
+        # when actual portfolio margin utilization (checked separately,
+        # against a much lower ceiling) is nowhere near it. This step only
+        # rescales the batch of new candidates by conviction; it's not a
+        # portfolio-wide overexposure alarm.
+        print(f"\n  !! RAW LEVERAGED NOTIONAL (pre-margin, this cycle's new "
+              f"candidates) {raw_total_alloc:.1f}% exceeds {MAX_GROSS_EXPOSURE_PCT:.0f}% "
+              f"pre-scaling cap — redistributing by conviction (higher-conviction "
+              f"trades keep more, weaker ones cut more). NOT the same as real "
+              f"portfolio margin utilization, printed separately.")
 
     if COPULA_AVAILABLE and assets_data is not None:
         print(f"\n  {'─'*56}")

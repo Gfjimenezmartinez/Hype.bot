@@ -30,9 +30,14 @@ _r29 = import_module("29_live_accuracy_check")
 _r17 = import_module("17_trade_planner")
 _r30 = import_module("30_live_executor")   # only for its read-only constants below -- see _shared.py's own module docstring
 _scout = import_module("new_listing_sniper")   # Scout -- only for its read-only constants/log path below
+_r54 = import_module("54_scalp_trader")   # Scalp -- only for its read-only constants/log columns below
+_r59 = import_module("59_beta_hedge")   # Beta Hedge -- read-only analysis, see that script's own module docstring
 
 generate_plan = _r17.generate_plan
 apply_portfolio_risk_adjustments = _r17.apply_portfolio_risk_adjustments
+gpd_var_levels = _r17.gpd_var_levels   # EVT/GPD fat-tailed disaster bound -- used for the Risk Desk's $ VaR95/VaR99
+compute_beta = _r59.compute_beta
+compute_portfolio_beta_hedge = _r59.compute_portfolio_beta_hedge
 CAPITAL = _r17.CAPITAL   # generate_plan's own default capital, when no real equity is available
 snapshot_status = _r29.snapshot_status
 fetch_live_price = _r29.fetch_live_price
@@ -81,6 +86,34 @@ SCOUT_BUCKET_CAP_USD = _scout.BUCKET_CAP_USD
 @st.cache_data(ttl=30)
 def load_scout_log():
     return _scout._load_log()   # returns an empty frame with the right columns if no log yet
+
+
+# Scalp (54_scalp_trader.py), unlike Scout, runs against the SAME four
+# wallets/profiles as the systematic bot (30_live_executor.py) -- confirmed
+# 2026-07-30 during the scalp/main coexistence bug investigation, e.g. the
+# "main" profile's scalp log is main_scalp_orders_log.csv, same account as
+# live_orders_log.csv. So it reuses select_profile()'s picker (like Blotter),
+# not its own separate wallet page (unlike Scout).
+SCALP_BET_SIZE_USD = _r54.BET_SIZE_USD
+SCALP_BUCKET_CAP_USD = _r54.BUCKET_CAP_USD
+SCALP_LOG_COLS = _r54.LOG_COLS
+_SCALP_LOG_PATHS = {
+    "main": os.path.join(SUITE_DIR, "main_scalp_orders_log.csv"),
+    "aggressive": os.path.join(SUITE_DIR, "aggressive_scalp_orders_log.csv"),
+    "conservative": os.path.join(SUITE_DIR, "conservative_scalp_orders_log.csv"),
+    "testnet": os.path.join(SUITE_DIR, "testnet_scalp_orders_log.csv"),
+}
+
+
+def scalp_log_filename(profile: str) -> str:
+    """Basename of the given profile's scalp-orders log -- shared by pages
+    that reference it in a message, mirrors live_log_filename()."""
+    return os.path.basename(_SCALP_LOG_PATHS[profile])
+
+
+@st.cache_data(ttl=30)
+def load_scalp_orders(profile: str = "main"):
+    return _r29._load_csv_log(_SCALP_LOG_PATHS[profile], SCALP_LOG_COLS)
 
 
 def config_filenames(profile: str):

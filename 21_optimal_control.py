@@ -384,6 +384,226 @@ def compute_gain_phase_margins(A, B, K, n_freq=4000):
     return {"gain_margin_db": gain_margin_db, "phase_margin_deg": phase_margin_deg}
 
 
+def compute_sv_robustness_margins(A, B, K, n_freq=4000):
+    """
+    Singular-value Return-Difference (RD) / Stability-Robustness (SR)
+    margins at the plant input, discrete-time port of K.A. Wise's
+    StabilityAnalysis2_for_students.m (2015-09-29) -- the same RDu/SRu
+    construction used throughout the ESE 547 controller library this
+    suite already ported (Drone.Control.Sim's controllers/common/
+    ctrl_common.py's sv_margins, used by hw4/5/6/rslqr). This is the
+    generalization those SISO homework conversions never needed to
+    reach, added here for a concrete, evidence-based reason:
+
+    compute_gain_phase_margins() above documents hitting a real edge
+    case on this system -- "reported n/a... phase only reaches -180deg
+    exactly at the Nyquist boundary" -- because a crossover SEARCH can
+    fail to find a crossing at all. min|1+L| and min|1+1/L| don't have
+    that failure mode: they're well-defined at every frequency whether
+    or not the loop ever actually crosses -180deg or 0dB, so they never
+    report "n/a" for a case like this.
+
+    L(z) = K(zI-A)^-1 B, evaluated on the upper unit circle z=e^{j*omega}
+    (same discrete convention as compute_gain_phase_margins -- this
+    plant is discrete-time, unlike Wise's continuous-time s=j*omega
+    original, so RDu/SRu are computed from L(z) here, not L(s)).
+
+      RDu = 1 + L        (return difference)
+      SRu = 1 + 1/L       (stability robustness)
+
+    RDu_min/SRu_min convert to classical guaranteed one-at-a-time gain/
+    phase margins via the exact formulas from Wise's script:
+      RDu: nGM=1/(1+RDu_min)  pGM=1/(1-RDu_min)  Pha=2*asin(RDu_min/2)
+      SRu: nGM=1-SRu_min      pGM=1+SRu_min      Pha=2*asin(SRu_min/2)
+    These are GUARANTEED simultaneous margins (hold even under combined
+    gain+phase perturbation), strictly more conservative than the
+    single-axis crossover margins in compute_gain_phase_margins -- the
+    two are complementary, not a replacement for each other.
+    """
+    n = A.shape[0]
+    I = np.eye(n)
+    omega = np.linspace(1e-4, np.pi, n_freq)
+    L = np.array([complex((K @ np.linalg.solve(np.exp(1j * w) * I - A, B)).item())
+                  for w in omega])
+
+    RDu = 1.0 + L
+    with np.errstate(divide="ignore", invalid="ignore"):
+        SRu = 1.0 + 1.0 / L
+    RDu_min = float(np.min(np.abs(RDu)))
+    SRu_min = float(np.min(np.abs(SRu[np.isfinite(SRu)]))) if np.any(np.isfinite(SRu)) else float("inf")
+
+    def _margins(v_min):
+        v_min = min(v_min, 2.0 - 1e-9)   # asin domain guard -- v_min>=2 means
+        return float(2 * np.arcsin(v_min / 2))                # no real phase bound
+
+    RDu_pha = _margins(RDu_min)
+    SRu_pha = _margins(min(SRu_min, 2.0))
+
+    return {
+        "RDu_min": RDu_min, "SRu_min": SRu_min,
+        "RDu_nGM_dB": float(20 * np.log10(1.0 / (1.0 + RDu_min))),
+        "RDu_pGM_dB": float(20 * np.log10(1.0 / max(1.0 - RDu_min, 1e-9))),
+        "RDu_phase_deg": float(np.degrees(RDu_pha)),
+        "SRu_nGM_dB": float(20 * np.log10(max(1.0 - SRu_min, 1e-9))) if SRu_min < 1.0 else None,
+        "SRu_pGM_dB": float(20 * np.log10(1.0 + SRu_min)),
+        "SRu_phase_deg": float(np.degrees(SRu_pha)),
+        "omega": omega, "L": L,
+    }
+
+
+def compute_sensitivity_peaks(A, B, K, n_freq=4000):
+    """
+    Sensitivity S(z) = 1/(1+L(z)) and complementary sensitivity
+    T(z) = L(z)/(1+L(z)) at the plant input, same L(z) as
+    compute_sv_robustness_margins. Standard robustness/performance
+    read: peak|S| bounds how much the loop AMPLIFIES a disturbance at
+    its worst frequency (>0dB always for a real loop -- Bode's
+    sensitivity integral -- the question is how much and where); peak|T|
+    bounds noise sensitivity/high-frequency gain. Reported nowhere else
+    in this suite's control-theory ports; this system has no separate
+    observer/output-feedback stage (PositionController uses full-state
+    feedback u=-Kx directly, not an estimated state from a dynamic
+    controller), so unlike Wise's aircraft script there is no distinct
+    plant-OUTPUT loop to break a second time -- S/T at the single
+    input-side break point is the complete picture for this
+    architecture.
+    """
+    n = A.shape[0]
+    I = np.eye(n)
+    omega = np.linspace(1e-4, np.pi, n_freq)
+    L = np.array([complex((K @ np.linalg.solve(np.exp(1j * w) * I - A, B)).item())
+                  for w in omega])
+    S = 1.0 / (1.0 + L)
+    T = L / (1.0 + L)
+    return {
+        "peak_S": float(np.max(np.abs(S))), "peak_S_dB": float(20 * np.log10(np.max(np.abs(S)))),
+        "peak_T": float(np.max(np.abs(T))), "peak_T_dB": float(20 * np.log10(np.max(np.abs(T)))),
+        "omega": omega, "S": S, "T": T,
+    }
+
+
+def verify_return_difference_construction(A, B, K, tol=1e-6):
+    """
+    Sign-error sanity check on L(z) = K(zI-A)^-1 B, the SAME thing
+    Wise's script does by computing Lu two independent ways (state-
+    space interconnection vs. the "-K*G" short form) and overlaying
+    them -- if they don't lie on top of each other, the loop was closed
+    with a sign error, the classic bug in this kind of analysis.
+
+    This system has no separate dynamic controller state-space to build
+    (PositionController is static full-state feedback, u=-Kx, not an
+    interconnected Ac/Bc1/Cc controller like Wise's aircraft autopilot),
+    so there's no second INDEPENDENT construction of L to compare
+    against -- both "methods" would just be the same formula. The
+    analogous, actually-independent check for this architecture: the
+    matrix determinant lemma gives
+        det(zI - A + BK) = det(zI - A) * (1 + K(zI-A)^-1 B)
+                          = det(zI - A) * RD(z)
+    so RD(z) = 1 + L(z) MUST be exactly zero at every closed-loop
+    eigenvalue z_i of (A - BK) that ISN'T also an open-loop eigenvalue
+    of A (uncontrolled modes -- here, forecast/vol, since B only
+    actuates position -- sit at the same z in both A and A-BK, making
+    the identity 0/0 there and not a valid check point). This is
+    checked directly against the CLOSED-LOOP eigenvalues actually
+    produced by K, not assumed -- if RD(z_i) isn't ~0 there, L(z) was
+    built wrong (wrong sign on K, wrong B, transposed something).
+
+    Returns {"ok": bool, "max_residual": float, "checked_eigs": [...]}.
+    """
+    n = A.shape[0]
+    I = np.eye(n)
+    A_cl_eigs = np.linalg.eigvals(A - B @ K)
+    A_ol_eigs = np.linalg.eigvals(A)
+
+    residuals, checked = [], []
+    for z in A_cl_eigs:
+        if np.any(np.abs(A_ol_eigs - z) < tol):
+            continue   # uncontrolled mode -- det(zI-A)=0 too, identity is 0/0 here
+        L_z = complex((K @ np.linalg.solve(z * I - A, B)).item())
+        residuals.append(abs(1.0 + L_z))
+        checked.append(complex(z))
+
+    max_residual = float(max(residuals)) if residuals else 0.0
+    return {"ok": max_residual < 1e-6, "max_residual": max_residual, "checked_eigs": checked}
+
+
+# ============================================================
+# Robustness verdict -- applies the standard aerospace acceptance
+# thresholds (K.A. Wise's course notes / Zhou-Doyle-Glover Ch 9-10) to
+# this system's own measured margins, instead of just printing numbers
+# with no read on whether they're actually good:
+#   RDu_min / SRu_min:  >=0.6 good, >=0.5 acceptable, <0.4 fragile
+#   classical GM/PM:    >=6dB & >=30-35deg minimum, >=8-10dB & >=45-60deg comfortable
+#   peak|S|:            <=6dB (factor of 2) -- note max|S|<=2 IS min|1+L|>=0.5,
+#                       same requirement in different clothes (Bode sensitivity
+#                       integral: S and T trade off, S+T=1, can't both be small
+#                       at the same frequency)
+#   peak|T|:            <=6dB. This system has no actuator-bandwidth /
+#                       structural-mode rolloff requirement to check T against
+#                       (that's specific to a physical actuator; there's no
+#                       analog for a position-sizing controller) -- the peak
+#                       magnitude threshold alone is checked here, not rolloff.
+# ============================================================
+def grade_robustness(stability: dict) -> dict:
+    def _band(value, good, ok, unit=""):
+        if value is None:
+            return "n/a", None
+        if value >= good:
+            return "GOOD", value
+        if value >= ok:
+            return "OK", value
+        return "FRAGILE", value
+
+    verdicts = {}
+
+    rd_grade, _ = _band(stability.get("RDu_min"), 0.6, 0.5)
+    sr_grade, _ = _band(stability.get("SRu_min"), 0.6, 0.5)
+    verdicts["RDu_min"] = rd_grade
+    verdicts["SRu_min"] = sr_grade
+
+    # Classical GM/PM: prefer the crossover-search numbers when available
+    # (compute_gain_phase_margins), fall back to the RDu-derived guaranteed
+    # margins when they're None (the documented "no crossing in-band" case
+    # this system actually hits) -- note explicitly which source was used,
+    # since the RDu-derived ones are the MORE conservative guarantee.
+    gm_db = stability.get("gain_margin_db")
+    pm_deg = stability.get("phase_margin_deg")
+    gm_source = "crossover"
+    if gm_db is None and stability.get("RDu_pGM_dB") is not None:
+        gm_db, gm_source = stability["RDu_pGM_dB"], "RDu-derived (guaranteed)"
+    if pm_deg is None and stability.get("RDu_phase_deg") is not None:
+        pm_deg, gm_source = stability["RDu_phase_deg"], "RDu-derived (guaranteed)"
+
+    gm_grade = ("GOOD" if gm_db is not None and gm_db >= 8 else
+                "OK" if gm_db is not None and gm_db >= 6 else
+                "FRAGILE" if gm_db is not None else "n/a")
+    pm_grade = ("GOOD" if pm_deg is not None and pm_deg >= 45 else
+                "OK" if pm_deg is not None and pm_deg >= 30 else
+                "FRAGILE" if pm_deg is not None else "n/a")
+    verdicts["gain_margin"] = gm_grade
+    verdicts["phase_margin"] = pm_grade
+    verdicts["margin_source"] = gm_source
+
+    peak_S = stability.get("peak_S_dB")
+    peak_T = stability.get("peak_T_dB")
+    verdicts["peak_S"] = ("GOOD" if peak_S is not None and peak_S <= 6 else
+                          "FRAGILE" if peak_S is not None else "n/a")
+    verdicts["peak_T"] = ("GOOD" if peak_T is not None and peak_T <= 6 else
+                          "FRAGILE" if peak_T is not None else "n/a")
+
+    grades = [v for k, v in verdicts.items() if k != "margin_source" and v != "n/a"]
+    if not grades:
+        overall = "n/a"
+    elif "FRAGILE" in grades:
+        overall = "FRAGILE"
+    elif "OK" in grades:
+        overall = "OK"
+    else:
+        overall = "GOOD"
+    verdicts["overall"] = overall
+    return verdicts
+
+
 def plant_gain_margin(A, B, K, k_range=(0.0, 20.0), n=4000):
     """
     Classical SISO gain margin (Ch 9.5), as a DIRECT closed-loop eigenvalue
@@ -526,7 +746,24 @@ def verify_closed_loop_stability(A, B, K):
     except Exception:
         margins = {"gain_margin_db": None, "phase_margin_deg": None}
 
-    return {
+    try:
+        sv_margins = compute_sv_robustness_margins(A, B, K)
+    except Exception:
+        sv_margins = {"RDu_min": None, "SRu_min": None, "RDu_nGM_dB": None,
+                      "RDu_pGM_dB": None, "RDu_phase_deg": None,
+                      "SRu_nGM_dB": None, "SRu_pGM_dB": None, "SRu_phase_deg": None}
+
+    try:
+        sens = compute_sensitivity_peaks(A, B, K)
+    except Exception:
+        sens = {"peak_S_dB": None, "peak_T_dB": None}
+
+    try:
+        rd_check = verify_return_difference_construction(A, B, K)
+    except Exception:
+        rd_check = {"ok": None, "max_residual": None}
+
+    result = {
         "A_cl_eigs": eigs,
         "spectral_radius": rho,
         "stable": stable,
@@ -534,7 +771,16 @@ def verify_closed_loop_stability(A, B, K):
         "settling_time": int(-1 / np.log(max(rho, 1e-6))) if rho < 1 else float("inf"),
         "gain_margin_db": margins["gain_margin_db"],
         "phase_margin_deg": margins["phase_margin_deg"],
+        "RDu_min": sv_margins["RDu_min"], "SRu_min": sv_margins["SRu_min"],
+        "RDu_nGM_dB": sv_margins["RDu_nGM_dB"], "RDu_pGM_dB": sv_margins["RDu_pGM_dB"],
+        "RDu_phase_deg": sv_margins["RDu_phase_deg"],
+        "SRu_nGM_dB": sv_margins["SRu_nGM_dB"], "SRu_pGM_dB": sv_margins["SRu_pGM_dB"],
+        "SRu_phase_deg": sv_margins["SRu_phase_deg"],
+        "peak_S_dB": sens["peak_S_dB"], "peak_T_dB": sens["peak_T_dB"],
+        "rd_construction_ok": rd_check["ok"], "rd_construction_residual": rd_check["max_residual"],
     }
+    result["robustness_verdict"] = grade_robustness(result)
+    return result
 
 
 # ============================================================
@@ -658,6 +904,83 @@ def simulate_controller(df, controller, initial_cap=CAPITAL):
 # ============================================================
 # Plotting
 # ============================================================
+def plot_loop_robustness(ticker, A, B, K, controller_name="LQR"):
+    """
+    Visual counterpart to compute_sv_robustness_margins/
+    compute_sensitivity_peaks -- Wise's StabilityAnalysis2_for_students.m
+    produces these as ~8 separate MATLAB figure windows (Nyquist, Bode
+    mag, Bode phase, RD magnitude, SR magnitude, per-output Nyquist, S,
+    T); collapsed here into one multi-panel figure, same convention as
+    plot_controller() elsewhere in this file, so running this doesn't
+    pop up a wall of blocking windows per ticker.
+
+    Nothing here recomputes L(z) -- reuses the same omega/L arrays the
+    numeric margin functions already produced, so the plot and the
+    printed numbers in main() are guaranteed to agree.
+    """
+    rd_sr = compute_sv_robustness_margins(A, B, K)
+    sens = compute_sensitivity_peaks(A, B, K)
+    omega, L = rd_sr["omega"], rd_sr["L"]
+
+    plt.style.use(PLOT_STYLE)
+    fig = plt.figure(figsize=(15, 9))
+    gs = GridSpec(2, 3, figure=fig, hspace=0.38, wspace=0.32)
+
+    # Nyquist of L(z), with the classical -1 point and unit circle about -1
+    ax0 = fig.add_subplot(gs[0, 0])
+    ax0.plot(L.real, L.imag, color="royalblue", lw=1.5)
+    dd = np.linspace(0, 2 * np.pi, 400)
+    ax0.plot(np.cos(dd) - 1, np.sin(dd), "r--", lw=1, label="unit circle about -1")
+    ax0.plot(-1, 0, "rx", ms=10, mew=2)
+    ax0.set_title(f"{ticker} {controller_name} — Nyquist of L(z) at plant input")
+    ax0.set_xlabel("Re(L)"); ax0.set_ylabel("Im(L)")
+    ax0.legend(fontsize=7); ax0.grid(alpha=0.3); ax0.axis("equal")
+
+    # Bode magnitude + phase
+    ax1 = fig.add_subplot(gs[0, 1])
+    ax1.semilogx(omega, 20 * np.log10(np.abs(L)), color="royalblue")
+    ax1.axhline(0, color="gray", lw=1, ls="--")
+    ax1.set_title("Bode magnitude — L(z)")
+    ax1.set_xlabel("omega (rad/sample)"); ax1.set_ylabel("dB"); ax1.grid(alpha=0.3)
+
+    ax2 = fig.add_subplot(gs[0, 2])
+    ax2.semilogx(omega, np.degrees(np.unwrap(np.angle(L))), color="royalblue")
+    ax2.axhline(-180, color="gray", lw=1, ls="--")
+    ax2.set_title("Bode phase — L(z)")
+    ax2.set_xlabel("omega (rad/sample)"); ax2.set_ylabel("deg"); ax2.grid(alpha=0.3)
+
+    # Return Difference / Stability Robustness magnitude
+    ax3 = fig.add_subplot(gs[1, 0])
+    ax3.semilogx(omega, 20 * np.log10(np.abs(1.0 + L)), color="forestgreen",
+                 label=f"min|1+L|={rd_sr['RDu_min']:.3f}")
+    ax3.set_title("Return Difference |1+L(z)|")
+    ax3.set_xlabel("omega (rad/sample)"); ax3.set_ylabel("dB")
+    ax3.legend(fontsize=7); ax3.grid(alpha=0.3)
+
+    ax4 = fig.add_subplot(gs[1, 1])
+    with np.errstate(divide="ignore", invalid="ignore"):
+        sr = np.abs(1.0 + 1.0 / L)
+    ax4.semilogx(omega, 20 * np.log10(sr), color="darkorange",
+                 label=f"min|1+1/L|={rd_sr['SRu_min']:.3f}")
+    ax4.set_title("Stability Robustness |1+1/L(z)|")
+    ax4.set_xlabel("omega (rad/sample)"); ax4.set_ylabel("dB")
+    ax4.legend(fontsize=7); ax4.grid(alpha=0.3)
+
+    # Sensitivity / complementary sensitivity
+    ax5 = fig.add_subplot(gs[1, 2])
+    ax5.semilogx(omega, 20 * np.log10(np.abs(sens["S"])), label=f"S, peak={sens['peak_S_dB']:.1f}dB")
+    ax5.semilogx(omega, 20 * np.log10(np.abs(sens["T"])), label=f"T, peak={sens['peak_T_dB']:.1f}dB")
+    ax5.set_title("Sensitivity S(z) / Complementary Sensitivity T(z)")
+    ax5.set_xlabel("omega (rad/sample)"); ax5.set_ylabel("dB")
+    ax5.legend(fontsize=7); ax5.grid(alpha=0.3)
+
+    plt.suptitle(f"{ticker} — {controller_name} Loop Robustness at Plant Input "
+                 f"(discrete port of Wise's StabilityAnalysis2_for_students.m)",
+                 fontweight="bold")
+    plt.tight_layout()
+    plt.show()
+
+
 def plot_controller(ticker, df, results_dict):
     plt.style.use(PLOT_STYLE)
     fig = plt.figure(figsize=(17, 11))
@@ -878,6 +1201,21 @@ def walk_forward_validate_controllers(df, methods=CONTROLLER_METHODS,
             "phase_margin_deg": controllers["hinf"].stability["phase_margin_deg"],
         }
 
+    # Robustness verdict per method, same LAST-refit-block snapshot basis
+    # as hinf_margins above -- added 2026-08-05 after running
+    # compute_sv_robustness_margins/compute_sensitivity_peaks across the
+    # full universe found REAL, ticker-dependent H-inf fragility this
+    # loop never saw before (APT: GM=1.3dB vs the 6dB minimum, peak
+    # sensitivity 17dB; AVAX: GM=2.3dB; XRP: GM=5.6dB, all with gamma=2.0
+    # fixed for every ticker) -- nothing before this stopped a FRAGILE
+    # design from winning a regime on backtested Sharpe alone. Excluded
+    # from `candidates` below the same way "projective" is already
+    # hard-excluded from CONTROLLER_METHODS for being empirically inert
+    # -- same category of problem, same fix.
+    robustness_by_method = {
+        m: controllers[m].stability["robustness_verdict"]["overall"] for m in methods
+    }
+
     if regimes is not None and len(regimes) == T:
         for r in sorted(set(regimes[min_train:].tolist()) - {-1}):
             mask = (regimes == r)
@@ -896,7 +1234,8 @@ def walk_forward_validate_controllers(df, methods=CONTROLLER_METHODS,
             # ranking over a modest regime-day sample is exactly the kind of
             # point-estimate edge that can vanish under resampling.
             best, edge_ci = None, None
-            candidates = {m: s for m, s in sharpes.items() if np.isfinite(s)}
+            candidates = {m: s for m, s in sharpes.items()
+                          if np.isfinite(s) and robustness_by_method.get(m) != "FRAGILE"}
             if n_days >= CONTROLLER_MIN_REGIME_DAYS and candidates:
                 ranked = sorted(candidates, key=lambda m: candidates[m], reverse=True)
                 top = ranked[0]
@@ -917,7 +1256,8 @@ def walk_forward_validate_controllers(df, methods=CONTROLLER_METHODS,
             # be keyed identically to a round-tripped one, or the very call
             # that just computed it fails its own str(regime_id) lookup below.
             out["per_regime"][str(int(r))] = {"best": best, "n_days": n_days, "sharpe": sharpes,
-                                               "edge_ci": edge_ci, "hinf_margins": hinf_margins}
+                                               "edge_ci": edge_ci, "hinf_margins": hinf_margins,
+                                               "robustness": robustness_by_method}
 
     return out
 
@@ -1158,6 +1498,21 @@ def main():
                       f"settling={stab['settling_time']}d  "
                       f"GM={gm}  PM={pm}  execution_gain_stable={gm_band}  "
                       f"K={ctrl.K.flatten().round(4).tolist()}")
+                if stab["RDu_min"] is not None:
+                    srp = f"{stab['SRu_phase_deg']:.0f}deg" if stab["SRu_phase_deg"] is not None else "n/a"
+                    print(f"           SV margins: RDu_min={stab['RDu_min']:.3f} "
+                          f"(gGM=[{stab['RDu_nGM_dB']:.1f},{stab['RDu_pGM_dB']:.1f}]dB "
+                          f"+/-{stab['RDu_phase_deg']:.0f}deg)  "
+                          f"SRu_min={stab['SRu_min']:.3f} (+/-{srp})  "
+                          f"peakS={stab['peak_S_dB']:.1f}dB  peakT={stab['peak_T_dB']:.1f}dB")
+                    v = stab["robustness_verdict"]
+                    rd_ok = stab["rd_construction_ok"]
+                    rd_flag = "" if rd_ok else "  !! RD SIGN-ERROR CHECK FAILED, DO NOT TRUST THESE MARGINS !!"
+                    print(f"           Verdict: {v['overall']}  "
+                          f"(RDu={v['RDu_min']} SRu={v['SRu_min']} "
+                          f"GM={v['gain_margin']} PM={v['phase_margin']} "
+                          f"[{v['margin_source']}]  peakS={v['peak_S']} peakT={v['peak_T']})"
+                          f"{rd_flag}")
 
             bh = (df["close"].iloc[-1] / df["close"].iloc[0] - 1) * 100
             print(f"  {'B&H':<8}: ret={bh:+.1f}%")
@@ -1171,6 +1526,8 @@ def main():
             })
 
             plot_controller(ticker, df, results)
+            plot_loop_robustness(ticker, best[1][3].A, best[1][3].B, best[1][3].K,
+                                  controller_name=best[0])
 
         except Exception as e:
             print(f"  Error: {e}")

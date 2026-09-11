@@ -151,7 +151,22 @@ def main():
               "on its own wallet, simultaneously.")
 
     def _launch(profile):
-        cmd = [sys.executable, os.path.join(SUITE_DIR, SCRIPTS[profile]), "--profile", profile]
+        # 2026-09-11: explicit user choice to run Scout on the MAIN wallet
+        # permanently rather than maintain a 4th funded wallet just for it
+        # ("the only thing it does is scout" -- same "one wallet, not
+        # several" reasoning already behind main/aggressive sharing one
+        # real account, see 30_live_executor.py's _load_other_profile_
+        # owned_coins()). The `scout` PROFILE LABEL still exists here (its
+        # own bot_logs/scout.log, its own restart tracking, its own
+        # position in --profiles) -- only the WALLET arg passed to the
+        # actual script is overridden to "main", which is new_listing_
+        # sniper.py's own already-supported test-profile value (see that
+        # script's --profile choices/comment) and resolves to config.json,
+        # the real main wallet. 30_live_executor.py's adopt_unprotected_
+        # positions() has a matching exclusion (_load_scout_owned_coins())
+        # so it never fights Scout over a position Scout opened.
+        wallet_profile = "main" if profile == "scout" else profile
+        cmd = [sys.executable, os.path.join(SUITE_DIR, SCRIPTS[profile]), "--profile", wallet_profile]
         if args.live:
             cmd.append("--live")
         if args.loop:

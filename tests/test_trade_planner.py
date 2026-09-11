@@ -191,6 +191,18 @@ def test_quantile_extreme_signal_not_circular_with_quantile_levels():
     assert abs(sig["threshold"]) < 1.0   # a price-level threshold would be ~100, not < 1
 
 
+def test_quantile_extreme_signal_stricter_extreme_pct_requires_a_bigger_move():
+    # 2026-07-30 (aggressive profile): extreme_pct is threaded through from
+    # generate_plan() so a higher-leverage tier can require a rarer move
+    # before firing -- e.g. 0.97 instead of the 0.90 default. A ~1.8 std
+    # move clears the ~90th percentile (default) but not the ~97th.
+    returns = pd.concat([_TIGHT_RETURNS, pd.Series([0.018])], ignore_index=True)
+    default_sig = trade_planner.quantile_extreme_signal(returns, lookback=60, extreme_pct=0.90)
+    strict_sig = trade_planner.quantile_extreme_signal(returns, lookback=60, extreme_pct=0.97)
+    assert default_sig["direction"] == "SHORT"
+    assert strict_sig["direction"] is None
+
+
 # gpd_var_levels() -- EVT/GPD disaster-bound estimate (2026-07-28), fit on
 # rolling MC_STEPS-bar cumulative returns so it's horizon-matched against
 # mc_var_levels()'s own MC_STEPS-bar-ahead simulation.

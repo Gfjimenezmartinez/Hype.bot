@@ -83,6 +83,7 @@ def compute_pipeline(profile):
         "max_risk_pct": preset["max_risk_pct"],
         "max_leverage": preset["max_leverage"],
         "max_position_pct": preset["max_position_pct"],
+        "quantile_extreme_pct": preset["quantile_extreme_pct"],
     }.items() if v is not None}
 
     assets_data = dl.load_all_assets(period_days=dl.LOOKBACK_DAYS)

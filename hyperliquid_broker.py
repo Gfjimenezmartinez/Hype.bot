@@ -81,6 +81,13 @@ _SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 # scalps on a 1-5min bar interval must never race against any of the above
 # on a shared account/bucket). "testnet" is Hyperliquid's sandbox, unrelated
 # to risk tier, used for testing any of the others' logic without real money.
+# "fade" (2026-08-07, explicit user ask) is 30_live_executor.py's own
+# opposite-of-every-signal wallet, a 7th independent bot for the exact same
+# reason as scout/momentum/scalp above -- it must never share a wallet with
+# the strategy it's inverting. "restart" (2026-08-07, explicit user ask) is
+# an 8th independent wallet running the SAME logic/risk-tier as "main" --
+# exists purely so a clean wallet's equity/state/log history isn't tangled
+# up with "main"'s accumulated manual trades and this week's incidents.
 _CONFIG_PATHS = {
     "main": os.path.join(_SUITE_DIR, "config.json"),
     "aggressive": os.path.join(_SUITE_DIR, "config.aggressive.json"),
@@ -89,6 +96,8 @@ _CONFIG_PATHS = {
     "momentum": os.path.join(_SUITE_DIR, "config.momentum.json"),
     "scalp": os.path.join(_SUITE_DIR, "config.scalp.json"),
     "testnet": os.path.join(_SUITE_DIR, "config.testnet.json"),
+    "fade": os.path.join(_SUITE_DIR, "config.fade.json"),
+    "restart": os.path.join(_SUITE_DIR, "config.restart.json"),
 }
 _API_URLS = {
     "main": MAINNET_API_URL,
@@ -98,6 +107,8 @@ _API_URLS = {
     "momentum": MAINNET_API_URL,
     "scalp": MAINNET_API_URL,
     "testnet": TESTNET_API_URL,
+    "fade": MAINNET_API_URL,
+    "restart": MAINNET_API_URL,
 }
 CONFIG_PATH = _CONFIG_PATHS["main"]   # kept for backward compatibility -- nothing outside this file reads it
 
@@ -207,6 +218,69 @@ class HyperliquidBroker:
         except Exception:
             return 0.0
 
+    _WITHDRAW_SINK_ADDRESS = "0x2000000000000000000000000000000000000000"
+    # Confirmed live 2026-08-06 by pulling this account's raw ledger: a real
+    # withdrawal off Hyperliquid does NOT show up as delta.type=="withdraw"
+    # (that never once appeared) -- it shows up as delta.type=="send" with
+    # this reserved address as the destination (Hyperliquid's spot->L1
+    # bridge-out sink). An internal "send" to any OTHER address (confirmed:
+    # an earlier same-owner wallet consolidation) is a transfer, not money
+    # leaving the tracked equity, and must NOT be counted here.
+
+    def get_total_withdrawals(self, since_ms: int) -> float:
+        """Total external withdrawals (USDC) since `since_ms` (epoch ms) --
+        for the peak-equity drawdown watermarks in 30_live_executor.py /
+        48_momentum_executor.py, which otherwise read a withdrawal as if it
+        were a trading loss (confirmed live 2026-08-06: momentum kill switch
+        fired at a reported 47.5% drawdown right after a withdrawal, real
+        trading drawdown was ~6%).
+
+        Deliberately WITHDRAWALS ONLY, never netted against deposits: a
+        deposit doesn't need this adjustment at all, since a deposit that
+        raises equity above the existing peak already flows straight into
+        that peak through the caller's own ordinary `if equity > peak_equity:
+        peak_equity = equity` tracking, every cycle. Netting deposits in here
+        too double-counts that same deposit on top of the peak already
+        having risen to reflect it -- confirmed live 2026-08-06: this
+        wrongly inflated the overall-account peak from ~$374 to ~$1020 off a
+        single funding deposit sitting inside the 30-day lookback,
+        fabricating an ~80% drawdown and halting ALL new entries (not just
+        momentum's). Withdrawals get no such free ride from the caller's
+        max-tracking (equity only ever drops on a withdrawal, never exceeds
+        the old peak because of one), which is exactly why they're the only
+        side that needs an explicit adjustment here.
+
+        Counts Hyperliquid's own "withdraw" ledger type (documented, though
+        never actually observed on this account) AND "send" entries targeting
+        _WITHDRAW_SINK_ADDRESS (what this account's real withdrawals actually
+        use -- see that constant's comment). Ignores every other ledger type
+        (deposits, vault deposit/withdraw, internal sends to any other
+        address, sub-account/accountClass transfers, liquidations, etc.)
+        since none of those need this correction. Swallows errors (rate
+        limit, transient network) and returns 0.0 -- a missed withdrawal just
+        means the peak stays stale for one more cycle, not a crash of the
+        drawdown gate itself."""
+        try:
+            updates = _with_retry(lambda: self.info.user_non_funding_ledger_updates(
+                self.account_address, since_ms))
+        except Exception:
+            return 0.0
+        total = 0.0
+        for u in updates or []:
+            delta = u.get("delta", {}) if isinstance(u, dict) else {}
+            kind = delta.get("type")
+            is_withdraw = kind == "withdraw"
+            is_bridge_send = (kind == "send"
+                               and delta.get("destination", "").lower() == self._WITHDRAW_SINK_ADDRESS)
+            if not (is_withdraw or is_bridge_send):
+                continue
+            amount = delta.get("usdc") if is_withdraw else delta.get("usdcValue", delta.get("amount"))
+            try:
+                total += float(amount)
+            except (TypeError, ValueError):
+                continue
+        return total
+
     def get_equity(self) -> float:
         """Spot USDC + Vault balance -- NOT Spot + Perps + Vault summed.
 
@@ -234,10 +308,11 @@ class HyperliquidBroker:
 
     def get_open_positions(self) -> dict:
         """coin -> {szi, entry_px, side, margin_used, position_value,
-        unrealized_pnl} for every non-zero position. The last three come
-        straight from Hyperliquid's own accounting (not recomputed here) --
-        used by close_small_positions.py to find positions worth less than
-        a given margin threshold."""
+        unrealized_pnl, liquidation_px} for every non-zero position. All but
+        `side` come straight from Hyperliquid's own accounting (not
+        recomputed here) -- used by close_small_positions.py to find
+        positions worth less than a given margin threshold, and by the
+        dashboard's Risk Desk for distance-to-liquidation."""
         state = _with_retry(lambda: self.info.user_state(self.account_address))
         positions = {}
         for ap in state.get("assetPositions", []):
@@ -252,6 +327,7 @@ class HyperliquidBroker:
                 "margin_used": float(pos.get("marginUsed", 0.0)),
                 "position_value": float(pos.get("positionValue", 0.0)),
                 "unrealized_pnl": float(pos.get("unrealizedPnl", 0.0)),
+                "liquidation_px": float(pos["liquidationPx"]) if pos.get("liquidationPx") else None,
             }
         return positions
 

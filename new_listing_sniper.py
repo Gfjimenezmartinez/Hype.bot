@@ -86,6 +86,30 @@ INITIAL_STOP_PCT = 0.30      # wide initial stop (before trailing kicks in) --
                                 # regardless of how wide this is.
 TRAILING_STOP_PCT = 0.20     # once trailing, never give back more than this much
                                 # from the peak. Never ratchets down.
+TRAILING_GRACE_HOURS = 48    # (2026-09-11) trailing stop doesn't start ratcheting
+                                # until this long after entry -- only the wide
+                                # INITIAL_STOP_PCT applies during the grace window.
+                                # Real-history replay (PONS, USELESS, CASHCAT, GRAM --
+                                # see chat this was added in) showed the un-graced
+                                # 20% trail exits on day ONE's first normal pullback
+                                # even for a genuine multi-day runner: PONS peaked
+                                # +39.5% intraday, got trailing-stopped 16h after
+                                # entry for +11.6%, then ran to +205% (real ATH
+                                # $0.9865) over the following 4 days it never got to
+                                # participate in. A 48h grace turns that specific
+                                # trade into +142.5% instead. Tradeoff, not a free
+                                # lunch: it does NOT change the worst case (still
+                                # capped at INITIAL_STOP_PCT = -$7.50 on the flat $25
+                                # bet, exactly as before) -- it moves bad listings
+                                # (CASHCAT, USELESS) CLOSER to that same cap instead
+                                # of exiting early around -11%, since there's no
+                                # tightening stop to catch a decline during the
+                                # window. Net across all 4 real listings replayed:
+                                # -$5.50 (no grace) vs +$17.55 (48h grace) -- n=4,
+                                # small sample, but the mechanism (bounded floor,
+                                # unclipped ceiling) matches this feature's own
+                                # "bounded, asymmetric gamble" design intent better
+                                # than exiting winners early ever did.
 ENTRY_CHASE_TOLERANCE = 0.02  # willing to pay up to this much more than the last
                                 # observed price to actually fill -- a fast-moving new
                                 # listing can run away from a plain at-the-touch limit
@@ -426,8 +450,29 @@ def reconcile_open_bets(broker, args):
             continue
 
         peak = max(float(row.get("peak_price", 0) or 0), current_price)
-        new_stop = peak * (1 - TRAILING_STOP_PCT)
         current_stop = float(row.get("current_stop_px", 0) or 0)
+
+        # Grace period (2026-09-11, see TRAILING_GRACE_HOURS's own comment) --
+        # peak_price still updates every cycle regardless (so the eventual
+        # first post-grace ratchet is based on the REAL peak seen, not just
+        # whatever price happens to be current the moment grace ends), but
+        # current_stop_px only ever tightens once the position has been open
+        # at least this long. Before that, only the wide INITIAL_STOP_PCT
+        # stop (already live from entry) protects the position.
+        hours_held = (datetime.now(timezone.utc) - pd.Timestamp(row["entry_at"])).total_seconds() / 3600
+        new_stop = peak * (1 - TRAILING_STOP_PCT) if hours_held >= TRAILING_GRACE_HOURS else current_stop
+
+        # peak_price is recorded UNCONDITIONALLY (bug fixed 2026-09-11): this
+        # used to live inside the `if new_stop > current_stop` block below,
+        # which during the grace window above is never true (new_stop is
+        # forced equal to current_stop while grace is active) -- so the
+        # logged peak would silently freeze at whatever it was when grace
+        # started, and the FIRST post-grace ratchet would then compute off
+        # that stale, understated peak instead of the real one, making the
+        # eventual trailing stop LOOSER than TRAILING_STOP_PCT intends, the
+        # opposite of the goal. Recording it every cycle regardless of
+        # whether the resting stop order itself moves this cycle fixes that.
+        log_df.loc[idx, "peak_price"] = peak
 
         if new_stop > current_stop:
             if args.live:
@@ -441,9 +486,7 @@ def reconcile_open_bets(broker, args):
                             pass   # harmless if already gone -- new stop is what matters
                 except Exception as e:
                     print(f"  {row['symbol']}: trailing stop update FAILED, keeping old stop: {e}")
-                    peak = float(row.get("peak_price", 0) or 0)   # don't record a peak we couldn't act on
-                    new_stop = current_stop
-            log_df.loc[idx, "peak_price"] = peak
+                    new_stop = current_stop   # resting order unchanged -- don't log a stop we couldn't act on
             log_df.loc[idx, "current_stop_px"] = new_stop
 
     log_df.to_csv(LOG_PATH, index=False)

@@ -177,7 +177,27 @@ _exchange = None
 def _get_exchange():
     global _exchange
     if _exchange is None:
-        _exchange = ccxt.hyperliquid()
+        # enableRateLimit (2026-08-11, confirmed live cause of a real
+        # incident): this ONE shared client is reused across every worker
+        # thread in this suite (GENERATE_PLAN_MAX_WORKERS=8 concurrent
+        # generate_plan() calls in 30_live_executor.py, momentum's own
+        # 20-worker intraday fetch, etc.) -- without this flag, ccxt applies
+        # NO client-side pacing at all, so every thread just fires requests
+        # as fast as it can. The only protection was reactive (retry-after-
+        # 429-with-backoff in _fetch_with_retry/fetch_funding_history), which
+        # under real concurrency means several threads independently retry
+        # on roughly the same cadence and keep re-triggering the same rate
+        # limit rather than avoiding it -- observed live as a 429 storm
+        # across many DIFFERENT tickers simultaneously (JTO/ACE/ETHFI/TAO/
+        # ONDO all in one burst), each burning up to ~40s of retry backoff,
+        # making a cycle take many minutes instead of seconds. enableRateLimit
+        # makes ccxt throttle every call THROUGH THIS SHARED INSTANCE to the
+        # exchange's own documented pace automatically -- since every thread
+        # uses the same _exchange object, this naturally serializes/paces
+        # them instead of letting them pile up. Standard ccxt practice for
+        # exactly this failure mode; doesn't change any request's content,
+        # only its pacing.
+        _exchange = ccxt.hyperliquid({"enableRateLimit": True})
         _exchange.load_markets()
     return _exchange
 

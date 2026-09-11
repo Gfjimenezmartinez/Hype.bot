@@ -474,7 +474,13 @@ def summarize_live_performance(live_log):
         return None
 
     live["closed"] = live["closed"].fillna(False).astype(bool)
-    closed = live[live["closed"]].copy()
+    # `closed=True` alone isn't sufficient evidence of a real, P&L-bearing
+    # trade -- 2026-07-31: rows corrected to closed=True for a bookkeeping
+    # reason (e.g. "this coin actually belongs to a sibling profile, stop
+    # tracking it here") have no realized_pnl at all, and NaN > 0 silently
+    # counted them as losing trades, inflating n_closed and corrupting
+    # win_rate. Require a real realized_pnl value too.
+    closed = live[live["closed"] & live["realized_pnl"].notna()].copy()
     if len(closed):
         closed["realized_pnl"] = closed["realized_pnl"].astype(float)
     # TP_FAILED included: a real, SL-protected position with no profit target

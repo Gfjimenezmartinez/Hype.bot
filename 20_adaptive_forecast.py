@@ -283,12 +283,37 @@ class MRACForecaster:
 
     where e(k) = y(k) - y_m(k) is the tracking error.
     gamma is the adaptation gain (learning rate).
+
+    dead_zone/sigma (2026-08-09, both default 0.0 -- every existing caller,
+    including adaptive_forecast()'s own live run_mrac(returns) call, is
+    byte-for-byte unaffected until explicitly passed): the raw MIT-rule law
+    above adapts theta on EVERY bar no matter how small e is, with only a
+    hard clip at the boundary once drift has already happened -- exactly
+    the two robustness gaps a sibling project's own MRAC implementation
+    (drone/controllers/mrac/mrac_quad.py, MOD_NAMES {1: "dead-zone",
+    2: "sigma-mod"}) was specifically built to close, ported here:
+      - dead_zone: e is zeroed out (no adaptation happens at all) whenever
+        |e| falls at or below this threshold -- stops theta chasing pure
+        noise on a quiet bar, only reacting once the tracking error is
+        large enough to plausibly be real signal, not noise.
+      - sigma: adds a continuous `-sigma * theta` leakage term to every
+        update, pulling theta back toward zero every bar instead of only
+        capping it at the clip boundary -- bounds drift from a long run of
+        small one-directional errors instead of letting theta walk all the
+        way to the clip and sit there.
+    Both take the caller's units (theta0/e/y_prev's own scale, e.g. daily
+    log-returns here) -- there's no universal "right" value, size dead_zone
+    relative to the return series' own realized noise (e.g. a fraction of
+    its std) rather than a fixed constant across tickers with very
+    different volatility.
     """
-    def __init__(self, a_m=0.0, gamma=0.005, theta0=0.0):
+    def __init__(self, a_m=0.0, gamma=0.005, theta0=0.0, dead_zone=0.0, sigma=0.0):
         self.a_m = a_m          # reference model parameter
         self.gamma = gamma      # adaptation gain
         self.theta = theta0     # adaptive parameter estimate
         self.y_m = 0.0          # reference model state
+        self.dead_zone = dead_zone
+        self.sigma = sigma
 
     def update(self, y_actual, y_prev):
         # Reference model output
@@ -296,9 +321,10 @@ class MRACForecaster:
 
         # Tracking error
         e = y_actual - self.y_m
+        e_dz = e if abs(e) > self.dead_zone else 0.0
 
-        # MIT rule adaptation (gradient-based)
-        self.theta += self.gamma * e * y_prev
+        # MIT rule adaptation (gradient-based), dead-zoned + sigma-mod leakage
+        self.theta += self.gamma * e_dz * y_prev - self.sigma * self.theta
 
         # Clip for stability
         self.theta = np.clip(self.theta, -0.5, 0.5)
@@ -308,9 +334,9 @@ class MRACForecaster:
         return self.theta * y_current
 
 
-def run_mrac(returns, gamma=0.005):
+def run_mrac(returns, gamma=0.005, dead_zone=0.0, sigma=0.0):
     n = len(returns)
-    mrac = MRACForecaster(a_m=0.0, gamma=gamma)
+    mrac = MRACForecaster(a_m=0.0, gamma=gamma, dead_zone=dead_zone, sigma=sigma)
     thetas = np.zeros(n)
     errors = np.zeros(n)
     forecasts = np.zeros(n)
@@ -328,10 +354,37 @@ def run_mrac(returns, gamma=0.005):
 # ============================================================
 # Combined Adaptive Forecast
 # ============================================================
-def adaptive_forecast(df, horizon=5):
+def adaptive_forecast(df, horizon=5, mrac_dead_zone_frac=0.0, mrac_sigma=0.0, mrac_gamma=0.005):
     """
     Combines Kalman observer + MRAC for adaptive forecasting.
     Returns forecast, confidence interval, and diagnostics.
+
+    mrac_dead_zone_frac/mrac_sigma (2026-08-09, both default 0.0 -- every
+    existing caller, including 17_trade_planner.py's forecast_return(),
+    byte-for-byte unaffected): see MRACForecaster's own docstring for what
+    these do. dead_zone is passed to run_mrac() as `mrac_dead_zone_frac *
+    std(returns)` -- a FRACTION of this ticker's own realized return
+    noise, not a fixed constant, since dead_zone has to be on the same
+    scale as the return series itself and that scale varies enormously
+    across tickers.
+
+    mrac_gamma (2026-08-09, default 0.005 -- byte-for-byte the same as
+    run_mrac()'s own default, so every existing caller is unaffected):
+    confirmed live gamma=0.005 leaves theta stuck ~1000x smaller than what
+    it's meant to represent (docstring: an AR(1)-style coefficient on
+    y(k), plausibly O(0.01-0.3) for daily crypto returns -- measured
+    landing at O(0.0001) instead, across every ticker checked), because
+    gamma=0.005 combined with an already-tiny regressor (e*y_prev, both
+    ~0.01-0.04 for daily returns) makes each adaptation step microscopic.
+    The resulting mrac_adj (theta*last_return, blended into the forecast's
+    trend state at 0.3) was measured at 0.004%-0.14% of that trend state's
+    own magnitude -- unable to move a forecast, let alone a direction
+    decision, regardless of dead_zone/sigma. A materially larger gamma is
+    the actual lever; dead_zone/sigma exist precisely so a larger gamma
+    doesn't just mean faster noise-chasing instead of faster real
+    adaptation. NOT validated at any value other than the default here --
+    see this file's git history / conversation log for the walk-forward
+    test before trusting a specific number.
     """
     log_prices = np.log(df["close"].values)
     returns = df["log_return"].dropna().values
@@ -376,7 +429,8 @@ def adaptive_forecast(df, horizon=5):
     stability = lyapunov_stability(A, L_kalman, C)
 
     # MRAC adaptive parameter
-    thetas, mrac_errors, mrac_fc = run_mrac(returns)
+    mrac_dead_zone = mrac_dead_zone_frac * float(np.std(returns)) if len(returns) > 1 else 0.0
+    thetas, mrac_errors, mrac_fc = run_mrac(returns, gamma=mrac_gamma, dead_zone=mrac_dead_zone, sigma=mrac_sigma)
 
     # Realized vol (EWMA) — the log_vol Kalman state is unobservable
     # (see module docstring), so vol is estimated from returns directly.

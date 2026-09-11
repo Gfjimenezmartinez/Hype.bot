@@ -1,0 +1,5 @@
+{
+    "comments": "Copy this file to config.restart.json and fill in a SEPARATE Hyperliquid wallet's secret key/account -- this is the 'restart' bot's own wallet (--profile restart), running the SAME meanrevert+momentum logic and risk tier as config.json (main), just on a clean wallet with no manual-trade history or prior-incident baggage tangled into its equity/state tracking. Same format as config.json.example: secret_key is 0x + 64 hex chars (66 characters total); if using an Agent/API Wallet, account_address must be the main account's address, not the agent wallet's own address. Never reuse another profile's secret_key here.",
+    "secret_key": "",
+    "account_address": ""
+}

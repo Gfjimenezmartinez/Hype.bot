@@ -271,9 +271,30 @@ def select_best_quantile_timeframe(symbol, candidates=QUANTILE_TIMEFRAME_CANDIDA
                                     min_trades=QUANTILE_TIMEFRAME_MIN_TRADES):
     """Evaluates every candidate interval for `symbol` and returns
     (best_interval_or_None, {interval: evaluate_quantile_timeframe(...) result}).
-    A candidate is only eligible to win if it's available AND cleared
-    min_trades -- same small-sample guard as Script 25's coverage check,
-    applied here to trade count instead of prediction coverage."""
+    A candidate is only eligible to win if it's available, cleared
+    min_trades (same small-sample guard as Script 25's coverage check,
+    applied here to trade count instead of prediction coverage), AND has a
+    POSITIVE Sharpe (2026-07-31 fix, see below) -- `max()` over eligible
+    candidates only picks the best of what's left, it was never checking
+    whether that "best" was actually good.
+
+    2026-07-31 fix, confirmed on real data (64-ticker sweep): the
+    min_trades filter alone let a candidate "win" purely by being the ONLY
+    one with enough trades, regardless of whether it was actually
+    profitable -- e.g. NEAR's 4h candidate won with Sharpe -1.67 (a real
+    historical loser) simply because 1h/1d didn't clear 5 trades. 10/37
+    tickers with an active (non-1d) override had this exact problem.
+
+    First attempt at a fix (requiring the winner to beat 1d's OWN Sharpe,
+    not just clear min_trades) was tried and rejected after the same
+    sweep: 1d bars are much coarser than 1h/4h over the same lookback
+    window, so 1d itself almost never clears min_trades either --
+    baseline_1d_sharpe came back unmeasurable for ALL 37 overrides, so
+    that rule would have reverted the 27 genuinely good overrides (e.g.
+    ETHFI +3.45, BOME +2.21, KAITO +1.94) right along with the 10 bad
+    ones. A plain `sharpe > 0` floor -- no dependency on 1d's own trade
+    count -- catches exactly the 10 real problems and leaves the 27 good
+    overrides untouched."""
     results = {}
     for interval in candidates:
         try:
@@ -282,7 +303,8 @@ def select_best_quantile_timeframe(symbol, candidates=QUANTILE_TIMEFRAME_CANDIDA
             results[interval] = {"available": False, "sharpe": None, "n_trades": 0, "error": str(e)}
 
     eligible = {tf: r for tf, r in results.items()
-                if r.get("available") and r.get("n_trades", 0) >= min_trades}
+                if r.get("available") and r.get("n_trades", 0) >= min_trades
+                and r.get("sharpe") is not None and r["sharpe"] > 0}
     best = max(eligible, key=lambda tf: eligible[tf]["sharpe"]) if eligible else None
     return best, results
 
@@ -491,6 +513,26 @@ def strat_trade_planner(df, ticker=None):
     return sig
 
 
+def strat_trade_planner_fade(df, ticker=None):
+    """2026-08-07, explicit user ask ("make me a bot that does the opposite
+    of your sl tp and entry") after the live automated book showed a real
+    -$76.98/19-trade record: literally the same walk-forward
+    generate_plan() direction call as strat_trade_planner() above (same
+    lookahead guard, same refit cadence, zero duplicated signal logic --
+    only ever diverges by a sign flip), just negated. LONG plans become
+    SHORT and vice versa; NO TRADE (0) stays flat either way. This is
+    "trade the opposite of Script 17's own direction call" in the sense
+    that actually means something testable -- entering the other side at
+    the SAME signal-change bar this engine already trades on -- not a
+    naive sign-flip of realized historical PnL (which just relabels the
+    same fills and proves nothing about a real inverted position's own,
+    different exit path). Feeding this through the SAME backtest() engine
+    as every other strategy here (same commission/slippage, same hold-
+    until-next-flip exit rule) is what makes this a fair, apples-to-apples
+    comparison against TradePlanner rather than a hand-waved guess."""
+    return -strat_trade_planner(df, ticker)
+
+
 STRATEGIES = {
     "MA_Cross":   strat_ma_crossover,
     "MeanRevert": strat_mean_reversion,
@@ -501,6 +543,7 @@ if ML_AVAILABLE:
     STRATEGIES["MLForecast"] = strat_ml_forecast
 if TRADE_PLANNER_AVAILABLE:
     STRATEGIES["TradePlanner"] = strat_trade_planner
+    STRATEGIES["TradePlannerFade"] = strat_trade_planner_fade
 
 
 # ============================================================
@@ -613,7 +656,7 @@ def plot_backtest(ticker, df, results):
 
     colors = {"MA_Cross": "royalblue", "MeanRevert": "darkorange",
               "Quantile": "teal", "RegimeCond": "purple", "MLForecast": "crimson",
-              "TradePlanner": "forestgreen"}
+              "TradePlanner": "forestgreen", "TradePlannerFade": "firebrick"}
 
     # [0,0:1] Equity curves
     ax0 = fig.add_subplot(gs[0, :])
@@ -756,7 +799,7 @@ def main(interval="1d", plot=True):
         try:
             results = {}
             for name, strat_fn in active_strategies.items():
-                if name in ("MLForecast", "TradePlanner"):
+                if name in ("MLForecast", "TradePlanner", "TradePlannerFade"):
                     signals = strat_fn(df, ticker)
                 elif name == "Quantile" and interval != "1d":
                     signals = strat_fn(df, refit_every=quantile_refit_every)

@@ -30,7 +30,24 @@
 # ================================================================
 
 $SuiteDir = $PSScriptRoot
-$Profiles = @("main", "aggressive", "conservative")
+# "scout" added 2026-09-11 -- new_listing_sniper.py had NEVER actually been
+# launched by this wrapper (confirmed: .cache/known_hyperliquid_listings.json
+# hadn't updated since 2026-07-24, a 7-week gap that missed PONS and 34
+# other new listings entirely). Runs on the MAIN wallet (config.json), not a
+# separate config.scout.json -- explicit user choice, "the only thing it
+# does is scout," no interest in a 4th wallet to manage. This wrapper calls
+# run_all_bots.py, which is where the actual wallet override lives (its own
+# 2026-09-11 comment: "scout" as a --profiles label still gets its own log/
+# restart tracking, only the underlying --profile passed to new_listing_
+# sniper.py is forced to "main"). 30_live_executor.py's adopt_unprotected_
+# positions() has a matching exclusion so it never fights Scout over a
+# position Scout opened on the shared wallet.
+# "aggressive" deliberately excluded (2026-08-19 user decision, unrelated to
+# scout) -- config.aggressive.json turned out to hold MAIN's exact wallet
+# credentials rather than its own, causing real double-order losses; user
+# chose to just stop running that profile rather than fix the credential
+# split. Never re-add it here without a genuinely separate wallet behind it.
+$Profiles = @("main", "conservative", "scout")
 $ExtraArgs = @("--live", "--loop")
 
 $LogDir = Join-Path $SuiteDir "bot_logs"

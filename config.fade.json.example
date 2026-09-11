@@ -1,0 +1,5 @@
+{
+    "comments": "Copy this file to config.fade.json and fill in a SEPARATE Hyperliquid wallet's secret key/account -- this is the 'fade' bot's own wallet (--profile fade), which takes the OPPOSITE side of every signal this suite would otherwise act on (see 30_live_executor.py's _fade_plan()), deliberately distinct from every other profile's config file so a bad stretch on this experimental tier can never touch the other wallets' capital. Same format as config.json.example: secret_key is 0x + 64 hex chars (66 characters total); if using an Agent/API Wallet, account_address must be the main account's address, not the agent wallet's own address. Never reuse another profile's secret_key here.",
+    "secret_key": "",
+    "account_address": ""
+}

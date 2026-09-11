@@ -1,0 +1,14 @@
+# Dashboard theme -- dark, compact, monospace-leaning "risk desk" look.
+# Streamlit picks this up automatically for any page under dashboard/ since
+# it's run as `streamlit run dashboard/app.py` from this directory (the
+# project-level config search path is the process's CWD's .streamlit/).
+[theme]
+base = "dark"
+primaryColor = "#2a78d6"
+backgroundColor = "#0e1117"
+secondaryBackgroundColor = "#161b22"
+textColor = "#e6edf3"
+font = "monospace"
+
+[client]
+toolbarMode = "minimal"

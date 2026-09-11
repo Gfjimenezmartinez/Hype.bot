@@ -214,6 +214,19 @@ def score_universe(rows: list[dict]) -> pd.DataFrame:
         0.35 * explosion["vol_surge"] + 0.30 * explosion["accel"] +
         0.20 * explosion["squeeze"] + 0.15 * explosion["funding_fuel"]
     ) * 100
+    # Exposed separately from explosion_score (2026-08-19) -- so far this
+    # percentile only ever REWARDED a long for riding an existing crowded-
+    # short squeeze. It says nothing about the opposite, more dangerous
+    # case: a FRESH short about to be entered into a funding regime that's
+    # ALREADY in the most-negative tail across today's universe -- i.e.
+    # shorts are already crowded, squeeze risk is already elevated, and
+    # this trade would be adding to that crowd right before it unwinds
+    # (SOL/XRP/UNI/ETH 2026-08-19: exactly this). generate_momentum_signals()
+    # in both 30_live_executor.py and 48_momentum_executor.py vetoes new
+    # SHORT entries against this column; kept as a raw percentile (not
+    # folded into a score) so that veto is legible/threshold-driven rather
+    # than buried in a weighted sum.
+    df["funding_fuel_pctile"] = explosion["funding_fuel"]
 
     exhaustion = pd.DataFrame(index=df.index)
     exhaustion["extension"] = df["z_ext"].rank(pct=True)
@@ -226,8 +239,23 @@ def score_universe(rows: list[dict]) -> pd.DataFrame:
         0.20 * exhaustion["decel"] + 0.15 * exhaustion["crowded_long"] +
         0.15 * exhaustion["fading_vol"]
     ) * 100
+    # Mirror of funding_fuel_pctile above, for the mirror-image risk: a
+    # FRESH long entered when funding is already in the most-positive
+    # tail (longs already crowded -- long-squeeze/flush-down risk).
+    df["crowded_long_pctile"] = exhaustion["crowded_long"]
 
     return df
+
+
+# Cross-sectional funding-percentile veto for FRESH entries against an
+# already-crowded funding regime (2026-08-19, see funding_fuel_pctile/
+# crowded_long_pctile comments above). 0.85 = top 15% most-crowded in
+# TODAY's scan universe -- percentile-ranked like every other threshold
+# in this file (score_universe's own module comment), not a fixed funding
+# rate, since what counts as "extreme" shifts with the whole market's
+# regime. This only vetoes ADDING a new position into an already-crowded
+# side; it does not touch existing open positions.
+SQUEEZE_CROWDING_VETO_PCTILE = 0.85
 
 
 # ============================================================
