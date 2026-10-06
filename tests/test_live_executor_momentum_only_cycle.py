@@ -49,6 +49,9 @@ class ExplodingBroker:
     def get_best_bid_ask(self, coin):
         return None, None   # "book fetch failed" -- every caller already falls back gracefully
 
+    def get_book_pressure(self, coin):
+        return None   # 2026-09-29: same "book fetch failed" fail-open as get_best_bid_ask above
+
     def resolve_native_coin(self, ticker):
         return ticker
 
@@ -83,10 +86,22 @@ def _make_fake_dl():
 def redirected_state(tmp_path, monkeypatch):
     """Points every module-level state file this cycle touches at tmp_path,
     so the test never reads/writes real logs or real momentum/overall gate
-    state."""
+    state.
+
+    SIGNAL_STREAK_STATE_PATH added 2026-09-11 (real bug found): missing
+    here, this test was silently reading/writing the REAL repo's
+    main_momentum_signal_streak_state.json instead of an isolated tmp_path
+    -- the same module-level-constant-baked-at-import-time trap as
+    ADOPTION_CANDIDATE_STATE_PATH in test_cross_profile_coexistence.py.
+    """
     monkeypatch.setattr(live_executor, "LOG_PATH", str(tmp_path / "test_orders_log.csv"))
     monkeypatch.setattr(live_executor, "MOMENTUM_STATE_PATH", str(tmp_path / "test_momentum_state.json"))
     monkeypatch.setattr(live_executor, "OVERALL_STATE_PATH", str(tmp_path / "test_overall_state.json"))
+    monkeypatch.setattr(live_executor, "SIGNAL_STREAK_STATE_PATH", str(tmp_path / "test_signal_streak_state.json"))
+    monkeypatch.setattr(live_executor, "BOOK_PRESSURE_LOG_PATH", str(tmp_path / "test_book_pressure_log.csv"))
+    monkeypatch.setattr(live_executor, "ORDERBOOK_IMBALANCE_LOG_PATH", str(tmp_path / "test_ob_log.csv"))
+    monkeypatch.setattr(live_executor, "ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH",
+                        str(tmp_path / "test_ob_weighted_log.csv"))
 
 
 def test_momentum_only_cycle_enriches_shares_and_leverage_without_keyerror(redirected_state, monkeypatch, capsys):
@@ -94,15 +109,42 @@ def test_momentum_only_cycle_enriches_shares_and_leverage_without_keyerror(redir
     leave momentum_actionable plans without 'shares'/'leverage', crashing
     run_once()'s own bookkeeping with KeyError('shares') right after a
     successful placement."""
+    # Real bug found 2026-09-11: MOMENTUM_SIGNAL_PERSISTENCE_SCANS (added
+    # 2026-08-21, requires a signal to reappear on 3 CONSECUTIVE scans
+    # before it's allowed to enter) silently ate this test's single mocked
+    # scan -- the plan never reached the entry pipeline at all (no error,
+    # just an empty log), which isn't what this test is even about. Not
+    # what's under test here, so bypass it directly rather than simulating
+    # 3 fake scans just to get past an unrelated gate.
+    monkeypatch.setattr(live_executor, "MOMENTUM_SIGNAL_PERSISTENCE_SCANS", 1)
+
     raw_plan = {
-        "ticker": "FAKE", "direction": "SHORT", "entry": 1.0, "sl1": 1.05,
+        # sl1 deliberately within MOMENTUM_MAX_STOP_PCT's 3% cap (2026-09-30)
+        # -- the old 1.05 (5% stop) got silently vetoed by _apply_momentum_
+        # max_stop_pct() before ever reaching the rest of this cycle, which
+        # is not what this test is about.
+        "ticker": "FAKE", "direction": "SHORT", "entry": 1.0, "sl1": 1.02,
         "tp1": 0.85, "conviction": 0.70, "swing_score": 70.0, "day_score": 65.0,
     }
-    monkeypatch.setattr(live_executor, "generate_momentum_signals", lambda: [dict(raw_plan)])
+    # generate_momentum_signals() now returns (plans, squeeze_pctile_by_ticker)
+    # (2026-09-11) -- mock matches the real signature.
+    monkeypatch.setattr(live_executor, "generate_momentum_signals", lambda: ([dict(raw_plan)], {}))
 
     broker = ExplodingBroker()
     dl = _make_fake_dl()
-    args = SimpleNamespace(live=False, tickers=None, profile="main", enable_momentum=True)
+    # Real bug found 2026-09-11: this fixture only ever set the attributes
+    # the test happened to need at the time it was written -- run_once()
+    # has since grown to read more of args (confirm_news_flip,
+    # allow_news_flip, enable_scout, enable_news, news_ai_autonomous)
+    # directly, so a fixture that's missing any of them now AttributeErrors
+    # before the test ever reaches its own assertions. Mirrors every real
+    # CLI default from main()'s own argparse setup, not just what's needed
+    # today, so this doesn't drift out of sync again the next time
+    # run_once() reads one more attribute.
+    args = SimpleNamespace(live=False, tickers=None, profile="main", enable_momentum=True,
+                            enable_scout=False, loop=False, interval=5, momentum_interval=3,
+                            scout_interval=5, allow_news_flip=False, confirm_news_flip=None,
+                            enable_news=False, news_ai_autonomous=False)
 
     # do_meanrevert=False is the exact condition that triggered the bug --
     # meanrevert's own plan cache is empty/unset here (module-level cache

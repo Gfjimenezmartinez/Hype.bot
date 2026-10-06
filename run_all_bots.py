@@ -11,14 +11,24 @@ orders on its own wallet -- there is no per-profile live/dry-run split in
 one invocation (run them as separate commands yourself if you want that).
 
 Rusty/Ziggy/Pebble (main/aggressive/conservative) all run
-30_live_executor.py. Scout (new_listing_sniper.py) and the scalp bot
-(54_scalp_trader.py) are genuinely different, standalone bots -- their own
-wallets, own scripts, own default --interval (5 min / 2 min vs. the
-systematic bots' 15) -- so both are excluded from the default profile set
-and from the shared --interval override unless you explicitly ask for it:
-pass --interval only when you want to force every launched profile
-(Scout/scalp included, if launched) to the SAME cadence; omit it and each
-script keeps its own designed default.
+30_live_executor.py. Scout (new_listing_sniper.py) is a genuinely
+different, standalone bot -- its own wallet, own script, own default
+--interval (5 min vs. the systematic bots' 15) -- so it's excluded from
+the default profile set and from the shared --interval override unless
+you explicitly ask for it: pass --interval only when you want to force
+every launched profile (Scout included, if launched) to the SAME
+cadence; omit it and Scout keeps its own designed default.
+
+(2026-09-14: the scalp bot, 54_scalp_trader.py, and the standalone news
+entry bot, news_entry_bot.py, were both removed entirely -- neither ever
+had a funded wallet or logged a real trade. Scalp was just decommissioned
+(no replacement); the news bot's logic was merged INTO
+30_live_executor.py instead (--enable-news, --news-ai-autonomous -- see
+that file's own argparse help) as a third strategy sharing the main/
+aggressive/conservative wallets already launched here, rather than
+needing a 4th standalone process. Its signal has still never been
+backtested (see 30_live_executor.py's own NEWS_* constants comment) --
+watch it closely regardless of which way you run it.)
 
 Each profile's output goes to its own log file (bot_logs/<profile>.log),
 not interleaved on one console -- multiple processes printing concurrently
@@ -41,7 +51,6 @@ Usage:
     python run_all_bots.py --live --loop                     # PLACES REAL ORDERS on all 3, forever
     python run_all_bots.py --profiles main aggressive        # only these two
     python run_all_bots.py --profiles main aggressive conservative scout --live --loop   # + Scout
-    python run_all_bots.py --profiles main aggressive conservative scalp --live --loop   # + scalp bot
     python run_all_bots.py --live --loop --interval 10        # force every launched profile to 10 min
 ================================================================
 """
@@ -54,19 +63,17 @@ import time
 
 SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_DIR = os.path.join(SUITE_DIR, "bot_logs")
-ALL_PROFILES = ["main", "aggressive", "conservative"]   # testnet, scout, and scalp excluded from the
-                                                          # default set -- testnet is a sandbox for testing
-                                                          # one profile's logic, not a real risk tier to run
-                                                          # alongside these; Scout and the scalp bot are each
-                                                          # their own standalone bot with a different
-                                                          # cadence, opt-in only.
+ALL_PROFILES = ["main", "aggressive", "conservative"]   # testnet/scout excluded from the default
+                                                          # set -- testnet is a sandbox for testing one
+                                                          # profile's logic, not a real risk tier to run
+                                                          # alongside these; Scout is its own standalone
+                                                          # bot with a different cadence, opt-in only.
 SCRIPTS = {
     "main": "30_live_executor.py",
     "aggressive": "30_live_executor.py",
     "conservative": "30_live_executor.py",
     "testnet": "30_live_executor.py",
     "scout": "new_listing_sniper.py",
-    "scalp": "54_scalp_trader.py",
 }
 
 RESTART_BACKOFF_SECONDS = 30

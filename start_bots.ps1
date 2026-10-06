@@ -47,7 +47,16 @@ $SuiteDir = $PSScriptRoot
 # credentials rather than its own, causing real double-order losses; user
 # chose to just stop running that profile rather than fix the credential
 # split. Never re-add it here without a genuinely separate wallet behind it.
-$Profiles = @("main", "conservative", "scout")
+# "conservative" also excluded (2026-09-11) -- config.conservative.json
+# doesn't exist yet (only the .example template does), so including it here
+# would just crash-loop that one subprocess under Task Scheduler's restart
+# setting, forever, for no reason. Add it back once that wallet is actually
+# set up.
+$Profiles = @("main", "scout")
+# --enable-momentum only on "main" (2026-09-11, matches the user's own
+# actual live command -- --momentum-profiles is run_all_bots.py's per-
+# profile opt-in, see that file's own flag).
+$MomentumProfiles = @("main")
 $ExtraArgs = @("--live", "--loop")
 
 $LogDir = Join-Path $SuiteDir "bot_logs"
@@ -62,6 +71,9 @@ function Write-WrapperLog($Message) {
 
 Set-Location $SuiteDir
 $cmdArgs = @("run_all_bots.py", "--profiles") + $Profiles + $ExtraArgs
+if ($MomentumProfiles.Count -gt 0) {
+    $cmdArgs += @("--momentum-profiles") + $MomentumProfiles
+}
 Write-WrapperLog "Starting: python $($cmdArgs -join ' ')"
 
 try {

@@ -31,7 +31,7 @@ for a bit," and the dampener here doesn't care about direction anyway
 import os
 import re
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import requests
 
@@ -172,6 +172,46 @@ GEOPOLITICAL_RISK_ON_KEYWORDS = [
     "de-escalat", "truce",
 ]
 
+# Macro economic data surprises -- market-wide, regardless of ticker (same
+# scope as the geopolitical risk-off/on pair above: no ticker mention
+# required). 2026-09-11, direct response to a real gap found live:
+# macro_events.py's calendar dampener only cools NEW entries heading INTO
+# a scheduled CPI/PPI/jobs print, and is deliberately direction-agnostic
+# (no way to know which way a surprise breaks beforehand). But once the
+# actual number lands, nothing was watching the RESULT -- confirmed live
+# 2026-09-11: CPI printed cooler than expected, crypto rallied, and
+# existing SHORTs opened before the print went red with no reactive
+# signal watching for it (IMPACT_BEARISH/BULLISH_KEYWORDS above only
+# cover corporate/regulatory events like hacks and ETF decisions, not
+# economic data surprises).
+#
+# Requires a macro-context term AND a surprise-direction phrase TOGETHER
+# (not either alone) -- "beats expectations" by itself is far too generic
+# (matches any company's quarterly earnings headline).
+MACRO_DATA_CONTEXT_KEYWORDS = [
+    "cpi", "ppi", "inflation", "consumer price", "producer price",
+    "jobs report", "nonfarm payroll", "non-farm payroll", "unemployment rate",
+    "gdp", "pce", "retail sales", "fomc", "fed decision", "rate decision",
+    "interest rate",
+]
+# Cooler-than-expected data / dovish Fed action -- reads BULLISH for risk
+# assets (crypto rallies on rising rate-cut odds).
+MACRO_BULLISH_SURPRISE_KEYWORDS = [
+    "cooler than expected", "cools more than expected", "below expectations",
+    "misses expectations", "miss estimates", "lower than forecast",
+    "lower than expected", "softer than expected", "slows more than expected",
+    "rate cut", "cuts rates", "cut rates", "dovish",
+]
+# Hotter-than-expected data / hawkish Fed action -- reads BEARISH for risk
+# assets (crypto sells off on fading rate-cut odds / tighter policy).
+MACRO_BEARISH_SURPRISE_KEYWORDS = [
+    "hotter than expected", "runs hot", "above expectations",
+    "beats expectations", "beat estimates", "higher than forecast",
+    "higher than expected", "stronger than expected",
+    "accelerates more than expected", "rate hike", "hikes rates",
+    "hike rates", "hawkish",
+]
+
 
 def get_position_news_signal(ticker: str, position_direction: str) -> dict:
     """
@@ -188,8 +228,9 @@ def get_position_news_signal(ticker: str, position_direction: str) -> dict:
     explicit buy/sell verb -- a specific, already-executed trade by real
     capital, categorically more actionable than a routine headline.
     Everything else directional (impact keywords, geopolitical risk-off/
-    on) caps out at "moderate". Callers are expected to auto-CLOSE an
-    adverse position on any hit, but only consider FLIPPING it on
+    on, macro data surprises -- CPI/PPI/jobs/Fed prints beating or missing
+    expectations) caps out at "moderate". Callers are expected to auto-
+    CLOSE an adverse position on any hit, but only consider FLIPPING it on
     severity=="extreme" (2026-09-10 explicit user decision).
     """
     try:
@@ -209,9 +250,12 @@ def get_position_news_signal(ticker: str, position_direction: str) -> dict:
         ticker_relevant = ticker in tickers or actor_ticker_match
         is_risk_off = any(kw in low for kw in GEOPOLITICAL_RISK_OFF_KEYWORDS)
         is_risk_on = any(kw in low for kw in GEOPOLITICAL_RISK_ON_KEYWORDS)
+        has_macro_context = any(kw in low for kw in MACRO_DATA_CONTEXT_KEYWORDS)
+        is_macro_bullish = has_macro_context and any(kw in low for kw in MACRO_BULLISH_SURPRISE_KEYWORDS)
+        is_macro_bearish = has_macro_context and any(kw in low for kw in MACRO_BEARISH_SURPRISE_KEYWORDS)
 
-        if not ticker_relevant and not (is_risk_off or is_risk_on):
-            continue   # not about this ticker, and not a market-wide shock either
+        if not ticker_relevant and not (is_risk_off or is_risk_on or is_macro_bullish or is_macro_bearish):
+            continue   # not about this ticker, and not a market-wide shock/macro surprise either
 
         whale_hit = bool(whale_names_hit) and ticker_relevant
         has_buy = any(v in low for v in BUY_VERBS)
@@ -225,6 +269,10 @@ def get_position_news_signal(ticker: str, position_direction: str) -> dict:
         elif is_risk_off and not is_risk_on:
             direction = "bearish"
         elif is_risk_on:
+            direction = "bullish"
+        elif is_macro_bearish and not is_macro_bullish:
+            direction = "bearish"
+        elif is_macro_bullish:
             direction = "bullish"
         elif ticker_relevant and any(kw in low for kw in IMPACT_BEARISH_KEYWORDS):
             direction = "bearish"
@@ -287,6 +335,122 @@ def get_position_news_signal(ticker: str, position_direction: str) -> dict:
     return {"adverse": adverse, "favorable": not adverse, "severity": best["severity"],
             "direction": best["direction"], "whale": best["whale"], "reason": reason,
             "headlines": [best["title"]]}
+
+
+def scan_headline_entry_candidates(exclude_tickers=None) -> list:
+    """
+    Universe-wide scan for BRAND-NEW entry candidates from breaking
+    whale-actor headlines -- the offensive counterpart to
+    get_position_news_signal() above, which only ever acts on a position
+    ALREADY open. Built 2026-09-11 in response to a real gap: this file
+    had rich headline classification (whale actors, buy/sell verbs,
+    severity tiers) but nothing ever used it to INITIATE a trade, only to
+    defend one already on.
+
+    Deliberately narrow, on purpose:
+      - Reaches only the SAME "extreme" bar get_position_news_signal()
+        already requires before considering a direction FLIP on an
+        existing position (2026-09-10 decision) -- a brand-new entry
+        risking fresh capital on a name with no other confirmation at
+        all is at least as consequential as a flip, so it gets no lower
+        a bar. In practice that means ONLY a named WHALE_ACTORS hit
+        combined with an unambiguous buy/sell verb qualifies here.
+      - Deliberately does NOT also fire on moderate-severity signals
+        (macro-surprise keywords, geopolitical risk-on/off, generic
+        IMPACT_BEARISH/BULLISH_KEYWORDS) -- those are already applied as
+        a DAMPENER on the systematic strategies' own conviction
+        (macro_events.py / this file's get_live_event_risk(), merged
+        into 17_trade_planner.py's and 30_live_executor.py's momentum
+        signal generation). Using them a second time here as a
+        standalone entry trigger would double-count the same
+        information as two independent opinions instead of one.
+      - Deliberately duplicates (does not import/call) the whale-hit
+        detection inside get_position_news_signal() above, rather than
+        refactoring that function to share code with this one -- that
+        function is live and actively closes real positions; this one
+        is new and unvalidated. Keeping them fully separate means a bug
+        or behavior change here can never touch the already-working
+        defensive path. Worth consolidating later ONCE this scanner has
+        its own forward-tested track record, not before.
+
+    IMPORTANT CAVEAT (see module docstring): this can only be
+    forward-tested, never backtested -- no historical headline archive
+    exists anywhere in this suite, so there is no honest historical
+    win-rate to check before this runs live for the first time. Treat
+    any bot built on top of this the same way Scout/the scalp bot
+    started -- small flat bucket cap, dry-run first, watched closely.
+
+    Returns [{"ticker", "direction" ("bullish"/"bearish"), "whale_actor",
+    "title", "pubDate"}], deduplicated to the first (most recent -- RSS
+    feeds are newest-first) qualifying headline per ticker.
+    """
+    exclude_tickers = set(exclude_tickers or [])
+    try:
+        headlines = get_recent_headlines()
+    except Exception:
+        return []
+
+    seen = {}
+    for h in headlines:
+        title = h["title"]
+        low = title.lower()
+        whale_names_hit = [a for a in WHALE_ACTORS if a in low]
+        if not whale_names_hit:
+            continue
+        has_buy = any(v in low for v in BUY_VERBS)
+        has_sell = any(v in low for v in SELL_VERBS)
+        if has_buy == has_sell:
+            continue   # neither verb, or both -- not unambiguous, skip (same rule as get_position_news_signal)
+        direction = "bullish" if has_buy else "bearish"
+
+        tickers = set(h["tickers"])
+        for a in whale_names_hit:
+            tickers.update(WHALE_ACTORS[a])
+        for tkr in sorted(tickers):
+            if tkr in exclude_tickers or tkr in seen:
+                continue
+            seen[tkr] = {"ticker": tkr, "direction": direction,
+                         "whale_actor": whale_names_hit[0], "title": title,
+                         "pubDate": h.get("pubDate")}
+
+    return list(seen.values())
+
+
+def get_soft_headline_candidates(exclude_tickers=None) -> list:
+    """
+    Built 2026-09-13 for news_entry_bot.py's --ai-autonomous mode ONLY --
+    NOT called from the deterministic path (scan_headline_entry_candidates
+    above stays exactly as strict as before for that). Deliberately much
+    broader than that function: returns EVERY recent headline mentioning a
+    tracked ticker at all, with no whale-actor or buy/sell-verb requirement
+    -- i.e. headlines the deterministic scanner would reject outright.
+
+    This is the raw material for a genuinely more autonomous experiment:
+    instead of a keyword filter deciding whether a headline is tradeable,
+    an LLM call (news_entry_bot.py's own get_llm_autonomous_headline_
+    read()) reads each one and decides for itself. Returns candidates for
+    the LLM to evaluate, NOT pre-approved trade signals -- no direction is
+    assigned here, since that's exactly the judgment being handed to the
+    LLM instead of a keyword rule.
+
+    Returns [{"ticker", "title", "pubDate", "impact"}], deduplicated to
+    the first (most recent) qualifying headline per ticker, same
+    convention as scan_headline_entry_candidates().
+    """
+    exclude_tickers = set(exclude_tickers or [])
+    try:
+        headlines = get_recent_headlines()
+    except Exception:
+        return []
+
+    seen = {}
+    for h in headlines:
+        for tkr in sorted(h.get("tickers", [])):
+            if tkr in exclude_tickers or tkr in seen:
+                continue
+            seen[tkr] = {"ticker": tkr, "title": h["title"],
+                         "pubDate": h.get("pubDate"), "impact": h.get("impact", False)}
+    return list(seen.values())
 
 
 def _fetch_source(name: str, url: str) -> list:

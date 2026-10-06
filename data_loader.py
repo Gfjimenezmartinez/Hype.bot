@@ -20,6 +20,7 @@ import time
 import math
 import json
 import hashlib
+from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import numpy as np
 import pandas as pd
@@ -27,6 +28,7 @@ import warnings
 warnings.filterwarnings("ignore")
 
 import ccxt
+import requests.adapters
 
 # Windows' default console codepage (cp1252) can't encode the Unicode
 # symbols (checkmarks, em-dashes, box-drawing) used in print statements
@@ -88,7 +90,16 @@ def get_or_refresh_cache(path: str, ttl_hours: float, compute_fn, key: str = Non
     cached value without invoking `compute_fn`.
     """
     cache = load_json_cache(path)
-    now = pd.Timestamp.now().timestamp()
+    # time.time() (real UTC epoch), NOT pd.Timestamp.now().timestamp() -- a
+    # naive pandas Timestamp's .timestamp() treats the local wall-clock
+    # value AS IF it were already UTC, so it's off from a real epoch by
+    # the system's UTC offset (confirmed: ~7h off on this machine). Self-
+    # contained here (this ts is only ever compared against another ts
+    # this same function wrote), so it was never a live bug in THIS
+    # function specifically -- fixed anyway for consistency with the real
+    # bugs the same pattern caused elsewhere in this file (see
+    # _cache_valid and the `since` cursors below, both fixed 2026-09-14).
+    now = time.time()
     entry = cache if key is None else cache.get(key)
     if entry and (now - entry.get("ts", 0)) / 3600 < ttl_hours:
         return entry["value"]
@@ -199,6 +210,30 @@ def _get_exchange():
         # only its pacing.
         _exchange = ccxt.hyperliquid({"enableRateLimit": True})
         _exchange.load_markets()
+        # Connection-pool sizing (2026-09-15, found reviewing a live run's
+        # own log): ccxt's underlying requests.Session defaults to a
+        # pool_maxsize of 10, but this ONE shared client (see this
+        # function's own comment on why it's shared across every worker
+        # thread) gets hit by up to MOMENTUM_MAX_WORKERS=20 concurrent
+        # threads at once (27_momentum_screener.py's fetch_intraday) --
+        # every request past the first 10 concurrently-open connections
+        # was discarding its connection and opening a fresh one instead of
+        # reusing the pool ("Connection pool is full, discarding
+        # connection" warning, confirmed live 2026-09-15 on a real --live
+        # run). Purely a session-tuning fix -- doesn't change what gets
+        # requested or the enableRateLimit pacing above, just lets
+        # concurrent requests actually reuse pooled connections. Sized
+        # with headroom over the suite's largest concurrent worker count
+        # (20) rather than matching it exactly. Wrapped in try/except,
+        # same fail-open convention as everywhere else in this module --
+        # worst case on failure is today's default pool sizing, never a
+        # broken client.
+        try:
+            _adapter = requests.adapters.HTTPAdapter(pool_connections=32, pool_maxsize=32)
+            _exchange.session.mount("https://", _adapter)
+            _exchange.session.mount("http://", _adapter)
+        except Exception:
+            pass
     return _exchange
 
 
@@ -235,7 +270,19 @@ def _cache_path(symbol: str, period_days: int) -> str:
 def _cache_valid(path: str, max_age_hours: float = 12.0) -> bool:
     if not os.path.exists(path):
         return False
-    age_h = (pd.Timestamp.now().timestamp() - os.path.getmtime(path)) / 3600
+    # BUG FIXED 2026-09-14 (found writing a test for this): os.path.getmtime
+    # is a real UTC epoch; pd.Timestamp.now().timestamp() on a naive
+    # Timestamp is NOT -- it treats the local wall-clock value as if it
+    # were already UTC, landing off from a true epoch by the system's UTC
+    # offset (confirmed ~7h off on this machine, America/Los_Angeles).
+    # Comparing the two meant every cache file's computed age was wrong by
+    # that same ~7h, in the direction that makes a cache look FRESHER than
+    # it really is -- e.g. a file that's actually 13h old (should be
+    # treated as expired past a 12h TTL) measured as only ~6h old and
+    # served as still-valid, silently extending every cache TTL in this
+    # suite by the local UTC offset. time.time() is a real epoch, matching
+    # os.path.getmtime's own convention.
+    age_h = (time.time() - os.path.getmtime(path)) / 3600
     return age_h < max_age_hours
 
 
@@ -307,6 +354,60 @@ def get_all_tickers(ttl: float = 90.0) -> dict:
     _ticker_cache["data"] = tickers
     _ticker_cache["ts"] = now
     return tickers
+
+
+UNIVERSE_SNAPSHOT_LOG_PATH = os.path.join(_DIR, "universe_snapshot_log.csv")
+
+
+def log_universe_snapshot(tickers) -> None:
+    """
+    Point-in-time universe record -- 2026-09-11, real gap found reviewing
+    this suite's backtest methodology against hedge-fund-quant practice:
+    every backtest this session ran TODAY's tradeable coin list against
+    historical prices, silently assuming every coin existed/was tradeable
+    the whole lookback window. Confirmed live it wasn't true for at least
+    5 of 75 currently-scanned assets (CASHCAT 62d real history, GRAM 71d,
+    CHIP 142d, SKR 232d, LIT 263d) -- and there's no way to see, from
+    today's data alone, what was tradeable but has since been DELISTED
+    (pure survivorship bias, invisible from the current universe by
+    construction).
+
+    Can't be fixed retroactively -- Hyperliquid exposes no historical
+    "what was listed on date X" API, and this suite never logged it
+    before now. What this DOES do: start recording the real, point-in-
+    time universe from today forward, so every FUTURE backtest has
+    genuine historical universe membership to filter against instead of
+    implicitly assuming today's list always existed.
+
+    Append-only. Only writes a new row when the ticker SET actually
+    changed since the last logged snapshot -- called every live cycle
+    (every few minutes) but the real universe only changes rarely (a new
+    listing, a delisting), so this stays cheap instead of rewriting the
+    file every cycle for no reason. A corrupt/unreadable existing log
+    never blocks live trading -- worst case it just re-logs fresh.
+    """
+    tickers = sorted(set(tickers))
+    last_set = None
+    if os.path.exists(UNIVERSE_SNAPSHOT_LOG_PATH):
+        try:
+            existing = pd.read_csv(UNIVERSE_SNAPSHOT_LOG_PATH)
+            if not existing.empty:
+                last_set = sorted(str(existing["tickers"].iloc[-1]).split(","))
+        except Exception:
+            pass
+    if last_set == tickers:
+        return
+
+    row = pd.DataFrame([{
+        "timestamp": datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
+        "n_tickers": len(tickers),
+        "tickers": ",".join(tickers),
+    }])
+    header = not os.path.exists(UNIVERSE_SNAPSHOT_LOG_PATH)
+    try:
+        row.to_csv(UNIVERSE_SNAPSHOT_LOG_PATH, mode="a", header=header, index=False)
+    except Exception as e:
+        print(f"  [universe snapshot] log write failed (non-fatal): {e}")
 
 
 def get_top_universe(n_gainers: int = N_GAINERS, n_volume: int = N_VOLUME,
@@ -616,7 +717,15 @@ def fetch_intraday_full_history(symbol: str, interval: str = "1h", use_cache: bo
 
     try:
         ex = _get_exchange()
-        since = int((pd.Timestamp.now().timestamp() - since_days_ago * 86400) * 1000)
+        # time.time(), not pd.Timestamp.now().timestamp() -- see
+        # _cache_valid's comment above for why the latter is off from a
+        # real epoch. This `since` is sent straight to the exchange API as
+        # a real UTC epoch-ms cursor, so the same bug here would start
+        # pagination from the wrong point in wall-clock time (self-
+        # correcting in practice since this walks forward regardless, but
+        # wrong regardless, and directly comparable to `last_ts` which
+        # DOES come from the exchange as a true epoch).
+        since = int((time.time() - since_days_ago * 86400) * 1000)
         records = []
         for _ in range(max_calls):
             batch = _fetch_with_retry(ex.fetch_ohlcv, symbol, timeframe=interval, since=since, limit=1000)
@@ -735,7 +844,9 @@ def fetch_funding_history(symbol: str, days: int = None, use_cache: bool = True)
 
     try:
         ex = _get_exchange()
-        since = int((pd.Timestamp.now().timestamp() - days * 86400) * 1000)
+        # time.time(), not pd.Timestamp.now().timestamp() -- same real-epoch
+        # fix as fetch_intraday_full_history's `since` above.
+        since = int((time.time() - days * 86400) * 1000)
         records = []
         for _ in range(FUNDING_MAX_CALLS):
             batch = None

@@ -322,7 +322,7 @@ def run_replay(tickers, label, capital, min_history, max_risk_pct, max_leverage,
     pd.DataFrame(all_trade_rows).to_csv(os.path.join(out_dir, "trade_log.csv"), index=False)
     pd.DataFrame(summary_rows).to_csv(os.path.join(out_dir, "summary.csv"), index=False)
     manifest = {
-        "label": label, "timestamp": datetime.now().isoformat(), "git_sha": _git_sha(),
+        "label": label, "timestamp": datetime.now().isoformat(), "git_sha": _git_sha(),  # naive-ok: human-readable run-manifest label only, never compared programmatically
         "tickers": list(assets.keys()), "capital": capital, "min_history": min_history,
         "max_risk_pct": max_risk_pct, "max_leverage": max_leverage,
         "max_position_pct": max_position_pct, "horizon_days": horizon_days,
@@ -409,7 +409,7 @@ def main():
         diff_labels(*args.diff)
         return
 
-    label = args.label or datetime.now().strftime("%Y%m%d_%H%M%S")
+    label = args.label or datetime.now().strftime("%Y%m%d_%H%M%S")  # naive-ok: human-readable folder-name label only
     run_replay(args.tickers, label, args.capital, args.min_history, args.max_risk_pct,
                args.max_leverage, args.max_position_pct, args.horizon_days, args.refit_days,
                args.lookback_days, args.commission, args.slippage, quiet=args.quiet)

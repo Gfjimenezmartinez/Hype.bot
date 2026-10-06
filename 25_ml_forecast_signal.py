@@ -37,6 +37,7 @@ warnings.filterwarnings("ignore")
 
 from sklearn.model_selection import TimeSeriesSplit
 
+import clock
 from data_loader import (load_all_assets, LOOKBACK_DAYS, format_price,
                           fetch_intraday, fetch_funding_history, attach_funding, CACHE_DIR,
                           get_or_refresh_cache, load_json_cache)
@@ -536,7 +537,9 @@ def is_ml_timeframe_cached(symbol: str, ttl_hours: float = TIMEFRAME_CACHE_TTL_H
         entry = cache.get(symbol)
         if not entry:
             return False
-        return (pd.Timestamp.now().timestamp() - entry.get("ts", 0)) / 3600 < ttl_hours
+        # 2026-09-16: was pd.Timestamp.now().timestamp() -- same bug data_loader.py's
+        # own cache already had fixed. See clock.py's own docstring.
+        return (clock.utc_now_epoch() - entry.get("ts", 0)) / 3600 < ttl_hours
     except Exception:
         return False
 

@@ -86,35 +86,87 @@ INITIAL_STOP_PCT = 0.30      # wide initial stop (before trailing kicks in) --
                                 # regardless of how wide this is.
 TRAILING_STOP_PCT = 0.20     # once trailing, never give back more than this much
                                 # from the peak. Never ratchets down.
-TRAILING_GRACE_HOURS = 48    # (2026-09-11) trailing stop doesn't start ratcheting
-                                # until this long after entry -- only the wide
-                                # INITIAL_STOP_PCT applies during the grace window.
+TRAILING_GRACE_HOURS = 24    # was 48 -- halved 2026-09-17, explicit user request
+                                # ("48h is too long crypto moves fast") after watching
+                                # PONS and USELESS both reach a real double-digit
+                                # return-on-margin (+9.45%, +15.00%) and give it all
+                                # back to a loss in real time, with nothing able to
+                                # react during the grace window. Trailing stop doesn't
+                                # start ratcheting until this long after entry --
+                                # only the wide INITIAL_STOP_PCT applies during the
+                                # grace window.
+                                #
                                 # Real-history replay (PONS, USELESS, CASHCAT, GRAM --
-                                # see chat this was added in) showed the un-graced
-                                # 20% trail exits on day ONE's first normal pullback
-                                # even for a genuine multi-day runner: PONS peaked
-                                # +39.5% intraday, got trailing-stopped 16h after
-                                # entry for +11.6%, then ran to +205% (real ATH
+                                # see chat this was added in, 2026-09-11) showed the
+                                # un-graced 20% trail exits on day ONE's first normal
+                                # pullback even for a genuine multi-day runner: PONS
+                                # peaked +39.5% intraday, got trailing-stopped 16h
+                                # after entry for +11.6%, then ran to +205% (real ATH
                                 # $0.9865) over the following 4 days it never got to
-                                # participate in. A 48h grace turns that specific
-                                # trade into +142.5% instead. Tradeoff, not a free
-                                # lunch: it does NOT change the worst case (still
-                                # capped at INITIAL_STOP_PCT = -$7.50 on the flat $25
-                                # bet, exactly as before) -- it moves bad listings
-                                # (CASHCAT, USELESS) CLOSER to that same cap instead
-                                # of exiting early around -11%, since there's no
-                                # tightening stop to catch a decline during the
-                                # window. Net across all 4 real listings replayed:
-                                # -$5.50 (no grace) vs +$17.55 (48h grace) -- n=4,
-                                # small sample, but the mechanism (bounded floor,
-                                # unclipped ceiling) matches this feature's own
-                                # "bounded, asymmetric gamble" design intent better
-                                # than exiting winners early ever did.
+                                # participate in. 24h keeps that specific real win
+                                # intact (16h < 24h) while halving the uncushioned-
+                                # downside window a bad listing (CASHCAT, USELESS)
+                                # rides before the trail can start protecting against
+                                # a decline. Only "no grace" vs "48h" was ever
+                                # backtested (see the original comment this replaced)
+                                # -- 24h was NOT independently validated against the
+                                # same 4-listing replay, it's the midpoint chosen to
+                                # directly address "too long" while not undercutting
+                                # the one real, confirmed win case. Revisit if a
+                                # cleaner replay across more listings becomes
+                                # available. Tradeoff, not a free lunch: does NOT
+                                # change the worst case (still capped at
+                                # INITIAL_STOP_PCT = -$7.50 on the flat $25 bet,
+                                # exactly as before) -- it moves bad listings CLOSER
+                                # to that same cap instead of exiting early, since
+                                # there's no tightening stop to catch a decline
+                                # during the window, just a shorter one now.
+PARTIAL_TP_ROE_PCT = 0.12    # (2026-09-17, explicit user request after watching PONS
+                                # and USELESS both reach a real double-digit return-on-
+                                # margin and give it all back during the grace window,
+                                # with nothing able to react -- "let's add a tp"). Sells
+                                # HALF the position once unrealized ROE (pnl/margin_used,
+                                # leverage-agnostic -- correct regardless of whatever
+                                # ambient leverage this symbol happens to be running at,
+                                # see get_max_leverage()'s own comment on this script
+                                # never calling set_leverage) crosses this once; the
+                                # other half keeps riding the EXACT SAME trailing-stop/
+                                # grace-period logic untouched, uncapped -- this banks
+                                # real profit on the common "pump and fade" case (this
+                                # session's own PONS/USELESS) without capping the rare
+                                # big-runner case (the historical PONS +205% incident
+                                # TRAILING_GRACE_HOURS above was built around).
+                                #
+                                # 12%, not 15% (the first number floated): re-simulated
+                                # against real 5m price data for THIS session's own PONS
+                                # and USELESS since their actual entries -- both peaked
+                                # in a tight 12.9%-13.4% ROE band, so 15% would have
+                                # fired on NEITHER (0 benefit vs the no-partial-TP
+                                # baseline), while 12% fired on BOTH: PONS's running
+                                # total went from +$0.49 to +$1.45, USELESS's from
+                                # -$1.77 to +$0.19 (flips it positive). 10% also fires on
+                                # both but at a worse price than 12% in both cases (any
+                                # threshold below the real peak that still hits works;
+                                # closer to the peak is strictly better for the half
+                                # that gets sold) -- 12% sits just under both real peaks
+                                # with a small margin, not right at the edge.
+                                # NOT independently validated beyond these 2 real,
+                                # still-open, not-yet-fully-resolved trades -- revisit
+                                # with a larger sample once more listings have closed.
 ENTRY_CHASE_TOLERANCE = 0.02  # willing to pay up to this much more than the last
                                 # observed price to actually fill -- a fast-moving new
                                 # listing can run away from a plain at-the-touch limit
                                 # order (same "don't chase an unbounded price, but do
                                 # allow some tolerance" logic 30_live_executor.py uses).
+MAX_SPREAD_PCT = 0.03        # 3% -- Freqtrade's "SpreadFilter" ported 2026-09-11, wider than
+                                # 30_live_executor.py's own 0.5% cap since brand-new listings
+                                # NORMALLY carry a wider spread than an established coin in their
+                                # first hours -- this isn't meant to reject every young listing,
+                                # only the genuinely broken/no-liquidity-yet ones (a real gap this
+                                # wide means a market or limit chase-fill would land far worse than
+                                # last_price suggests, on a strategy with no volume/momentum gate
+                                # left to catch that a different way -- see this file's own
+                                # docstring on why the observation window was removed).
 STALE_ENTRY_MINUTES = 15     # cancel a chase-limit entry that never filled after this
                                 # long (2026-07-28 fix) -- without this, an order that
                                 # never gets touched rests on the exchange forever,
@@ -132,7 +184,8 @@ KNOWN_LISTINGS_PATH = os.path.join(dl.CACHE_DIR, "known_hyperliquid_listings.jso
 LOG_PATH = os.path.join(SUITE_DIR, "new_listing_bets_log.csv")   # Scout's own log (default profile); overridden per-profile -- see main()
 LOG_COLS = ["symbol", "coin", "detected_at", "status", "entry_at", "entry_price",
             "size", "sl_oid", "peak_price", "current_stop_px", "detail",
-            "closed", "exit_price", "realized_pnl", "exit_time"]
+            "closed", "exit_price", "realized_pnl", "exit_time",
+            "partial_tp_done", "partial_tp_pnl"]
 
 # Delisting tracking (2026-07-23) -- a symbol disappearing from Hyperliquid's
 # own active market list, via the SAME known-listings snapshot this file
@@ -344,7 +397,23 @@ def get_live_price(symbol: str):
 def _bucket_used_usd(log_df: pd.DataFrame) -> float:
     if log_df.empty:
         return 0.0
-    open_mask = (log_df["status"] == "OPEN") & (~log_df.get("closed", pd.Series(dtype=bool)).fillna(False))
+    # BUG FIXED 2026-09-14 (found writing a test for this, before it was ever
+    # exercised live): the fallback default here used to be pd.Series(dtype=
+    # bool) -- an EMPTY series that does NOT align with log_df's own index.
+    # (a & <empty series>) evaluates to all-False regardless of `a`'s real
+    # values, so if "closed" were ever actually missing from the log, this
+    # would silently report the bucket as fully empty ($0 used) even with
+    # real open bets -- removing the bucket cap's protection entirely rather
+    # than erring conservatively. Currently dormant in practice (the real
+    # log's own LOG_COLS already includes "closed", so the fallback rarely
+    # fires), but wrong regardless, and the failure mode if it ever does
+    # fire is "silently allow unlimited new bets," not a loud error. A
+    # same-length, index-aligned Series of False (index=log_df.index) is
+    # what "no column at all" should actually default to: treat every row
+    # as not-yet-closed, the conservative direction for a bucket-cap check.
+    closed_col = (log_df["closed"] if "closed" in log_df.columns
+                 else pd.Series(False, index=log_df.index))
+    open_mask = (log_df["status"] == "OPEN") & (~closed_col.fillna(False))
     open_rows = log_df[open_mask]
     if open_rows.empty:
         return 0.0
@@ -361,7 +430,18 @@ def reconcile_open_bets(broker, args):
 
     for col in ("closed", "exit_price", "realized_pnl", "exit_time"):
         if col not in log_df.columns:
-            log_df[col] = np.nan
+            # exit_time holds an isoformat STRING once a close is recorded
+            # below -- np.nan here would default it to float64, and pandas
+            # now warns (future error) on assigning a string into a float64
+            # column. object dtype accepts both the initial NaN and the
+            # eventual string with no coercion.
+            log_df[col] = pd.Series(np.nan, index=log_df.index, dtype=object if col == "exit_time" else float)
+    # Also cast an ALREADY-existing exit_time column (e.g. read back from
+    # CSV with every row still blank -- pandas infers float64 for an
+    # all-NaN column) to object for the same reason as the freshly-created
+    # case just above.
+    if log_df["exit_time"].dtype != object:
+        log_df["exit_time"] = log_df["exit_time"].astype(object)
     log_df["closed"] = log_df.get("closed", False)
     log_df["closed"] = log_df["closed"].fillna(False).astype(bool)
 
@@ -432,6 +512,64 @@ def reconcile_open_bets(broker, args):
                 if float(row.get("peak_price", 0) or 0) <= float(row["entry_price"]):
                     log_df.loc[idx, "peak_price"] = real_entry_px
                 row = log_df.loc[idx]   # refreshed view for the trailing-stop check below
+
+        # Partial take-profit (2026-09-17, see PARTIAL_TP_ROE_PCT's own
+        # comment) -- checked BEFORE the trailing-stop section below, using
+        # real margin_used/unrealized_pnl from the exchange (leverage-
+        # agnostic ROE = pnl/margin_used, same pattern 30_live_executor.py's
+        # own profit ratchet uses) rather than assuming any particular
+        # leverage, since this script never calls set_leverage(). Fires AT
+        # MOST once per position (partial_tp_done latches) -- halves the
+        # CURRENT size, replaces the resting stop with one sized for the
+        # remaining half so it's never left protecting a size that no
+        # longer exists, and leaves peak_price/current_stop_px/the grace
+        # period entirely alone -- the remaining half rides the exact same
+        # trailing-stop logic as before, just smaller.
+        pos = open_positions[coin]
+        margin_used = float(pos.get("margin_used", 0) or 0)
+        if margin_used > 0 and not bool(row.get("partial_tp_done")):
+            roe = float(pos["unrealized_pnl"]) / margin_used
+            if roe >= PARTIAL_TP_ROE_PCT:
+                full_sz = abs(float(pos["szi"]))
+                half_sz = broker.round_size(coin, full_sz / 2)
+                if half_sz <= 0:
+                    pass   # too small to split -- leave whole, let the trailing stop handle it
+                elif not args.live:
+                    print(f"  [DRY RUN] {row['symbol']}: partial TP would sell {half_sz} "
+                          f"(ROE {roe:+.1%} >= {PARTIAL_TP_ROE_PCT:.0%}) -- no order sent.")
+                else:
+                    try:
+                        since_ms = int(datetime.now(timezone.utc).timestamp() * 1000) - 2000
+                        broker.market_close(coin, sz=half_sz)
+                        remaining_sz = round(full_sz - half_sz, 10)
+                        current_stop = float(row.get("current_stop_px", 0) or 0)
+                        if remaining_sz > 0 and current_stop > 0:
+                            try:
+                                broker.stop_loss(coin, False, remaining_sz, current_stop)
+                                if pd.notna(row.get("sl_oid")):
+                                    try:
+                                        broker.cancel_order(coin, int(row["sl_oid"]))
+                                    except Exception:
+                                        pass   # harmless if already gone
+                            except Exception as e:
+                                print(f"  {row['symbol']}: partial TP filled but re-sizing the "
+                                      f"resting stop FAILED: {e} -- old stop still covers the "
+                                      f"original full size (over-protective, not under-), will "
+                                      f"retry the resize next cycle.")
+                        try:
+                            fills = broker.get_fills_since(coin, since_ms)
+                            partial_pnl = sum(float(f["closedPnl"]) for f in fills if "Close" in f.get("dir", ""))
+                        except Exception:
+                            partial_pnl = None
+                        log_df.loc[idx, "size"] = remaining_sz
+                        log_df.loc[idx, "partial_tp_done"] = True
+                        log_df.loc[idx, "partial_tp_pnl"] = partial_pnl
+                        row = log_df.loc[idx]
+                        pnl_str = f"${partial_pnl:+,.2f}" if partial_pnl is not None else "unknown (fills lookup failed)"
+                        print(f"  {row['symbol']}: partial TP -- sold {half_sz} at ROE {roe:+.1%} "
+                              f"(realized {pnl_str}), {remaining_sz} remaining on the trailing stop.")
+                    except Exception as e:
+                        print(f"  {row['symbol']}: partial TP FAILED: {e} -- position unchanged, retrying next cycle.")
 
         # Check for a new peak and ratchet the trailing stop up. Uses the
         # cheap ~90s-cached ticker snapshot (data_loader.get_all_tickers),
@@ -521,9 +659,19 @@ def try_enter(broker, symbol, last_price, args, log_df):
     # for other, genuinely new listings. One open or already-pending bet
     # per symbol at a time.
     if not log_df.empty:
+        # BUG FIXED 2026-09-14 (found writing a test for this): log_df.get(
+        # "closed", False) returns a bare scalar False when the column is
+        # missing, not a Series -- and bool has no .fillna(), so this raised
+        # AttributeError outright (not a silent wrong-answer like
+        # _bucket_used_usd's identical-shaped bug above) the moment a
+        # non-empty log without a "closed" column hit a DRY_RUN row. Same
+        # fix as that one: an index-aligned Series of False is the correct
+        # "no column at all" default for "not yet closed".
+        closed_col = (log_df["closed"] if "closed" in log_df.columns
+                     else pd.Series(False, index=log_df.index))
         existing = log_df[(log_df["symbol"] == symbol) &
                            (log_df["status"].isin(["OPEN", "WATCHING"]) |
-                            ((log_df["status"] == "DRY_RUN") & (~log_df.get("closed", False).fillna(False))))]
+                            ((log_df["status"] == "DRY_RUN") & (~closed_col.fillna(False))))]
         if not existing.empty:
             return {**base_row, "status": "SKIPPED_ALREADY_BET",
                     "detail": f"already has a {existing.iloc[-1]['status']} bet logged, not re-entering"}
@@ -534,6 +682,25 @@ def try_enter(broker, symbol, last_price, args, log_df):
               f"${BUCKET_CAP_USD:,.2f} cap) -- skipping.")
         return {**base_row, "status": "SKIPPED_BUCKET_FULL",
                 "detail": f"bucket ${bucket_used:,.2f} would exceed ${BUCKET_CAP_USD:,.0f} cap"}
+
+    # SpreadFilter (2026-09-11, ported from Freqtrade) -- Scout had ZERO
+    # order-book awareness before this: get_live_price() only ever reads
+    # the last-trade ticker, never bid/ask. A brand-new listing with no
+    # real liquidity yet can show a "last price" from a single stale/thin
+    # trade while the actual tradeable spread is enormous -- the chase
+    # limit above would fill far worse than last_price implies, or not at
+    # all. MAX_SPREAD_PCT=3% here (vs 30_live_executor.py's 0.5%) since a
+    # NORMAL young listing legitimately has a wider spread than an
+    # established coin; this only rejects the genuinely-no-liquidity-yet
+    # case.
+    best_bid, best_ask = broker.get_best_bid_ask(coin)
+    if best_bid and best_ask and best_bid > 0:
+        spread_pct = (best_ask - best_bid) / best_bid
+        if spread_pct > MAX_SPREAD_PCT:
+            print(f"  {symbol} ({coin}): spread {spread_pct:.1%} exceeds {MAX_SPREAD_PCT:.0%} cap "
+                  f"(bid ${best_bid:,.6g} / ask ${best_ask:,.6g}) -- no real liquidity yet, waiting.")
+            return {**base_row, "status": "WATCHING",
+                    "detail": f"spread {spread_pct:.1%} exceeds {MAX_SPREAD_PCT:.0%} cap, no liquidity yet"}
 
     sz = broker.round_size(coin, BET_SIZE_USD / last_price)
     if sz <= 0:
@@ -578,7 +745,7 @@ def try_enter(broker, symbol, last_price, args, log_df):
 def run_once(broker, args):
     print("=" * 70)
     print(f"  SCOUT — NEW LISTING SNIPER  [{'LIVE' if args.live else 'DRY_RUN'}]  profile={args.profile}")
-    print(f"  {datetime.now():%Y-%m-%d %H:%M}")
+    print(f"  {datetime.now():%Y-%m-%d %H:%M}")  # naive-ok: cosmetic console header only
     print(f"  Bucket: ${BET_SIZE_USD:,.0f}/bet, ${BUCKET_CAP_USD:,.0f} total cap")
     print("=" * 70)
 

@@ -33,13 +33,40 @@ log = load_live_orders(profile)
 if log.empty:
     st.caption("No orders logged yet.")
 else:
-    c1, c2, c3 = st.columns(3)
+    # News strategy highlight (2026-09-14, added the same day --enable-news
+    # went live-wired) -- whale_actor/headline_title are real columns on
+    # every news row but easy to miss buried among the other ~40 columns
+    # meanrevert/momentum rows carry instead (swing_score, structure_level,
+    # etc., all blank for news). This is a genuinely new, still-unbacktested
+    # live-money surface (see 30_live_executor.py's own NEWS_* comment) --
+    # worth a dedicated, legible glance before it gets lost in the general
+    # table below, not a replacement for that table.
+    news_rows = log[log.get("strategy", "") == "news"] if "strategy" in log.columns else log.iloc[0:0]
+    if len(news_rows):
+        st.warning(f"📰 {len(news_rows)} news-strategy row(s) on this profile -- unbacktested signal, "
+                   f"live-wired 2026-09-14. Worth watching closely.")
+        with st.expander(f"News strategy trades ({len(news_rows)})", expanded=True):
+            news_cols = [c for c in ["timestamp", "ticker", "direction", "status", "conviction",
+                                     "whale_actor", "headline_title", "entry_price", "sl1", "tp1",
+                                     "closed", "exit_price", "realized_pnl", "detail"]
+                        if c in news_rows.columns]
+            st.dataframe(news_rows[news_cols].sort_values("timestamp", ascending=False),
+                        width="stretch", hide_index=True,
+                        column_config={"headline_title": st.column_config.TextColumn(width="large"),
+                                       "detail": st.column_config.TextColumn(width="medium")})
+        st.divider()
+
+    c1, c2, c3, c4 = st.columns(4)
     modes = sorted(log["mode"].dropna().unique())
     mode_sel = c1.multiselect("Mode", modes, default=modes)
-    ticker_sel = c2.multiselect("Ticker", sorted(log["ticker"].dropna().unique()))
-    status_sel = c3.multiselect("Status", sorted(log["status"].dropna().unique()))
+    strategies = sorted(log["strategy"].dropna().unique()) if "strategy" in log.columns else []
+    strategy_sel = c2.multiselect("Strategy", strategies)
+    ticker_sel = c3.multiselect("Ticker", sorted(log["ticker"].dropna().unique()))
+    status_sel = c4.multiselect("Status", sorted(log["status"].dropna().unique()))
 
     view = log[log["mode"].isin(mode_sel)] if mode_sel else log
+    if strategy_sel:
+        view = view[view["strategy"].isin(strategy_sel)]
     if ticker_sel:
         view = view[view["ticker"].isin(ticker_sel)]
     if status_sel:

@@ -54,6 +54,71 @@ DEFAULT_N_RESAMPLES = 2000    # Jesse's docs say "at least 1000" -- doubled sinc
 EXTREME_PERCENTILE = 5.0      # top/bottom 5% -- same threshold Jesse's docs use for "warning sign"
 
 
+def walk_forward_windows(n_bars: int, n_splits: int = 4, min_train_frac: float = 0.4):
+    """
+    Yields (train_slice, test_slice) index-slice pairs for expanding-
+    window walk-forward validation -- 2026-09-11, standing utility. Every
+    backtest this session (pairs, 13:00 UTC fade, cascade-continuation)
+    used a single train/test split at best -- one sample of "did this
+    work in one regime." A real quant desk insists on multiple
+    SEQUENTIAL out-of-sample windows before trusting an edge: a strategy
+    that only worked in one stretch of the data is much weaker evidence
+    than one that held up across several independent stretches.
+
+    Expanding-window: split 1 trains on the first `min_train_frac` of the
+    data and tests on the next chunk; split 2 trains on everything up
+    through the end of split 1's test period and tests on the NEXT
+    chunk; and so on. Every test window is strictly AFTER everything
+    used to train it -- no overlap, no lookahead, ever.
+
+    n_bars: total rows in the full dataset, assumed chronological.
+    n_splits: how many sequential test windows to produce.
+    min_train_frac: the first split's train set is at least this
+    fraction of n_bars, so early windows aren't trained on almost nothing.
+    """
+    test_size = int(n_bars * (1 - min_train_frac) / n_splits)
+    if test_size < 1:
+        raise ValueError(f"Not enough bars ({n_bars}) for {n_splits} splits at min_train_frac={min_train_frac}")
+    train_end = int(n_bars * min_train_frac)
+    for _ in range(n_splits):
+        test_start = train_end
+        test_end = min(test_start + test_size, n_bars)
+        if test_start >= n_bars:
+            break
+        yield (slice(0, test_start), slice(test_start, test_end))
+        train_end = test_end
+
+
+def report_walk_forward(window_pnls: list, labels: list = None) -> dict:
+    """
+    Prints a per-window P&L summary from walk_forward_windows() (one
+    list of realized pnls per OUT-OF-SAMPLE test window), then runs the
+    normal bootstrap significance check against every window's trades
+    POOLED together -- valid because every trade in every window is
+    genuinely out-of-sample relative to what trained it, so pooling them
+    doesn't reintroduce any lookahead, it just gives one combined,
+    larger-sample significance read across every regime tested instead
+    of per-window samples usually too small to say much alone.
+    """
+    labels = labels or [f"window {i+1}" for i in range(len(window_pnls))]
+    print(f"\n=== Walk-forward: {len(window_pnls)} sequential out-of-sample windows ===")
+    n_positive_windows = 0
+    for label, pnls in zip(labels, window_pnls):
+        pnls = np.asarray(pnls, dtype=float)
+        if len(pnls) == 0:
+            print(f"  {label}: no trades")
+            continue
+        total = float(pnls.sum())
+        n_positive_windows += total > 0
+        print(f"  {label}: n={len(pnls)}  total_pnl={total:+.4f}  win_rate={(pnls>0).mean():.1%}")
+    print(f"  {n_positive_windows} of {len([w for w in window_pnls if len(w)])} windows were net positive "
+          f"-- a real edge should win in MOST windows, not just the aggregate.")
+
+    pooled = np.concatenate([np.asarray(w, dtype=float) for w in window_pnls if len(w)])
+    print(f"\n  Pooled across all out-of-sample windows (n={len(pooled)}):")
+    return report(pooled, label="pooled walk-forward out-of-sample trades")
+
+
 def _max_drawdown(pnls: np.ndarray) -> float:
     equity = np.cumsum(pnls)
     peak = np.maximum.accumulate(equity)
@@ -176,6 +241,48 @@ def bootstrap_edge_significance(pnls, n_resamples: int = DEFAULT_N_RESAMPLES, se
                        f"CONFIDENT this is a real negative edge (${real_total:+,.2f}, n={n}), not bad luck.")
     return {"n_trades": n, "real_total_pnl": real_total, "pct_resamples_losing": pct_losing,
             "ci_low_90": float(ci_low), "ci_high_90": float(ci_high), "verdict": verdict}
+
+
+def multiple_testing_correction(pvalues, labels=None, alpha: float = 0.05, method: str = "fdr_bh") -> "pd.DataFrame":
+    """
+    Benjamini-Hochberg FDR correction -- a standing utility, not a one-off
+    fix. Real incident this formalizes (2026-09-11): a cointegration pairs
+    scan tested 2,556 pairs at a raw p<0.05 threshold and found 308
+    "significant" pairs -- but testing that many things at once manufactures
+    false positives by construction (expected ~128 by chance alone from
+    pure noise). After this exact correction, only 13 survived. That fix
+    was applied ad hoc, after the fact, because it happened to look
+    suspicious. Any future script that tests many hypotheses at once
+    (a pairs scan, an hour-of-day seasonality scan, a parameter sweep)
+    should call this on the FULL set of p-values BEFORE reporting which
+    ones "worked" -- not just the ones that already cleared a raw
+    threshold, which is meaningless without this.
+
+    pvalues: every p-value from the FULL set of tests run (not just the
+    ones that already passed some threshold -- the correction needs the
+    total number of tests to be honest).
+    labels: optional parallel list/array naming each test (e.g. "BTC/ETH"),
+    included in the returned frame if given.
+
+    Returns a DataFrame sorted by q_value with columns [label?, p_value,
+    q_value, survives_correction]. Prints a one-line summary contrasting
+    raw-threshold hits vs corrected survivors so the gap is never silently
+    lost.
+    """
+    from statsmodels.stats.multitest import multipletests
+    pvalues = np.asarray(pvalues, dtype=float)
+    reject, qvalues, _, _ = multipletests(pvalues, alpha=alpha, method=method)
+    n_raw = int((pvalues < alpha).sum())
+    n_survive = int(reject.sum())
+    result = pd.DataFrame({"p_value": pvalues, "q_value": qvalues, "survives_correction": reject})
+    if labels is not None:
+        result.insert(0, "label", list(labels))
+    result = result.sort_values("q_value").reset_index(drop=True)
+    print(f"  {n_survive} of {len(pvalues)} tests survive {method} correction at alpha={alpha} "
+          f"(vs {n_raw} that passed the raw, UNCORRECTED p<{alpha} threshold -- "
+          f"the other {n_raw - n_survive} of those were most likely false positives from "
+          f"testing this many things at once, not real effects).")
+    return result
 
 
 def report(pnls, label: str = "trades"):

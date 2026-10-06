@@ -4,8 +4,11 @@ Read-only Streamlit app. It never places, cancels, or resizes an order — it
 only *reads* your Hyperliquid account (`get_equity`, `get_open_positions`,
 `get_open_orders`, `get_fills_since`) and the CSV logs the bots already
 write. Safe to run at any time alongside the live bots (`30_live_executor.py`,
-`48_momentum_executor.py`, `54_scalp_trader.py`) — it never competes for a
-write lock on their log files.
+`new_listing_sniper.py`) — it never competes for a write lock on their log
+files. (2026-09-14: `48_momentum_executor.py` and `54_scalp_trader.py` were
+both retired — neither ever traded on a real, funded wallet; their logic
+either lives in `30_live_executor.py` now [`--enable-momentum`] or was
+removed outright [scalp].)
 
 ## Launch
 
@@ -34,9 +37,8 @@ python -m streamlit run dashboard/app.py --server.port 8502
 Every page except **Scout** has a **Profile** radio in the sidebar:
 `Main` / `Aggressive` / `Conservative` / `Testnet`. This selects which
 wallet/config/log file the page reads — it's the same `--profile` flag you
-pass to `30_live_executor.py` / `48_momentum_executor.py` /
-`54_scalp_trader.py` on the command line. The choice persists as you
-navigate between pages (Streamlit session state), so pick it once.
+pass to `30_live_executor.py` on the command line. The choice persists as
+you navigate between pages (Streamlit session state), so pick it once.
 
 If a page shows "No `config.X.json` found" or "showing paper/signal data
 only," that profile's config file doesn't exist yet — copy the matching
@@ -81,10 +83,13 @@ from the process's working directory, not per-script.
 
 ### 2. Blotter
 Every row `30_live_executor.py` has ever logged for the selected profile —
-dry-run and live, meanrevert and momentum. Filterable by mode/ticker/status.
-Rows with status `UNPROTECTED` / `ERROR` / `TP_FAILED` are surfaced up top
-automatically — these are the ones worth checking against Hyperliquid
-directly.
+dry-run and live, meanrevert/momentum/news. Filterable by mode/strategy/
+ticker/status. Rows with status `UNPROTECTED` / `ERROR` / `TP_FAILED` are
+surfaced up top automatically — these are the ones worth checking against
+Hyperliquid directly. Any news-strategy rows get their own highlighted,
+legible view above the filters too (2026-09-14, added the day
+`--enable-news` went live-wired) — whale actor/headline text, otherwise
+buried among the ~40 other columns meanrevert/momentum rows carry instead.
 
 ### 3. Today's Plan
 Button-triggered (not auto-run — it's the one expensive page, a fresh
@@ -108,17 +113,6 @@ need to see *which stage* produced it.
 gets its own page and its own broker connection instead of using the
 sidebar profile picker. Shows bucket usage vs. cap, open bets, realized P&L,
 and the full bet log.
-
-### 6. Scalp
-`54_scalp_trader.py`'s own log (`{profile}_scalp_orders_log.csv`). Unlike
-Scout, the scalp bot runs against the **same** four wallets as the
-systematic bot (confirmed during the 2026-07-30 coexistence bug fix — e.g.
-`main`'s scalp trades and `main`'s systematic trades share one account),
-so this page uses the same sidebar profile picker as Blotter. Shows bucket
-usage vs. the $20/scalp, $100 total cap, open scalp count, closed win rate
-and realized P&L, and flags any `TP_FAILED`/`ERROR` rows needing attention.
-Cross-check against Blotter on the same profile if a position's ownership
-(scalp vs. systematic) is ever unclear.
 
 ## Notes
 

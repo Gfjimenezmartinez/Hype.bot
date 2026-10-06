@@ -40,7 +40,7 @@ Usage:
 
     python dead_mans_switch.py --profile testnet --arm-minutes 30
         # same, against the Hyperliquid Testnet account
-        # (--profile also accepts main/aggressive/conservative/scout/momentum/scalp
+        # (--profile also accepts main/aggressive/conservative/scout/fade/restart
         # -- one dead man's switch invocation only ever covers ONE wallet, so a
         # multi-wallet setup needs one scheduled task per profile)
 
@@ -80,8 +80,20 @@ def disarm(broker: HyperliquidBroker):
 def main():
     p = argparse.ArgumentParser(
         description="Hyperliquid Dead Man's Switch (cancel-only, standalone -- see module docstring)")
+    # BUG FIXED 2026-09-14 (found while auditing this suite's real-money
+    # utility scripts for stale profile references): this list still had
+    # "momentum" and "scalp" -- both retired this session (48_momentum_
+    # executor.py and 54_scalp_trader.py deleted, hyperliquid_broker.py's
+    # own _CONFIG_PATHS/_API_URLS no longer have those keys at all) -- and
+    # was MISSING "fade"/"restart", two real, currently-active wallets
+    # added this session that never got added here. Not a silent bug
+    # (HyperliquidBroker.__init__ already raises a clear ValueError for an
+    # unrecognized profile), but misleading either direction: offering two
+    # dead profiles as if they still worked, and hiding two live ones that
+    # actually need their own dead-man's-switch schedule. Sourced from
+    # hyperliquid_broker._API_URLS's own current key set, not retyped.
     p.add_argument("--profile",
-                    choices=["main", "aggressive", "conservative", "scout", "momentum", "scalp", "testnet"],
+                    choices=["main", "aggressive", "conservative", "scout", "fade", "restart", "testnet"],
                     default="main")
     p.add_argument("--arm-minutes", type=float, default=None, metavar="MINUTES",
                     help="Arm (or re-arm) the switch this many minutes out. Refuses "

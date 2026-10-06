@@ -33,6 +33,12 @@ live_executor = importlib.import_module("30_live_executor")
 @pytest.fixture
 def redirected_lock_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(live_executor, "ENTRY_LOCK_DIR", str(tmp_path / ".entry_locks"))
+    # 2026-09-29: _process_ticker/_process_momentum_ticker now also log book
+    # pressure every call -- redirect it so this test never writes into the
+    # real project's book_pressure_log.csv.
+    monkeypatch.setattr(live_executor, "BOOK_PRESSURE_LOG_PATH", str(tmp_path / "book_pressure_log.csv"))
+    monkeypatch.setattr(live_executor, "ORDERBOOK_IMBALANCE_LOG_PATH", str(tmp_path / "ob_log.csv"))
+    monkeypatch.setattr(live_executor, "ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH", str(tmp_path / "ob_weighted_log.csv"))
     return tmp_path
 
 
@@ -88,6 +94,10 @@ class RaceBroker:
 
     def get_best_bid_ask(self, coin):
         return None, None
+
+    def get_book_pressure(self, coin):
+        return None   # 2026-09-29: _process_ticker/_process_momentum_ticker now call this
+                        # instead of get_best_bid_ask directly -- same "book fetch failed" fail-open
 
     def round_size(self, coin, shares):
         return round(shares, 4)

@@ -40,6 +40,7 @@ import pandas as pd
 import streamlit as st
 
 from _shared import select_profile, get_broker
+import clock
 
 macro_events = import_module("macro_events")
 news_feed = import_module("news_feed")
@@ -99,7 +100,11 @@ def render_headlines():
 @st.fragment(run_every=REFRESH_SECONDS)
 def render_dampener_strip(watchlist):
     st.subheader("Dampener status right now")
-    now = datetime.now()
+    # 2026-09-16: was datetime.now() -- naive LOCAL time -- passed DIRECTLY as
+    # get_event_risk()'s as_of override below, defeating that function's own
+    # already-fixed UTC default and reintroducing the exact bug it was fixed
+    # for (could show the wrong dampener status by ~7h on this machine).
+    now = clock.utc_now_naive()
     rows = []
     for ticker in watchlist:
         r = macro_events.get_event_risk(ticker, now)
@@ -116,7 +121,9 @@ def render_dampener_strip(watchlist):
 
 def render_calendar():
     st.subheader("Upcoming calendar")
-    today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+    # 2026-09-16: was datetime.now() -- naive LOCAL time -- could show/hide
+    # calendar events a day off near the UTC midnight boundary.
+    today = clock.utc_now_naive().replace(hour=0, minute=0, second=0, microsecond=0)
     rows = []
     for ev in macro_events.EVENT_CALENDAR:
         end = macro_events._parse(ev["end_date"] or ev["date"])

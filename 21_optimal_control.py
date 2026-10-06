@@ -38,6 +38,7 @@ from scipy import linalg
 import warnings
 warnings.filterwarnings("ignore")
 
+import clock
 from data_loader import load_all_assets, LOOKBACK_DAYS, format_price, CACHE_DIR, get_or_refresh_cache, load_json_cache
 
 try:
@@ -1311,7 +1312,9 @@ def is_best_controller_cached(ticker: str, ttl_hours: float = CONTROLLER_CACHE_T
         entry = cache.get(ticker)
         if not entry:
             return False
-        return (pd.Timestamp.now().timestamp() - entry.get("ts", 0)) / 3600 < ttl_hours
+        # 2026-09-16: was pd.Timestamp.now().timestamp() -- same bug data_loader.py's
+        # own cache already had fixed. See clock.py's own docstring.
+        return (clock.utc_now_epoch() - entry.get("ts", 0)) / 3600 < ttl_hours
     except Exception:
         return False
 

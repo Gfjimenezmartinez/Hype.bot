@@ -28,12 +28,28 @@ primary; KMeans was only ever an unvalidated fallback for a missing
 dependency), so the burden of proof is on KMeans to prove it's better
 for a given ticker, not the other way around.
 
-STANDALONE -- deliberately NOT imported by 15_regime_detection.py,
-17_trade_planner.py, or 30_live_executor.py. Nothing here changes what
-regime method the live bots use. Same philosophy as every other
-honestly-reported, not-wired-in comparison this session (Scripts 51,
-55, 56): produce the real per-ticker answer, let a human decide
-whether/how to wire it in.
+CORRECTION (2026-09-13, found stale while auditing this docstring against
+the actual code): this WAS wired in, on 2026-07-30 -- 15_regime_detection.
+detect_regime(df, ticker=...) reads this script's cache via its own
+_cached_regime_method(ticker) helper (READ-ONLY: it calls
+is_regime_method_cached()/load_json_cache() directly, never triggers a
+live recompute), and 17_trade_planner.py's real generate_plan() call
+(line ~846) already passes ticker through. So the live bots DO use this
+cache today, automatically, whenever a fresh entry exists -- this
+module's own claim of being untouched, and its main()'s matching
+"NOT wired into..." print below, were both wrong and left uncorrected
+for 45+ days.
+
+THE REAL GAP THIS SESSION FOUND INSTEAD: nothing in this repo ever
+refreshes that cache on a schedule -- it only updates when a human runs
+`python 57_regime_method_selector.py` by hand. Checked directly
+(2026-09-13): .cache/regime_method_selection.json's 49 entries were all
+~1100 hours (~46 days) old against a 7-day TTL, so is_regime_method_cached()
+had been returning False for EVERY ticker for over a month -- the live
+bots have silently been running HMM-only (the safe fallback) this whole
+time, not because HMM was re-confirmed best, but because the cache simply
+went stale and nothing noticed. The wiring works; the thing that's
+missing is a recurring trigger to keep the cache worth consulting.
 """
 
 import argparse
@@ -45,6 +61,7 @@ warnings.filterwarnings("ignore")
 import numpy as np
 from importlib import import_module as _im
 
+import clock
 import data_loader as dl
 from data_loader import CACHE_DIR, get_or_refresh_cache, load_json_cache
 
@@ -132,8 +149,9 @@ def is_regime_method_cached(ticker: str, ttl_hours: float = REGIME_METHOD_CACHE_
         entry = cache.get(ticker)
         if not entry:
             return False
-        import pandas as pd
-        return (pd.Timestamp.now().timestamp() - entry.get("ts", 0)) / 3600 < ttl_hours
+        # 2026-09-16: was pd.Timestamp.now().timestamp() -- same bug data_loader.py's
+        # own cache already had fixed. See clock.py's own docstring.
+        return (clock.utc_now_epoch() - entry.get("ts", 0)) / 3600 < ttl_hours
     except Exception:
         return False
 
@@ -191,10 +209,11 @@ def main():
     n_km = sum(1 for m in results.values() if m == "KMeans")
     print(f"\n  Final split: HMM={n_hmm}, KMeans={n_km}, out of {len(results)} ticker(s).")
     print(f"  Cached to {REGIME_METHOD_CACHE_PATH} (TTL {REGIME_METHOD_CACHE_TTL_HOURS/24:.0f} days).")
-    print("\n  NOT wired into 15_regime_detection.py/17_trade_planner.py/30_live_executor.py --")
-    print("  the live bots are completely unaffected by this cache. Wiring in (making")
-    print("  detect_regime() consult get_cached_regime_method() per ticker) is a separate,")
-    print("  explicit step for a human to decide on, not automatic.")
+    print("\n  This cache IS live: 15_regime_detection.detect_regime(df, ticker=...) reads it")
+    print("  automatically (read-only, never triggers a recompute itself) whenever an entry is")
+    print("  fresh. There is no automatic refresh, though -- run this script again before the")
+    print("  TTL lapses (weekly) to keep the live bots using current per-ticker choices instead")
+    print("  of silently falling back to HMM everywhere once every entry goes stale.")
     print("\nPer-ticker regime method selection complete.")
 
 

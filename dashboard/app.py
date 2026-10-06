@@ -363,8 +363,15 @@ def render():
             for coin, pos in positions.items():
                 latest = None
                 if not live_log.empty and "coin" in live_log.columns:
-                    match = live_log[(live_log["coin"] == coin)
-                                      & (~live_log.get("closed", pd.Series(dtype=bool)).fillna(False))]
+                    # Same index-alignment bug fixed in new_listing_sniper.py's
+                    # _bucket_used_usd() (2026-09-14) -- pd.Series(dtype=bool) as
+                    # a fallback default doesn't align with live_log's real
+                    # index, so (mask & <empty series>) silently evaluates to
+                    # all-False (never matches a real open row) instead of the
+                    # intended "treat as not closed" default.
+                    closed_col = (live_log["closed"] if "closed" in live_log.columns
+                                 else pd.Series(False, index=live_log.index))
+                    match = live_log[(live_log["coin"] == coin) & (~closed_col.fillna(False))]
                     if len(match):
                         latest = match.sort_values("timestamp").iloc[-1]
                 rows.append({

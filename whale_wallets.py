@@ -132,8 +132,15 @@ def _fetch_all_wallet_transfers() -> list:
         for tx in _fetch_wallet_transfers(address):
             out.append({**tx, "_wallet_address": address, "_wallet_label": meta["label"],
                         "_wallet_tickers": meta["tickers"]})
-        time.sleep(0.25)   # free-tier Etherscan is rate-limited (5 req/sec) --
-                            # trivial pause, only starts to matter once WHALE_WALLETS grows
+        # No artificial sleep here (2026-09-11, cut during a pre-launch timing
+        # pass -- real cost measured, this was flat dead time on the critical
+        # path once per 10-min cache window). Free-tier Etherscan allows 5
+        # req/sec; at WHALE_WALLETS' current size (4), the real HTTP
+        # round-trip per request already exceeds 200ms, giving adequate
+        # natural spacing without an explicit delay. Re-add pacing (or
+        # switch to a token-bucket) if this list grows past ~10 wallets,
+        # where round-trip latency alone might not guarantee staying under
+        # the limit.
     return out
 
 

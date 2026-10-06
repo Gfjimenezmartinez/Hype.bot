@@ -127,7 +127,7 @@ def main():
                     help="Actually write changes. Without this, only prints what would move.")
     args = p.parse_args()
 
-    cutoff = pd.Timestamp.now() - pd.Timedelta(days=args.days)
+    cutoff = pd.Timestamp.now() - pd.Timedelta(days=args.days)  # naive-ok: days-scale cutoff, a ~7h local/UTC offset never changes which rows qualify
     print(f"[log_rotator] cutoff: closed rows older than {cutoff.date()} "
           f"({'APPLYING' if args.apply else 'DRY RUN -- pass --apply to write'})")
 

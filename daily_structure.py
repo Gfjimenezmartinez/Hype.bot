@@ -134,3 +134,227 @@ def get_daily_structure(ticker: str, price: float = None, symbol: str = None,
         "support_touches": sup_touches,
         "lookback_days": lookback_days,
     }
+
+
+def check_breakout_confirmation(ticker: str, level: float, side: str, symbol: str = None) -> dict:
+    """
+    2026-09-11, user observation confirmed real: a SHORT/LONG can look
+    "decisively" broken against a faded level intraday and still just be a
+    fake breakout -- a bull trap (price wicks above resistance, traps
+    fresh longs/panics existing shorts, then reverses back under it) or the
+    mirror bear trap at support. Reacting to every intraday poke past a
+    level would close good positions on noise; this answers the sharper
+    question "did the level ACTUALLY break" the way a chart-reading human
+    would judge it -- by the last FULLY CLOSED daily candle, not the
+    still-forming one.
+
+    side: "above" (level was resistance, check if price broke UP through
+    it) or "below" (level was support, check if price broke DOWN through
+    it). Returns {"confirmed": bool, "last_daily_close": float|None,
+    "reason": str}. confirmed=True only if the last COMPLETED daily
+    candle's CLOSE is beyond `level` in that direction -- an intraday move
+    that hasn't survived a full daily close doesn't count yet.
+
+    Deliberately narrow: this only answers "did the daily candle confirm
+    it," it doesn't decide what to do with an unconfirmed break -- see
+    manage_open_positions()'s structure-breach guard for the tiered logic
+    that uses this (a mild breach waits for confirmation; a severe enough
+    intraday move acts as its own evidence regardless, so a genuinely fast
+    disaster still isn't ignored just because today's daily bar hasn't
+    closed yet).
+    """
+    symbol = symbol or COMMON_SYMBOLS.get(ticker, f"{ticker}/USDC:USDC")
+    try:
+        df = fetch_ohlcv(symbol)
+    except Exception:
+        return {"confirmed": False, "last_daily_close": None, "reason": "daily OHLCV fetch failed"}
+    if df is None or len(df) < 2:
+        return {"confirmed": False, "last_daily_close": None, "reason": "insufficient daily history"}
+
+    # fetch_ohlcv's last row is TODAY's still-forming candle (ccxt daily
+    # bars include the in-progress one) -- the row before it is the last
+    # FULLY CLOSED day, the one a "did it actually break" judgment should
+    # be based on.
+    last_daily_close = float(df.iloc[-2]["close"])
+    confirmed = last_daily_close > level if side == "above" else last_daily_close < level
+    return {"confirmed": confirmed, "last_daily_close": last_daily_close,
+            "reason": f"last completed daily close ${last_daily_close:,.6g} "
+                      f"{'confirms' if confirmed else 'does NOT confirm'} the break of ${level:,.6g}"}
+
+
+# ============================================================
+# Density-distribution compression zones (2026-09-14)
+# ============================================================
+# Complementary to the pivot-based resistance/support above, not a
+# replacement -- that method finds swing HIGHS/LOWS (a bar that was
+# briefly the extreme); this finds where price spent the most actual
+# TIME, regardless of whether any single bar there was ever a pivot.
+# Built after a real user observation held up under checking: on
+# 2026-08-18, price (ETH and BTC both) was sitting inside the SINGLE
+# densest price zone of the entire trailing 90 days -- a real
+# compression signature -- and broke violently upward the very next day
+# (ETH +17.6%, BTC +8.7% day-over-day) while live trades were shorting
+# that exact level as if it were a ceiling. Point-in-time checked (only
+# data through Aug 18 itself, not hindsight) -- see tests/
+# test_daily_structure.py's own validation against 5 real historical
+# dates for the fuller check before this was trusted as a real signal.
+#
+# `timeframe="daily"` (default): last `lookback_days` DAILY bars -- day-
+# level zones, for intraday/swing entries. `timeframe="weekly"`:
+# resamples the full fetched history to WEEKLY bars first -- the
+# "bigger picture" zones for swing/position-level entries, same
+# daily-vs-swing distinction 30_live_executor.py's own momentum
+# screener already draws between its "day" and "swing" scans.
+# `timeframe="monthly"` (2026-09-14): same idea one step further out --
+# resamples to MONTHLY bars over as much history as the exchange has,
+# for the widest, position-level picture.
+DENSITY_N_BINS = 80   # price-axis resolution for the histogram
+DENSITY_MIN_PROMINENCE_PCT = 0.30   # a zone must clear this fraction of the single
+                                      # densest bin anywhere to count as a real shelf,
+                                      # not just histogram noise
+DENSITY_COMPRESSION_FRACTION_OF_MAX = 0.70   # price's OWN bin must reach at least this
+                                          # fraction of the single densest bin's density
+                                          # to flag "currently compressed". BUG FIXED
+                                          # while writing this function's own tests
+                                          # (2026-09-14): an earlier version compared
+                                          # price's bin against a PERCENTILE over every
+                                          # bin, most of which are empty (0 density) --
+                                          # any real (nonzero) zone then always looked
+                                          # like a "high percentile" purely because so
+                                          # many OTHER bins were literally never
+                                          # visited, not because price's own zone was
+                                          # genuinely busy. Comparing against the max
+                                          # bin's density directly avoids that -- price
+                                          # has to be near the SINGLE busiest zone in
+                                          # absolute terms, not just above a lot of
+                                          # never-traded empty space. Calibrated against
+                                          # the real Aug 18 case: ETH's own bin reached
+                                          # ~83% of that day's max, BTC's reached 100%
+                                          # (was literally the densest bin) -- comfortably
+                                          # above this 70% bar either way.
+
+
+def _time_weighted_density(df: "pd.DataFrame", n_bins: int = DENSITY_N_BINS):
+    """Spreads 1 unit of 'time' (one day, one week -- whatever `df`'s own
+    bar size is) uniformly across every price bin that bar's [low, high]
+    range overlaps, for every bar in `df`. A bin's total is literally "how
+    many bars actually traded through this price zone" -- the more time
+    spent, the more real the level. Returns (bin_centers, density, edges),
+    all length n_bins (edges is n_bins+1)."""
+    lo, hi = float(df["low"].min()), float(df["high"].max())
+    edges = np.linspace(lo, hi, n_bins + 1)
+    density = np.zeros(n_bins)
+    if hi <= lo:
+        return (edges[:-1] + edges[1:]) / 2, density, edges
+    for _, row in df.iterrows():
+        blo, bhi = row["low"], row["high"]
+        if bhi <= blo:
+            continue
+        lo_idx = max(0, min(int(np.searchsorted(edges, blo, side="right")) - 1, n_bins - 1))
+        hi_idx = max(0, min(int(np.searchsorted(edges, bhi, side="right")) - 1, n_bins - 1))
+        span = hi_idx - lo_idx + 1
+        density[lo_idx:hi_idx + 1] += 1.0 / span
+    centers = (edges[:-1] + edges[1:]) / 2
+    return centers, density, edges
+
+
+def _find_density_peaks(centers, density, current_price: float,
+                        min_prominence_pct: float = DENSITY_MIN_PROMINENCE_PCT):
+    """Local-maxima peak detection over the density histogram -- a bin
+    must be denser than (or equal to) both neighbors AND clear
+    min_prominence_pct of the single densest bin anywhere. Returns
+    (resistance_zones, support_zones), each a list of (price, density)
+    sorted nearest-to-current-price first."""
+    density = np.asarray(density, dtype=float)
+    max_d = density.max() if len(density) else 0.0
+    if max_d <= 0:
+        return [], []
+    threshold = max_d * min_prominence_pct
+    peaks = []
+    for i in range(1, len(density) - 1):
+        if density[i] >= density[i - 1] and density[i] >= density[i + 1] and density[i] >= threshold:
+            peaks.append((float(centers[i]), float(density[i])))
+    resistance = sorted([p for p in peaks if p[0] > current_price], key=lambda x: x[0])
+    support = sorted([p for p in peaks if p[0] < current_price], key=lambda x: -x[0])
+    return resistance, support
+
+
+def get_density_zones(ticker: str, symbol: str = None, price: float = None,
+                      timeframe: str = "daily", lookback_days: int = DEFAULT_LOOKBACK_DAYS,
+                      n_bins: int = DENSITY_N_BINS,
+                      min_prominence_pct: float = DENSITY_MIN_PROMINENCE_PCT,
+                      compression_fraction_of_max: float = DENSITY_COMPRESSION_FRACTION_OF_MAX) -> dict:
+    """
+    Returns:
+      {"current_price": float, "resistance_zones": [(price, density), ...],
+       "support_zones": [(price, density), ...], "densest_zone_price": float|None,
+       "densest_zone_density": float|None, "price_zone_density": float,
+       "price_zone_fraction_of_max": float, "compressed": bool, "timeframe": str,
+       "n_bars": int}
+
+    `compressed`=True when the bin containing `price` itself reaches at
+    least `compression_fraction_of_max` (default 70%) of the SINGLE
+    densest bin's density anywhere in the window -- i.e. price is
+    currently sitting at or very near the busiest price zone of the whole
+    lookback, a real compression/coiled-range signature. Deliberately
+    compared against the max bin directly, not a percentile over every
+    bin (see DENSITY_COMPRESSION_FRACTION_OF_MAX's own comment for the
+    real bug that distinction fixed). This is a RISK FLAG for counter-
+    trend entries (fading a level as if it were a wall), not a standalone
+    directional signal by itself -- see this section's own module-level
+    comment for the real incident (2026-08-18/19) and tests/
+    test_daily_structure.py for the validation against 5 separate
+    historical dates before this was ever trusted. Empty dict on any
+    fetch failure/insufficient history (same fail-open contract as
+    get_daily_structure() above).
+    """
+    empty = {"current_price": price, "resistance_zones": [], "support_zones": [],
+             "densest_zone_price": None, "densest_zone_density": None,
+             "price_zone_density": 0.0, "price_zone_fraction_of_max": 0.0,
+             "compressed": False, "timeframe": timeframe, "n_bars": 0}
+
+    symbol = symbol or COMMON_SYMBOLS.get(ticker, f"{ticker}/USDC:USDC")
+    # Monthly (2026-09-14, added alongside weekly for the same "bigger
+    # picture" reasoning -- fetches as much history as the exchange
+    # actually has (fetch_ohlcv caps out gracefully on a young listing,
+    # same fail-open contract as every other call here) rather than a
+    # fixed window, since a meaningful monthly profile needs a real
+    # multi-year span, not just 90 days' worth of ~3 bars.
+    fetch_days = {"weekly": max(lookback_days, 365), "monthly": max(lookback_days, 730)}.get(timeframe, lookback_days)
+    try:
+        df = fetch_ohlcv(symbol, period_days=fetch_days)
+    except Exception:
+        return empty
+    if df is None or len(df) < 10:
+        return empty
+
+    if timeframe == "weekly":
+        bars = df.resample("W").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    elif timeframe == "monthly":
+        bars = df.resample("ME").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    else:
+        bars = df.tail(lookback_days)
+    min_bars = 3 if timeframe == "monthly" else 5   # monthly needs a lower bar -- even a
+                                                       # young-ish listing's handful of real
+                                                       # months is still meaningfully "the
+                                                       # bigger picture" relative to daily/weekly
+    if len(bars) < min_bars:
+        return empty
+
+    current_price = price if price is not None else float(df["close"].iloc[-1])
+    centers, density, edges = _time_weighted_density(bars, n_bins=n_bins)
+    resistance, support = _find_density_peaks(centers, density, current_price, min_prominence_pct)
+
+    max_d = float(density.max()) if len(density) else 0.0
+    densest_idx = int(np.argmax(density)) if len(density) else None
+    densest_price = float(centers[densest_idx]) if densest_idx is not None and max_d > 0 else None
+
+    price_bin_idx = max(0, min(int(np.searchsorted(edges, current_price, side="right")) - 1, n_bins - 1))
+    price_zone_density = float(density[price_bin_idx]) if len(density) else 0.0
+    price_zone_fraction_of_max = (price_zone_density / max_d) if max_d > 0 else 0.0
+    compressed = price_zone_fraction_of_max >= compression_fraction_of_max and price_zone_density > 0
+
+    return {"current_price": current_price, "resistance_zones": resistance, "support_zones": support,
+            "densest_zone_price": densest_price, "densest_zone_density": max_d if max_d > 0 else None,
+            "price_zone_density": price_zone_density, "price_zone_fraction_of_max": price_zone_fraction_of_max,
+            "compressed": compressed, "timeframe": timeframe, "n_bars": len(bars)}

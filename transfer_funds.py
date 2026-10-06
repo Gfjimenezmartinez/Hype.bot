@@ -22,7 +22,7 @@ Usage:
     python transfer_funds.py --to-perps --amount 90        # move Spot -> Perps
     python transfer_funds.py --to-perps --amount 90 --confirm
     python transfer_funds.py --to-spot  --amount 20 --confirm
-    python transfer_funds.py --profile momentum            # same, targeting another wallet
+    python transfer_funds.py --profile fade                # same, targeting another wallet
 ================================================================
 """
 
@@ -50,9 +50,14 @@ def main():
     p.add_argument("--amount", type=float, default=None, metavar="USDC")
     p.add_argument("--confirm", action="store_true",
                     help="Actually send the transfer. Without this, only balances are shown.")
+    # BUG FIXED 2026-09-14 -- same stale-profile-reference fix as dead_mans_
+    # switch.py/close_small_positions.py's own --profile lists (this one
+    # takes any string, no argparse choices= to enforce it, but the help
+    # text itself named two now-deleted profiles -- momentum/scalp -- and
+    # never mentioned fade/restart, both real, current wallets).
     p.add_argument("--profile", default="main", metavar="PROFILE",
                     help="Which wallet to check/transfer (main/aggressive/conservative/"
-                         "scout/momentum/testnet, default main).")
+                         "scout/fade/restart/testnet, default main).")
     args = p.parse_args()
 
     broker = HyperliquidBroker(profile=args.profile)

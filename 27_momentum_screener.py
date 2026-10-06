@@ -52,6 +52,10 @@ import warnings
 warnings.filterwarnings("ignore")
 
 from data_loader import get_all_tickers, fetch_intraday_parallel
+import factor_library
+from importlib import import_module as _im
+_r17 = _im("17_trade_planner")
+_detect_trend = _r17.detect_trend
 
 # ============================================================
 # Configuration
@@ -77,6 +81,20 @@ SQUEEZE_WINDOW = 60    # trailing window the Bollinger-width percentile is measu
 TOP_N          = 15
 MAX_WORKERS    = 20
 PLOT_STYLE     = "seaborn-v0_8-darkgrid"
+
+# Quantile/z-score breakout confirmation (2026-09-11, explicit user request)
+# -- is this coin's own recent N-bar move a genuine statistical outlier
+# against ITS OWN history, not just "elevated" on the cross-sectional
+# score? Reuses the EXACT same window/threshold convention
+# majors_breakout.py's already-live single-ticker breakout signal uses
+# (BREAKOUT_RETURN_WINDOW_BARS/BREAKOUT_ZSCORE_MIN) rather than inventing
+# a fourth version of "how extreme is this move" alongside vol_z, z_ext,
+# and majors_breakout's own zscore. Deliberately self-referential (this
+# coin vs its own history), NOT the cross-sectional percentile scoring
+# above -- a confirmation that the move itself is real, on top of (not a
+# replacement for) how it ranks against the rest of today's universe.
+MOMENTUM_BREAKOUT_ZSCORE_WINDOW_BARS = 8   # matches majors_breakout.BREAKOUT_RETURN_WINDOW_BARS
+MOMENTUM_BREAKOUT_ZSCORE_MIN = 2.5         # matches majors_breakout.BREAKOUT_ZSCORE_MIN
 
 
 # ============================================================
@@ -120,9 +138,11 @@ def compute_features(name: str, df: pd.DataFrame, ticker: dict) -> dict:
     if len(close) < SQUEEZE_WINDOW + 5:
         return None
 
-    vol_mean = vol.rolling(VOL_WINDOW).mean()
-    vol_std  = vol.rolling(VOL_WINDOW).std()
-    vol_z    = float((vol.iloc[-1] - vol_mean.iloc[-1]) / vol_std.iloc[-1]) if vol_std.iloc[-1] > 0 else 0.0
+    # Shared with majors_breakout.py's two z-score signals via
+    # factor_library.py (2026-09-11) -- same formula, was hand-written
+    # separately in three places before.
+    _vz = factor_library.rolling_zscore_last(vol, VOL_WINDOW)
+    vol_z = _vz if _vz is not None else 0.0
 
     roc_fast = float(close.pct_change(3).iloc[-1])
     roc_slow = float(close.pct_change(12).iloc[-1])
@@ -161,39 +181,50 @@ def compute_features(name: str, df: pd.DataFrame, ticker: dict) -> dict:
     if not np.isfinite(cv):
         cv = 0.0
 
-    # Trend direction (2026-07-28) -- reuses roc_slow (already computed
-    # above for `accel`, no extra fetch/dependency) as a cheap directional
-    # read, deliberately NOT folded into exhaustion_score/explosion_score
-    # themselves (those stay pure "how extended/explosive" metrics; a
-    # caller decides whether to act on a score against the prevailing
-    # trend, same separation 17_trade_planner.py's detect_trend() +
-    # quantile_extreme_signal() already keep). Exists because the
-    # exhaustion score alone has no way to distinguish "genuinely
-    # overbought, about to reverse" from "still early in a real uptrend" --
-    # motivated by a real incident (KAITO/LIT/AAVE/BNB all shorted as
-    # "exhausted"), same class as what got 17_trade_planner.py's own
-    # quantile branch a trend veto on 2026-07-24 (see its own comment).
-    # CORRECTION (2026-07-29): only KAITO was actually confirmed BULLISH at
-    # its entry bar -- LIT and AAVE read BEARISH, BNB was borderline. Don't
-    # cite this as "all four caught by the missing veto" -- LIT/AAVE's
-    # losses came from a different cause (false-top/timing, not a trend
-    # conflict this veto could have caught). The veto itself is still
-    # correct to have -- it's real, it does block KAITO-class cases -- just
-    # don't overstate what incident it explains. A deadband (not a bare
-    # sign check) avoids flip-flopping on roc_slow noise near zero the way
-    # a strict >0/<0 split would.
-    if roc_slow > 0.005:
-        trend = "BULLISH"
-    elif roc_slow < -0.005:
-        trend = "BEARISH"
-    else:
-        trend = "NEUTRAL"
+    # Trend direction (2026-07-28, UPGRADED 2026-09-11) -- deliberately NOT
+    # folded into exhaustion_score/explosion_score themselves (those stay
+    # pure "how extended/explosive" metrics; a caller decides whether to
+    # act on a score against the prevailing trend, same separation
+    # 17_trade_planner.py's detect_trend() + quantile_extreme_signal()
+    # already keep). Exists because the exhaustion score alone has no way
+    # to distinguish "genuinely overbought, about to reverse" from "still
+    # early in a real uptrend" -- motivated by a real incident (KAITO/LIT/
+    # AAVE/BNB all shorted as "exhausted"), same class as what got
+    # 17_trade_planner.py's own quantile branch a trend veto on 2026-07-24
+    # (see its own comment). CORRECTION (2026-07-29): only KAITO was
+    # actually confirmed BULLISH at its entry bar -- LIT and AAVE read
+    # BEARISH, BNB was borderline. Don't cite this as "all four caught by
+    # the missing veto" -- LIT/AAVE's losses came from a different cause
+    # (false-top/timing, not a trend conflict this veto could have
+    # caught). The veto itself is still correct to have -- it's real, it
+    # does block KAITO-class cases -- just don't overstate what incident
+    # it explains.
+    #
+    # UPGRADED 2026-09-11 (explicit user request): this used to be its own
+    # separate, cruder classifier -- a bare roc_slow > +-0.5% threshold,
+    # not the same detect_trend() meanrevert/scalp already use (a causal
+    # Butterworth low-pass filter with a walk-forward-tuned min_strength
+    # floor, itself added after a real incident -- TRUMP shorted live off
+    # a crossover that was basically noise, strength 0.0204). Two
+    # independently-tuned trend classifiers disagreeing with each other
+    # was never intended; this now reuses the SAME validated function
+    # instead of a second, weaker copy of the same idea.
+    trend, _trend_strength = _detect_trend(close)
+
+    # Breakout confirmation z-score (2026-09-11) -- see
+    # MOMENTUM_BREAKOUT_ZSCORE_WINDOW_BARS/_MIN's own comment above.
+    n_bar_returns = close.pct_change(MOMENTUM_BREAKOUT_ZSCORE_WINDOW_BARS)
+    hist = n_bar_returns.iloc[:-1]
+    current_n_bar_return = float(n_bar_returns.iloc[-1])
+    _bz = factor_library.zscore(current_n_bar_return, hist.mean(), hist.std())
+    breakout_zscore = _bz if _bz is not None else 0.0
 
     return {
         "name": name, "price": float(close.iloc[-1]), "chg_24h": chg_24h,
         "vol_z": vol_z, "accel": accel, "z_ext": z_ext, "rsi": rsi,
         "bb_pctile": bb_pctile, "squeeze_breakout": was_squeezed and breakout,
         "funding": funding, "oi_usd": oi_usd, "cv": cv, "trend": trend,
+        "breakout_zscore": breakout_zscore,
     }
 
 

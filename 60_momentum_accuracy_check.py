@@ -148,7 +148,7 @@ def plot_conviction_vs_outcome(graded: pd.DataFrame):
 def main():
     print("=" * 70)
     print("  MOMENTUM/EXHAUSTION ACCURACY CHECK -- Script 48's real fills")
-    print(f"  {datetime.now():%Y-%m-%d %H:%M}")
+    print(f"  {datetime.now():%Y-%m-%d %H:%M}")  # naive-ok: cosmetic console header only
     print("  (Read-only. Does not place orders or change live sizing.)")
     print("=" * 70)
 

@@ -36,10 +36,31 @@ def print_table(small: dict):
               f"{p['position_value']:>12.2f}{p['unrealized_pnl']:>+10.2f}")
 
 
+def close_positions(broker: HyperliquidBroker, small: dict) -> dict:
+    """Actually closes every coin in `small` via a reduce-only market
+    close. Extracted from main() (2026-09-14) so this real behavior --
+    one coin's close failing must never stop the rest -- has its own test
+    coverage instead of only being exercised by hand against a live
+    account. Returns {coin: "closed" or the exception string}."""
+    results = {}
+    for coin in small:
+        try:
+            resp = broker.market_close(coin)
+            print(f"  {coin}: closed -- {resp}")
+            results[coin] = "closed"
+        except Exception as e:
+            # One coin's close failing must not stop the rest.
+            print(f"  {coin}: ERROR closing -- {e}")
+            results[coin] = str(e)
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description="Close every open position under a margin threshold")
+    # BUG FIXED 2026-09-14 -- same stale-profile-list fix as dead_mans_
+    # switch.py's own choices list, see that file's comment for why.
     parser.add_argument("--profile",
-                         choices=["main", "aggressive", "conservative", "scout", "momentum", "scalp", "testnet"],
+                         choices=["main", "aggressive", "conservative", "scout", "fade", "restart", "testnet"],
                          default="main")
     parser.add_argument("--min-margin", type=float, default=10.0, metavar="USDC",
                          help="Close any position with margin used below this (default $10).")
@@ -64,13 +85,7 @@ def main():
         return
 
     print(f"\n  !! LIVE — closing {len(small)} position(s) now.")
-    for coin in small:
-        try:
-            resp = broker.market_close(coin)
-            print(f"  {coin}: closed -- {resp}")
-        except Exception as e:
-            # One coin's close failing must not stop the rest.
-            print(f"  {coin}: ERROR closing -- {e}")
+    close_positions(broker, small)
 
     print("\nDone. Re-run without --confirm to verify no small positions remain "
           "(fills can take a moment to reflect).")

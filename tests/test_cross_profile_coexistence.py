@@ -11,11 +11,14 @@ tracked sl_oid, marked it SL_ONLY with no TP, and would have fought over
 ratchet/invalidation-close with aggressive's own management on a later
 cycle. Confirmed bidirectionally on real data: main wrongly adopted
 aggressive's AAVE and ADA; aggressive wrongly adopted main's already-
-protected NEAR and BNB. Same collision class _load_scalp_owned_coins()
-already guards against for the standalone scalp bot -- this is the same
-fix between two of THIS file's own --profile runs.
+protected NEAR and BNB. Same collision class _load_scout_owned_coins()/
+_load_news_owned_coins() already guard against for their own standalone
+bots -- this is the same fix between two of THIS file's own --profile
+runs.
 """
 import importlib
+import json
+from datetime import datetime, timedelta
 
 import pandas as pd
 import pytest
@@ -125,9 +128,33 @@ def test_adopt_unprotected_positions_still_adopts_a_genuinely_orphaned_coin(tmp_
     # Regression guard the other direction: the new check must not swallow
     # every adoption -- a coin no sibling profile owns should adopt exactly
     # as before this fix.
+    #
+    # Real bug found 2026-09-11, two parts:
+    #  1. This test never accounted for ADOPTION_GRACE_PERIOD_MINUTES (added
+    #     2026-08-05, after this test) -- a genuinely orphaned coin's FIRST
+    #     sighting only ever registers it as a candidate ("seen for the
+    #     first time... waiting 5min") and does NOT adopt yet; adoption only
+    #     happens once that candidacy has been on file for the grace period.
+    #     A single call can never adopt anything, by design -- the test was
+    #     asserting behavior the code was never meant to have anymore.
+    #  2. ADOPTION_CANDIDATE_STATE_PATH is a MODULE-LEVEL constant baked in
+    #     from the real SUITE_DIR at import time -- patching the live_
+    #     executor.SUITE_DIR attribute afterward (as this test already did)
+    #     does NOT retroactively change it, so without patching the state
+    #     path directly too, this test was silently reading/writing the
+    #     REAL repo's main_adoption_candidates_state.json instead of tmp_path.
     monkeypatch.setattr(live_executor, "SUITE_DIR", str(tmp_path))
     monkeypatch.setattr(live_executor, "LOG_PATH", str(tmp_path / "live_orders_log.csv"))
+    state_path = tmp_path / "main_adoption_candidates_state.json"
+    monkeypatch.setattr(live_executor, "ADOPTION_CANDIDATE_STATE_PATH", str(state_path))
     monkeypatch.setattr("hyperliquid_broker.HyperliquidBroker", _FakeBroker)
+
+    # Pre-seed ETH as already having cleared the grace period (first seen
+    # well over ADOPTION_GRACE_PERIOD_MINUTES ago) -- this is what "a
+    # genuinely orphaned coin, checked on a later cycle" actually looks
+    # like in production, not a single first-ever sighting.
+    first_seen = datetime.now() - timedelta(minutes=live_executor.ADOPTION_GRACE_PERIOD_MINUTES + 5)
+    state_path.write_text(json.dumps({"ETH": first_seen.isoformat()}))
 
     open_positions = {"ETH": {"side": "LONG", "entry_px": 1900.0, "szi": 0.1,
                                "position_value": 190.0, "margin_used": 63.3}}

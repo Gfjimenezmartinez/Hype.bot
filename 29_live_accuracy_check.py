@@ -50,6 +50,8 @@ import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
 from datetime import datetime
 from importlib import import_module as _im
+
+import clock
 import warnings
 warnings.filterwarnings("ignore")
 
@@ -364,7 +366,9 @@ def log_new_pairs_trades(pairs_log, live_pairs_signals, assets_data):
         if sig["signal"] == "FLAT" or sig["pair"] in existing_open_pairs:
             continue
         ta = sig["ticker_a"]
-        bar_date = assets_data[ta].index[-1] if ta in assets_data else pd.Timestamp.now()
+        # 2026-09-16: fallback was pd.Timestamp.now() -- naive LOCAL time -- risked
+        # mislabeling entry_date by a day right at the UTC midnight boundary.
+        bar_date = assets_data[ta].index[-1] if ta in assets_data else clock.utc_now_naive()
         new_rows.append({
             "pair": sig["pair"], "ticker_a": sig["ticker_a"], "ticker_b": sig["ticker_b"],
             "entry_date": str(pd.Timestamp(bar_date).date()), "direction": sig["signal"],
@@ -554,7 +558,7 @@ def plot_live_performance(closed):
 def main():
     print("=" * 70)
     print("  LIVE ACCURACY CHECK -- Paper-Trade + Prediction Log")
-    print(f"  {datetime.now():%Y-%m-%d %H:%M}")
+    print(f"  {datetime.now():%Y-%m-%d %H:%M}")  # naive-ok: cosmetic console header only
     print("  (Paper trades only -- no real orders are placed anywhere in this suite)")
     print("=" * 70)
 

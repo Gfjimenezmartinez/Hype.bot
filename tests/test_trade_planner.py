@@ -68,6 +68,47 @@ def test_calc_position_size_zero_stop_returns_zero_not_divide_by_zero():
     assert trade_planner.calc_position_size(100_000, 100, 0.0, 15.0) == (0.0, 0.0)
 
 
+def test_calc_position_size_zero_price_returns_zero():
+    assert trade_planner.calc_position_size(100_000, 0.0, 0.02, 15.0) == (0.0, 0.0)
+
+
+def test_calc_position_size_negative_stop_pct_treated_as_its_magnitude():
+    # abs(stop_pct) is applied downstream -- a negative input must size
+    # identically to its positive magnitude, not be rejected as degenerate.
+    shares_pos, pct_pos = trade_planner.calc_position_size(100_000, 100, 0.02, 15.0)
+    shares_neg, pct_neg = trade_planner.calc_position_size(100_000, 100, -0.02, 15.0)
+    assert shares_neg == shares_pos
+    assert pct_neg == pct_pos
+
+
+def test_calc_position_size_sub_cent_asset_sizes_normally_not_zero():
+    # Real bug, 2026-10-01: the OLD code rejected any (price, stop_pct) pair
+    # whose product (risk_per_share) fell under an absolute $0.001 floor --
+    # which a perfectly ordinary stop on a sub-cent asset clears easily.
+    # Confirmed live on KBONK ($0.00386) and PUMP ($0.0057-0.0059), both
+    # whole-units-only on Hyperliquid: every single candidate silently
+    # zeroed out regardless of conviction/equity. A cheap asset is SUPPOSED
+    # to need a large raw share count for the same dollar risk -- that's
+    # not degenerate, and the leverage/max_position_pct cap just below
+    # already clamps it safely either way.
+    shares, pct = trade_planner.calc_position_size(
+        capital=685.0, price=0.003875, stop_pct=0.05, leverage=1.5,
+        max_risk_pct=0.045, max_position_pct=70.0)
+    assert shares > 0
+    assert pct > 0
+
+
+def test_calc_position_size_extremely_tight_stop_on_a_cheap_asset_also_sizes():
+    # Even a TIGHT stop (small risk_per_share from the other factor) on a
+    # cheap asset must not be rejected -- only a truly zero price or stop
+    # is degenerate, not a small risk_per_share product.
+    shares, pct = trade_planner.calc_position_size(
+        capital=685.0, price=0.0038, stop_pct=0.005, leverage=1.5,
+        max_risk_pct=0.045, max_position_pct=70.0)
+    assert shares > 0
+    assert pct > 0
+
+
 def _trade(ticker, position_pct, shares, conviction=0.5):
     return {"ticker": ticker, "direction": "LONG", "position_pct": position_pct,
             "shares": shares, "conviction": conviction}
@@ -237,3 +278,117 @@ def test_gpd_var_levels_wider_on_genuinely_fat_tailed_data_than_normal():
     gpd_normal = trade_planner.gpd_var_levels(_NORMAL_RETURNS, price)
     assert gpd_fat is not None and gpd_normal is not None
     assert gpd_fat["gpd_down"] < gpd_normal["gpd_down"]
+
+
+# ============================================================
+# barrier_hit_probability() -- 2026-09-14, explicit user request: "a
+# mathematical formula that tells us the probability it will hit this SL
+# or TP, and that should also influence our decision." Closed-form two-
+# absorbing-barrier hitting probability for log-price modeled as
+# Brownian motion (see the function's own docstring for the derivation).
+# ============================================================
+
+def test_barrier_hit_probability_symmetric_driftless_is_fifty_fifty():
+    # SL and TP equidistant from entry (in log-price terms) and mu=0 ->
+    # no reason to favor either barrier.
+    p = trade_planner.barrier_hit_probability(100.0, 90.0, 111.111, "LONG", sigma=0.02)
+    assert p == pytest.approx(0.5, abs=1e-3)
+
+
+def test_barrier_hit_probability_closer_tp_is_more_likely_long():
+    p = trade_planner.barrier_hit_probability(100.0, 80.0, 102.0, "LONG", sigma=0.02)
+    assert p > 0.5
+
+
+def test_barrier_hit_probability_closer_sl_is_less_likely_long():
+    p = trade_planner.barrier_hit_probability(100.0, 98.0, 150.0, "LONG", sigma=0.02)
+    assert p < 0.5
+
+
+def test_barrier_hit_probability_short_direction_mirrors_long():
+    # SHORT: sl above entry, tp below entry -- same symmetric-distance
+    # setup as the driftless LONG case above should still give ~0.5.
+    p = trade_planner.barrier_hit_probability(100.0, 111.111, 90.0, "SHORT", sigma=0.02)
+    assert p == pytest.approx(0.5, abs=1e-3)
+
+
+def test_barrier_hit_probability_short_closer_tp_is_more_likely():
+    p = trade_planner.barrier_hit_probability(100.0, 120.0, 98.0, "SHORT", sigma=0.02)
+    assert p > 0.5
+
+
+def test_barrier_hit_probability_is_pure_geometry_when_driftless_no_sigma_dependence():
+    # The whole point of the driftless (mu=0) limit: only the RATIO of
+    # log-distances matters, not sigma's absolute value.
+    p_low_vol  = trade_planner.barrier_hit_probability(100.0, 90.0, 105.0, "LONG", sigma=0.01)
+    p_high_vol = trade_planner.barrier_hit_probability(100.0, 90.0, 105.0, "LONG", sigma=0.10)
+    assert p_low_vol == pytest.approx(p_high_vol)
+
+
+def test_barrier_hit_probability_positive_drift_toward_target_raises_probability():
+    driftless = trade_planner.barrier_hit_probability(100.0, 90.0, 110.0, "LONG", sigma=0.02, mu=0.0)
+    with_drift = trade_planner.barrier_hit_probability(100.0, 90.0, 110.0, "LONG", sigma=0.02, mu=0.01)
+    assert with_drift > driftless
+
+
+def test_barrier_hit_probability_drift_toward_stop_lowers_probability():
+    driftless = trade_planner.barrier_hit_probability(100.0, 90.0, 110.0, "LONG", sigma=0.02, mu=0.0)
+    against = trade_planner.barrier_hit_probability(100.0, 90.0, 110.0, "LONG", sigma=0.02, mu=-0.01)
+    assert against < driftless
+
+
+def test_barrier_hit_probability_short_drift_sign_is_mirrored():
+    # Positive mu (underlying tends to rise) should HURT a SHORT's odds
+    # of hitting its (lower) target first, same real-world direction as
+    # the LONG "drift toward stop" case above, expressed with mu's sign
+    # meaning "drift in the underlying," not "drift favorable to this trade."
+    driftless = trade_planner.barrier_hit_probability(100.0, 110.0, 90.0, "SHORT", sigma=0.02, mu=0.0)
+    against = trade_planner.barrier_hit_probability(100.0, 110.0, 90.0, "SHORT", sigma=0.02, mu=0.01)
+    assert against < driftless
+
+
+def test_barrier_hit_probability_extreme_drift_saturates_without_error():
+    # Must not raise/overflow-to-nan for a huge theta -- clipped internally.
+    p_up = trade_planner.barrier_hit_probability(100.0, 90.0, 110.0, "LONG", sigma=0.001, mu=10.0)
+    p_down = trade_planner.barrier_hit_probability(100.0, 90.0, 110.0, "LONG", sigma=0.001, mu=-10.0)
+    assert p_up == pytest.approx(1.0, abs=1e-6)
+    assert p_down == pytest.approx(0.0, abs=1e-6)
+
+
+def test_barrier_hit_probability_sl_on_wrong_side_is_degenerate_neutral():
+    # sl above entry on a LONG (should be below) -- a malformed plan, not
+    # a real trade -- fail neutral rather than a nonsensical number.
+    assert trade_planner.barrier_hit_probability(100.0, 105.0, 110.0, "LONG", sigma=0.02) == 0.5
+
+
+def test_barrier_hit_probability_tp_on_wrong_side_is_degenerate_neutral():
+    assert trade_planner.barrier_hit_probability(100.0, 90.0, 95.0, "SHORT", sigma=0.02) == 0.5
+
+
+def test_barrier_hit_probability_invalid_direction_is_degenerate_neutral():
+    assert trade_planner.barrier_hit_probability(100.0, 90.0, 110.0, "SIDEWAYS", sigma=0.02) == 0.5
+
+
+def test_barrier_hit_probability_missing_or_zero_sigma_is_degenerate_neutral():
+    assert trade_planner.barrier_hit_probability(100.0, 90.0, 110.0, "LONG", sigma=0.0) == 0.5
+    assert trade_planner.barrier_hit_probability(100.0, 90.0, 110.0, "LONG", sigma=None) == 0.5
+    assert trade_planner.barrier_hit_probability(100.0, 90.0, 110.0, "LONG", sigma=float("nan")) == 0.5
+
+
+def test_barrier_hit_probability_always_within_unit_interval():
+    rng = np.random.default_rng(5)
+    for _ in range(200):
+        entry = 100.0
+        sl_dist = rng.uniform(0.01, 0.5)
+        tp_dist = rng.uniform(0.01, 0.5)
+        direction = "LONG" if rng.random() < 0.5 else "SHORT"
+        sl = entry * np.exp(-sl_dist) if direction == "LONG" else entry * np.exp(sl_dist)
+        tp = entry * np.exp(tp_dist) if direction == "LONG" else entry * np.exp(-tp_dist)
+        mu = rng.uniform(-0.05, 0.05)
+        sigma = rng.uniform(0.001, 0.2)
+        p = trade_planner.barrier_hit_probability(entry, sl, tp, direction, sigma=sigma, mu=mu)
+        assert 0.0 <= p <= 1.0
+
+
+def test_hit_probability_floor_is_a_real_module_constant():
+    assert 0.0 < trade_planner.HIT_PROBABILITY_FLOOR < 0.5

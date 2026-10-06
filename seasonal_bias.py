@@ -62,6 +62,7 @@ import numpy as np
 import pandas as pd
 import ccxt
 
+import clock
 from data_loader import CACHE_DIR, get_or_refresh_cache
 
 _HISTORY_CACHE_PATH = os.path.join(CACHE_DIR, "seasonal_bias_history.json")
@@ -117,7 +118,7 @@ def _compute_stats(ticker: str) -> dict:
     """
     closes = _fetch_binance_daily_closes(_BINANCE_SYMBOLS[ticker])
     years = sorted(set(closes.index.year))
-    current_year = pd.Timestamp.now().year
+    current_year = pd.Timestamp.now().year  # naive-ok: year-granularity, a few hours' offset never changes the year except right at the Dec31/Jan1 boundary
     rets = []
     for y in years:
         if y == current_year:
@@ -158,7 +159,10 @@ def get_dampener(ticker: str, as_of: datetime = None) -> dict:
     inactive, so callers can ALWAYS apply them unconditionally instead of
     branching on "active" -- branch on it only if you want the log line.
     """
-    as_of = as_of or datetime.now()
+    # 2026-09-16: was datetime.now() -- naive LOCAL time, same bug class already
+    # fixed in macro_events.py's own get_event_risk() (identical as_of-default
+    # shape) and risk_guards.py. See clock.py's own docstring.
+    as_of = as_of or clock.utc_now_naive()
     if ticker not in SCOPE or not _in_window(as_of):
         return {"active": False, "score_bump": 0.0, "conviction_mult": 1.0, "reason": ""}
 
