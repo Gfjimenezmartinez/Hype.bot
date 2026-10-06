@@ -158,7 +158,7 @@ def test_adopt_unprotected_positions_still_adopts_a_genuinely_orphaned_coin(tmp_
 
     open_positions = {"ETH": {"side": "LONG", "entry_px": 1900.0, "szi": 0.1,
                                "position_value": 190.0, "margin_used": 63.3}}
-    open_orders = [{"coin": "ETH", "sz": "0.1", "oid": 999}]
+    open_orders = [{"coin": "ETH", "sz": "0.1", "oid": 999, "reduceOnly": True}]   # a real SL is reduce-only
 
     class NoCallBroker(_FakeBroker):
         pass

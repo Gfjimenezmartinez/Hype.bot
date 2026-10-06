@@ -4466,6 +4466,12 @@ def adopt_unprotected_positions(broker, plan_by_coin_meanrevert, plan_by_coin_mo
         except Exception:
             open_orders = []
 
+    try:
+        stop_orders = [o for o in broker.get_frontend_open_orders()
+                       if "Stop" in str(o.get("orderType", ""))]
+    except Exception:
+        stop_orders = None   # fall back to reduce-only orders from open_orders below
+
     scout_owned_coins = _load_scout_owned_coins(profile)
     other_profile_owned_coins = _load_other_profile_owned_coins(broker, profile)
     adoption_candidates = _load_adoption_candidates_state()
@@ -4484,8 +4490,17 @@ def adopt_unprotected_positions(broker, plan_by_coin_meanrevert, plan_by_coin_mo
         if coin in other_profile_owned_coins:
             continue   # a sibling profile sharing this account already owns/tracks this coin
         already_tracked = coin in tracked_coins
-        existing = [o for o in open_orders
-                    if o.get("coin") == coin and float(o.get("sz", 0) or 0) > 0]
+        # Only a real STOP counts as protection (2026-10-06, live kBONK short):
+        # this used to count ANY resting order on the coin -- kBONK's resting
+        # tranche-2 entry SELL (not reduce-only, and an ADD, not a stop) made a
+        # stop-less position look protected, so it was never re-protected. A
+        # reduce-only take-profit isn't a stop either.
+        if stop_orders is not None:
+            existing = [o for o in stop_orders if o.get("coin") == coin
+                        and float(o.get("sz", 0) or 0) > 0]
+        else:
+            existing = [o for o in open_orders if o.get("coin") == coin
+                        and o.get("reduceOnly") and float(o.get("sz", 0) or 0) > 0]
         if already_tracked and existing:
             continue   # normal case: tracked, and still has a live protective order
 
