@@ -173,14 +173,28 @@ def test_tranche1_size_is_half_of_full_size_rounded():
 # Row shape -- tp2 bridging, tp1_sz/tp2_sz, tranche2 fields
 # ============================================================
 
-def test_tranche_row_sets_tp2_equal_to_tp1():
-    # The structural bridge: momentum's plan only ever has ONE TP level.
+def test_tranche_row_carries_two_leg_quantile_ladder(monkeypatch):
+    # 2026-10-06: momentum now exits in two halves (MOMENTUM_TP_QUANTILES) --
+    # tp2 is a real second target, no longer a copy of tp1.
+    monkeypatch.setattr(live_executor, "_momentum_quantile_tp_ladder", lambda c, d, e, s: (90.0, 85.0))
     broker = _FakeBroker()
     plan = _plan(tp1=88.5)
     row = live_executor._process_momentum_ticker(plan, broker, "LIVE", _args(),
                                                   open_positions={}, resting_coins=set())
-    assert row["tp1"] == pytest.approx(88.5)
-    assert row["tp2"] == pytest.approx(88.5)
+    assert row["tp1"] == pytest.approx(90.0)
+    assert row["tp2"] == pytest.approx(85.0)
+
+
+def test_cascade_continuation_keeps_single_target(monkeypatch):
+    # cascade_continuation has its own 1h time-stop exit design -- untouched.
+    monkeypatch.setattr(live_executor, "_momentum_quantile_tp_ladder",
+                        lambda *a: pytest.fail("ladder must not be used for cascade_continuation"))
+    broker = _FakeBroker()
+    plan = _plan(tp1=88.5)
+    plan["signal_type"] = "cascade_continuation"
+    row = live_executor._process_momentum_ticker(plan, broker, "LIVE", _args(),
+                                                  open_positions={}, resting_coins=set())
+    assert row["tp1"] == pytest.approx(88.5) and row["tp2"] == pytest.approx(88.5)
 
 
 def test_tranche_row_has_tp1_sz_and_tp2_sz_summing_to_tranche_size():

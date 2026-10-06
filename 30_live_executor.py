@@ -1603,6 +1603,44 @@ def compute_squeeze_trade_levels(price, cv, direction):
     return sl, tp
 
 
+MOMENTUM_TP_QUANTILES = (0.60, 0.85)   # 2026-10-06: momentum exits in two halves at these
+                            # quantiles of the coin's OWN 8h max-favorable-move distribution
+                            # (last 30 days of 15m bars). Replay of 111 real momentum signals
+                            # (44 taken + 67 veto-blocked): this ladder -0.083R/trade, stable
+                            # across halves (-0.083/-0.083), best on bot-taken trades (-0.112R);
+                            # vs what was live right after the trailing stop was disabled
+                            # (30xcv backstop only, the ONLY exit) -0.237R; single TP @1.7R
+                            # -0.074R (+0.033/-0.180, less stable); Ichimoku 4h levels -0.169R;
+                            # 1R/2R/3R & runners -0.13..-0.19R. Exits cut the loss but momentum
+                            # entries are still net negative -- this is not an edge by itself.
+MOMENTUM_TP_HOLD_BARS = 32         # 8h of 15m bars -- same horizon as MOMENTUM_SQUEEZE_SL_HOLD_BARS
+MOMENTUM_TP_MIN_R = 0.5            # a quantile target closer than this many R is ignored
+MOMENTUM_TP_SIGNAL_TYPES_EXCLUDED = {"cascade_continuation"}   # own 1h time-stop design
+
+
+def _momentum_quantile_tp_ladder(coin, direction, entry, sl):
+    """(tp1, tp2) for a momentum entry -- see MOMENTUM_TP_QUANTILES. Mirrors
+    the replay exactly: quantile targets nearer than MOMENTUM_TP_MIN_R are
+    dropped and the ladder falls back to 1R / 2R. Never raises."""
+    sign = 1 if direction == "LONG" else -1
+    risk = abs(entry - sl)
+    fallback = [entry + sign * 1.0 * risk, entry + sign * 2.0 * risk]
+    levels = []
+    try:
+        df = fetch_intraday(f"{coin}/USDC:USDC", interval="15m", limit=3000)
+        if df is not None and len(df) >= 500 and risk > 0:
+            c, h, l = df["close"].values, df["high"].values, df["low"].values
+            H = MOMENTUM_TP_HOLD_BARS
+            fav = [(h[i + 1:i + 1 + H].max() / c[i] - 1) if sign > 0 else (1 - l[i + 1:i + 1 + H].min() / c[i])
+                   for i in range(0, len(c) - H, 4)]
+            qs = np.quantile(fav, MOMENTUM_TP_QUANTILES)
+            levels = [entry * (1 + sign * q) for q in qs if q * entry >= MOMENTUM_TP_MIN_R * risk]
+    except Exception:
+        levels = []
+    ladder = sorted((levels + fallback)[:2], key=lambda px: sign * (px - entry))
+    return ladder[0], ladder[1]
+
+
 def _load_signal_streak_state():
     """{"COIN_DIRECTION": {"count": int, "last_seen": iso_ts}} for
     MOMENTUM_SIGNAL_PERSISTENCE_SCANS -- ported from 48_momentum_executor.py
@@ -2869,7 +2907,11 @@ def reconcile_pending_entries(broker, open_positions=None, resting_coins=None, l
                       f"TP now, no order sent.")
                 continue
 
-            if strategy in ("momentum", "news"):
+            two_leg_momentum = (strategy == "momentum" and pd.notna(row.get("tp2_sz"))
+                                and float(row["tp2_sz"]) > 0 and pd.notna(row.get("tp2")))
+            if strategy == "news" or (strategy == "momentum" and not two_leg_momentum):
+                # 2026-10-06: momentum rows carrying a two-leg ladder (tp2_sz > 0,
+                # see MOMENTUM_TP_QUANTILES) take the TP1/TP2 branch below instead.
                 # Momentum/news: one TP leg at the full size (Script 27 and
                 # the news scan each produce one target, not two) -- stored
                 # in tp1_oid like meanrevert's first leg, so manage_open_
@@ -3032,6 +3074,21 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None, live=True)
             continue
 
         current_sz = abs(open_positions[coin]["szi"])
+
+        # The position growing is only OUR tranche 2 if our tranche-2 order is
+        # actually gone from the book (2026-10-06, live ETH: a 1.38 manual web-UI
+        # add while the bot's 0.05 tranche-2 order was still resting was taken as
+        # "tranche 2 filled" -- avg entry recomputed from the trigger price, stop
+        # and TPs resized/re-priced around size the bot never placed).
+        resting_int = {int(o) for o in resting_oids if o is not None}
+        t2_still_resting = pd.notna(tranche2_oid) and int(float(tranche2_oid)) in resting_int
+        if current_sz > tranche_sz * 1.5 and t2_still_resting:
+            note = "position grew but this bot's tranche-2 order is still resting -- extra size is NOT the bot's"
+            if row.get("detail") != note:
+                print(f"  !! {row['ticker']} ({coin}): {note} (position {current_sz} vs tranche {tranche_sz}).")
+                send_alert(f"{row['ticker']} ({coin}): {note}. Not finalizing tranche 2.")
+                log_df.loc[idx, "detail"] = note
+            continue
 
         if current_sz > tranche_sz * 1.5:
             if not live:
@@ -5907,8 +5964,16 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
         # data problem, never blocks the entry.
         tranche2_trigger_px = _quantile_tranche2_target(ticker, plan["direction"], plan["entry"], plan["sl1"])
 
-    tp1_sz = broker.round_size(coin, entry_sz / 2) if use_tranches else None
-    tp2_sz = round(entry_sz - tp1_sz, 10) if use_tranches else None
+    # Two-leg TP ladder (2026-10-06) -- see MOMENTUM_TP_QUANTILES. Applied to
+    # every momentum entry except signal types with their own exit design.
+    if plan.get("signal_type") not in MOMENTUM_TP_SIGNAL_TYPES_EXCLUDED:
+        plan["tp1"], plan["tp2"] = _momentum_quantile_tp_ladder(coin, plan["direction"], plan["entry"], plan["sl1"])
+    else:
+        plan["tp2"] = plan["tp1"]
+    tp1_sz = broker.round_size(coin, entry_sz / 2)
+    tp2_sz = round(entry_sz - tp1_sz, 10)
+    if tp1_sz <= 0 or tp2_sz <= 0:   # too small to split -- one full-size leg at tp1
+        tp1_sz, tp2_sz, plan["tp2"] = entry_sz, 0.0, plan["tp1"]
 
     try:
         if use_tranches:
@@ -5980,11 +6045,12 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
 
         if use_tranches:
             return {**base_row, "size": entry_sz, "leverage": leverage, "tp1": plan["tp1"],
-                    "tp2": plan["tp1"], "tp1_sz": tp1_sz, "tp2_sz": tp2_sz,
+                    "tp2": plan["tp2"], "tp1_sz": tp1_sz, "tp2_sz": tp2_sz,
                     "status": status, "detail": detail, "sl_oid": sl_oid,
                     "tranche2_oid": tranche2_oid, "tranche2_trigger_px": tranche2_trigger_px,
                     "tranche2_status": tranche2_status}
         return {**base_row, "size": sz, "leverage": leverage, "tp1": plan["tp1"],
+                "tp2": plan["tp2"], "tp1_sz": tp1_sz, "tp2_sz": tp2_sz,
                 "status": status, "detail": detail, "sl_oid": sl_oid}
     finally:
         if args.live and MOMENTUM_LIVE_ENABLED:

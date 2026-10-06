@@ -24,9 +24,16 @@ INFO_URL = "https://api.hyperliquid.xyz/info"
 
 
 def _post(body, attempts=6):
-    # Backs off on 429 -- the live bot shares this IP's rate-limit budget.
+    # Backs off on 429 (the live bot shares this IP's rate-limit budget) and
+    # on connection/read timeouts.
     for i in range(attempts):
-        r = requests.post(INFO_URL, json=body, timeout=30)
+        try:
+            r = requests.post(INFO_URL, json=body, timeout=30)
+        except requests.exceptions.RequestException:
+            if i == attempts - 1:
+                raise
+            time.sleep(2 ** i)
+            continue
         if r.status_code != 429:
             break
         time.sleep(2 ** i)
