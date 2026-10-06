@@ -2741,6 +2741,16 @@ def reconcile_live_orders(broker):
         log_df.loc[idx, "exit_time"]    = exit_time
         log_df.loc[idx, "closed"]       = True
 
+        # Safety net (2026-10-06, live kBONK): a still-RESTING tranche-2 add on a
+        # position that just went flat is an orphan entry order -- NOT reduce-only,
+        # so if it fills it opens a fresh position with no tracked stop. Normally
+        # reconcile_tranches() cancels it, but it only watches SL_ONLY rows, and
+        # re-protection had flipped kBONK's row to PLACED.
+        t2_oid = row.get("tranche2_oid")
+        if row.get("tranche2_status") == "RESTING" and pd.notna(t2_oid):
+            _cancel_superseded_order(broker, coin, t2_oid, "orphaned tranche-2 add, position closed")
+            log_df.loc[idx, "tranche2_status"] = "CANCELLED"
+
         try:
             intraday = fetch_intraday(f"{coin}/USDC:USDC", interval="1h", limit=720)
             if intraday is not None and len(intraday):
@@ -4735,6 +4745,12 @@ def adopt_unprotected_positions(broker, plan_by_coin_meanrevert, plan_by_coin_mo
             tp_note = f" (TP attach failed, SL is still live: {e})"
 
         row_status = "TP_FAILED" if tp_note else "PLACED"
+        if (already_tracked and log_df.loc[tracked_rows_by_coin[coin]].get("status") == "SL_ONLY"
+                and log_df.loc[tracked_rows_by_coin[coin]].get("tranche2_status") == "RESTING"):
+            # Keep SL_ONLY while a tranche-2 add is still resting (2026-10-06, live kBONK):
+            # reconcile_tranches() only manages SL_ONLY rows -- flipping to PLACED orphaned
+            # the add, which outlived the position as a naked, non-reduce-only SELL.
+            row_status = "SL_ONLY"
         if already_tracked:
             print(f"  {coin}: TRACKED position had NO live protection -- re-protected with "
                   f"fresh SL ${sl_px:,.4g}{tp_note} [{strategy}]{ambiguous_note}.")

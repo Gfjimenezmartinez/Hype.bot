@@ -109,3 +109,18 @@ def test_real_stop_still_counts_as_protection(env):
         broker, plan_by_coin_meanrevert={}, plan_by_coin_momentum={},
         open_positions=positions, open_orders=[], live=True, profile="main")
     assert adopted == [] and broker.stops == []
+
+
+def test_reprotect_keeps_sl_only_while_tranche2_resting(env):
+    # 2026-10-06, live kBONK: re-protection flipped SL_ONLY -> PLACED, so
+    # reconcile_tranches() stopped watching the resting add and it was orphaned.
+    pd.DataFrame([{
+        "timestamp": "2026-10-06T01:24:16", "mode": "LIVE", "ticker": "GRASS", "coin": "GRASS",
+        "direction": "SHORT", "entry_price": 0.6898, "size": 44.9, "sl1": 0.7474,
+        "tp1": 0.5881, "tp2": 0.6423, "status": "SL_ONLY", "closed": False, "strategy": "meanrevert",
+        "tranche2_status": "RESTING", "tranche2_oid": 999,
+    }]).to_csv(env / "live_orders_log.csv", index=False)
+    broker = _RecordingBroker()
+    _run(broker, plan_sl1=1.125)
+    row = live_executor._load_log().iloc[-1]
+    assert row["status"] == "SL_ONLY" and row["tranche2_status"] == "RESTING"
