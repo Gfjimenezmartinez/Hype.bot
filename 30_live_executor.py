@@ -110,6 +110,7 @@ import new_listing_sniper
 import llm_advisor
 import majors_breakout
 import factor_library
+from data_epochs import CLEAN_DATA_START
 import ma_cross_screener
 # Risk guards (cooldown, loss-streak, fractional-Kelly sizing) -- extracted
 # to risk_guards.py 2026-09-11 as a first, bounded step on separating risk
@@ -6952,6 +6953,19 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
             print(f"    {label}: {stats['win_rate']:.1%} win rate  "
                   f"({stats['n_wins']}/{stats['n_trades']} closed trades)  "
                   f"total pnl=${stats['total_pnl']:+,.2f}")
+    # The all-time numbers above mix the user's pre-10/6 manual trades into bot
+    # rows -- this is the clean, bot-only record (see data_epochs.py).
+    try:
+        clean = log_df[pd.to_datetime(log_df["timestamp"], format="mixed") >= pd.Timestamp(CLEAN_DATA_START)]
+        clean_bd = compute_track_record_breakdown(clean) if not clean.empty else None
+        if clean_bd is None:
+            print(f"  Clean record (since {CLEAN_DATA_START[:10]}): no closed trades yet.")
+        else:
+            c = clean_bd["combined"]
+            print(f"  Clean record (since {CLEAN_DATA_START[:10]}, bot only): {c['win_rate']:.1%} win rate  "
+                  f"({c['n_wins']}/{c['n_trades']} closed trades)  total pnl=${c['total_pnl']:+,.2f}")
+    except Exception as e:
+        print(f"  Clean record unavailable ({e})")
 
     # Fetched once per cycle (one bulk /info call), not once per ticker --
     # a fresher execution anchor than plan["entry"]'s daily-bar close, used

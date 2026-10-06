@@ -35,6 +35,7 @@ import re
 import numpy as np
 import pandas as pd
 
+from data_epochs import CLEAN_DATA_START
 from er_shadow_report import _round_trips
 
 SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -106,7 +107,8 @@ def _match_entries(trips, log):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--since", default="2026-09-16")
+    ap.add_argument("--since", default=CLEAN_DATA_START[:10],
+                    help="default: data_epochs.CLEAN_DATA_START (older data mixes in manual trades)")
     ap.add_argument("--profile", default="main")
     ap.add_argument("--exclude-coins", default="ZEC", help="comma list (ZEC trips were accidental)")
     args = ap.parse_args()
