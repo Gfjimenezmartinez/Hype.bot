@@ -73,28 +73,32 @@ _SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 # bots, see 30_live_executor.py's RISK_PROFILES). "scout" is new_listing_
 # sniper.py's own dedicated wallet -- a genuinely independent 4th bot, not
 # triggered from inside the other three's cycles (that would mean multiple
-# processes racing on one shared bucket/log). "momentum" is 48_momentum_
-# executor.py's own dedicated wallet -- a 5th independent bot, same reasoning
-# (its own faster --loop cadence must never race against the daily-bar bots
-# on a shared account). "scalp" is 54_scalp_trader.py's own dedicated
-# wallet -- a 6th independent bot, same reasoning again (fast mean-reversion
-# scalps on a 1-5min bar interval must never race against any of the above
-# on a shared account/bucket). "testnet" is Hyperliquid's sandbox, unrelated
-# to risk tier, used for testing any of the others' logic without real money.
-# "fade" (2026-08-07, explicit user ask) is 30_live_executor.py's own
-# opposite-of-every-signal wallet, a 7th independent bot for the exact same
-# reason as scout/momentum/scalp above -- it must never share a wallet with
-# the strategy it's inverting. "restart" (2026-08-07, explicit user ask) is
-# an 8th independent wallet running the SAME logic/risk-tier as "main" --
-# exists purely so a clean wallet's equity/state/log history isn't tangled
-# up with "main"'s accumulated manual trades and this week's incidents.
+# processes racing on one shared bucket/log). "testnet" is Hyperliquid's
+# sandbox, unrelated to risk tier, used for testing any of the others' logic
+# without real money. "fade" (2026-08-07, explicit user ask) is
+# 30_live_executor.py's own opposite-of-every-signal wallet, an independent
+# bot for the exact same reason as scout above -- it must never share a
+# wallet with the strategy it's inverting. "restart" (2026-08-07, explicit
+# user ask) is another independent wallet running the SAME logic/risk-tier
+# as "main" -- exists purely so a clean wallet's equity/state/log history
+# isn't tangled up with "main"'s accumulated manual trades and this week's
+# incidents.
+#
+# "momentum" and "scalp" REMOVED (2026-09-14) -- 48_momentum_executor.py and
+# 54_scalp_trader.py, the only two callers that ever constructed a broker
+# with either profile, were both retired the same day (neither had ever
+# traded: momentum's wallet checked at $0.0005 equity/no open positions,
+# scalp's config never even existed). config.momentum.json itself is left
+# on disk deliberately -- deleting real wallet credentials isn't part of a
+# dead-code cleanup -- but nothing in this repo constructs
+# HyperliquidBroker(profile="momentum"/"scalp") anymore; do so via a
+# one-off script (as this dust-balance check itself did) if you ever need
+# to look at that wallet again, not through either of these dicts.
 _CONFIG_PATHS = {
     "main": os.path.join(_SUITE_DIR, "config.json"),
     "aggressive": os.path.join(_SUITE_DIR, "config.aggressive.json"),
     "conservative": os.path.join(_SUITE_DIR, "config.conservative.json"),
     "scout": os.path.join(_SUITE_DIR, "config.scout.json"),
-    "momentum": os.path.join(_SUITE_DIR, "config.momentum.json"),
-    "scalp": os.path.join(_SUITE_DIR, "config.scalp.json"),
     "testnet": os.path.join(_SUITE_DIR, "config.testnet.json"),
     "fade": os.path.join(_SUITE_DIR, "config.fade.json"),
     "restart": os.path.join(_SUITE_DIR, "config.restart.json"),
@@ -104,8 +108,6 @@ _API_URLS = {
     "aggressive": MAINNET_API_URL,
     "conservative": MAINNET_API_URL,
     "scout": MAINNET_API_URL,
-    "momentum": MAINNET_API_URL,
-    "scalp": MAINNET_API_URL,
     "testnet": TESTNET_API_URL,
     "fade": MAINNET_API_URL,
     "restart": MAINNET_API_URL,
@@ -133,6 +135,18 @@ class HyperliquidBroker:
     # (the exact scenario a stop-loss exists for) can leave the IOC order
     # unable to fill, i.e. an unprotected position during a crash.
     TRIGGER_SLIPPAGE = 0.05
+
+    # get_order_book_imbalance()'s order-count confidence weight, per price
+    # level: n / (n + K). n=1 (one order carrying all of a level's size --
+    # the textbook spoofed-wall shape) gets weight 1/(1+K); a level split
+    # across many orders approaches full weight as n grows. Mirrors risk_
+    # guards.py's KELLY_SHRINKAGE_PSEUDOCOUNT idiom (same "trust it more as
+    # the sample backing it grows" shape). K=1 chosen against real observed
+    # order counts on this exchange (confirmed live 2026-09-29: n=1-6
+    # typical on a mid-cap like AVAX, n up to ~20 on BTC) -- big enough to
+    # visibly discount an n=1 level, small enough that ordinary n=3-6
+    # levels still keep most of their weight.
+    ORDER_COUNT_SHRINKAGE_PSEUDOCOUNT = 1.0
 
     def __init__(self, profile: str = "main"):
         if profile not in _API_URLS:
@@ -338,6 +352,28 @@ class HyperliquidBroker:
         get_open_positions(), only this distinguishes the two)."""
         return _with_retry(lambda: self.info.open_orders(self.account_address))
 
+    def get_frontend_open_orders(self) -> list:
+        """Same resting orders as get_open_orders(), but via Hyperliquid's
+        richer frontendOpenOrders endpoint, which additionally carries
+        orderType ("Stop Market"/"Take Profit Market"/"Limit"),
+        isTrigger, and triggerPx/triggerCondition -- fields the plain
+        openOrders endpoint never includes.
+
+        2026-10-01, real bug found live: check_stop_coverage_gaps() was
+        built to tell a genuine stop-loss apart from a take-profit by
+        checking `"Stop" in order.get("orderType", "")`, but its caller
+        fed it get_open_orders()'s plain list -- which has no orderType
+        key at all, ever -- so that check silently evaluated `"Stop" in
+        ""` (always False) for every order, every time. The result:
+        stop_sz was always computed as 0 regardless of how well-protected
+        a position actually was, so the alert reported EVERY open
+        position as 100% unprotected on its first check, permanently --
+        confirmed live against ETH and STX, both of which had a real,
+        full-size "Stop Market" order resting the whole time. Use this
+        method, not get_open_orders(), anywhere real stop-vs-TP
+        classification matters."""
+        return _with_retry(lambda: self.info.frontend_open_orders(self.account_address))
+
     def get_live_mids(self) -> dict:
         """coin -> current mid price for every actively traded coin, one
         bulk /info call (Hyperliquid's allMids). Meant to be called ONCE per
@@ -363,6 +399,150 @@ class HyperliquidBroker:
             return best_bid, best_ask
         except Exception:
             return None, None
+
+    def get_order_book_imbalance(self, coin: str, depth_levels: int = 10):
+        """Sums resting size across the top `depth_levels` price levels on
+        each side of `coin`'s live L2 book (2026-09-14, explicit user
+        request: "if we see a big sell in our order book, more sellers
+        than buyers, it's obvious we'll see a major downfall, and vice
+        versa"). A second, independent l2_snapshot fetch from
+        get_best_bid_ask() above, not merged into it -- same "duplicate a
+        few lines rather than thread a shared helper through a live,
+        working entry path" precedent 30_live_executor.py's own tranche-
+        averaging code already follows; keeps this addition from risking
+        the already-live spread-check callers of get_best_bid_ask().
+
+        Returns {"imbalance": float in [-1, 1], "bid_volume": float,
+        "ask_volume": float, "levels_used": int, "imbalance_weighted": float,
+        "bid_volume_weighted": float, "ask_volume_weighted": float} --
+        positive imbalance means more resting BUY-side size (bullish tilt), negative means
+        more SELL-side (bearish tilt) -- or None on any failure/empty
+        book (never raises), same fail-open convention as
+        get_best_bid_ask() just above.
+
+        Reads a SNAPSHOT of resting size, not executed trade flow -- easy
+        to spoof (post-then-cancel) on a thin book, which is exactly why
+        30_live_executor.py's own use of this treats it as a soft veto on
+        an already-generated signal, never a standalone reason to trade.
+
+        The *_weighted fields (2026-09-30, explicit user request to think
+        like an HFT about the book: "pro rata allocation, etc.") are a
+        SEPARATE, order-count-aware version of the same quantity, aimed at
+        exactly the spoofing weakness the paragraph above already names:
+        a level's raw `sz` is weighted down when it's carried by very few
+        resting orders (`n`, already in Hyperliquid's own L2 response but
+        unused until now) -- one whale order posting a big wall counts for
+        LESS than the same total size spread across many independent
+        orders, which is much likelier to be real, sticky interest.
+        ORDER_COUNT_SHRINKAGE_PSEUDOCOUNT controls how hard the discount
+        bites. The raw "imbalance"/"bid_volume"/"ask_volume" fields are
+        still computed EXACTLY as before, unchanged, and still returned --
+        but LIVE as of 2026-09-30 (explicit user request, same day this
+        was added), 30_live_executor.py's _orderbook_imbalance_size_
+        multiplier() reads "imbalance_weighted" (falling back to raw
+        "imbalance" only if a caller's broker doesn't provide it), so the
+        real live size-scaling decision now IS the order-count-aware
+        one."""
+        try:
+            native = self.resolve_native_coin(coin)
+            book = _with_retry(lambda: self.info.l2_snapshot(native))
+            bids, asks = book["levels"][0], book["levels"][1]
+            bid_levels, ask_levels = bids[:depth_levels], asks[:depth_levels]
+            bid_volume = sum(float(lvl["sz"]) for lvl in bid_levels)
+            ask_volume = sum(float(lvl["sz"]) for lvl in ask_levels)
+            total = bid_volume + ask_volume
+            if total <= 0:
+                return None
+
+            k = self.ORDER_COUNT_SHRINKAGE_PSEUDOCOUNT
+
+            def _weighted_volume(levels):
+                total_w = 0.0
+                for lvl in levels:
+                    n = float(lvl.get("n", 1) or 1)
+                    total_w += float(lvl["sz"]) * (n / (n + k))
+                return total_w
+
+            bid_volume_weighted = _weighted_volume(bid_levels)
+            ask_volume_weighted = _weighted_volume(ask_levels)
+            total_weighted = bid_volume_weighted + ask_volume_weighted
+            imbalance_weighted = ((bid_volume_weighted - ask_volume_weighted) / total_weighted
+                                   if total_weighted > 0 else 0.0)
+
+            return {"imbalance": (bid_volume - ask_volume) / total,
+                    "bid_volume": bid_volume, "ask_volume": ask_volume,
+                    "imbalance_weighted": imbalance_weighted,
+                    "bid_volume_weighted": bid_volume_weighted,
+                    "ask_volume_weighted": ask_volume_weighted,
+                    "levels_used": min(len(bids), len(asks), depth_levels)}
+        except Exception:
+            return None
+
+    def get_book_pressure(self, coin: str):
+        """Best bid/ask PLUS the size resting at each, and the two derived
+        quantities that size unlocks -- spread_pct and micro_price -- from
+        a single live L2 book fetch.
+
+        Extracted as its own method (2026-09-29, explicit user request to
+        use more of the order book: L1 top-of-book/spread, L2 market-by-
+        price/depth -- see chat) rather than added onto get_best_bid_ask()
+        above -- same "duplicate a few lines rather than thread a shared
+        helper through a live, working entry path" precedent get_order_
+        book_imbalance() already established in this file: get_best_bid_
+        ask()'s three existing entry-path callers (meanrevert/momentum/
+        news, 30_live_executor.py) are live and tested today off its
+        current 2-tuple return shape, and this needs the SIZE at each
+        level too, which that method deliberately never exposed.
+
+        NOTE on Hyperliquid's own L2 response: each level also carries an
+        `n` field (number of distinct resting orders at that price) --
+        real Level 3 (individual order IDs/sizes/timestamps, true FIFO/
+        pro-rata reconstruction) is NOT exposed by this or any public
+        Hyperliquid endpoint (would leak counterparty identity); `n` is
+        the closest thing available and isn't used by this method yet.
+
+        micro_price ("microprice" in the market-microstructure
+        literature, e.g. Stoikov 2018) weights EACH side's price by the
+        OPPOSITE side's resting size: heavy size resting on the ask
+        (sellers) pulls fair value DOWN toward the bid (that supply has
+        to be absorbed before price can rise through it), and vice versa.
+        A strictly better fair-value estimate than the plain mid whenever
+        the book is lopsided; identical to the mid when it's balanced
+        (bid_sz == ask_sz). LIVE as of 2026-09-30 (explicit user request,
+        same day this method was added, to wire it in immediately rather
+        than validate against logged data first): 30_live_executor.py's
+        three entry paths use it to tighten tolerant_entry_px further,
+        bounded by construction (micro_price always sits between best_bid
+        and best_ask, so this can only bring the resting price closer to
+        the bound the existing best_bid/best_ask step already set, never
+        past it) -- see those call sites' own comments.
+
+        Returns None on any failure/empty book (same fail-open contract
+        as get_best_bid_ask/get_order_book_imbalance), else:
+            {"best_bid", "best_ask", "bid_sz", "ask_sz",
+             "mid", "micro_price", "spread_pct"}
+        spread_pct is (ask-bid)/bid, matching the formula already live at
+        every entry-path call site today (kept identical on purpose --
+        this method is meant to REPLACE that inline calculation, not add
+        a second, differently-defined one)."""
+        try:
+            native = self.resolve_native_coin(coin)
+            book = _with_retry(lambda: self.info.l2_snapshot(native))
+            bids, asks = book["levels"][0], book["levels"][1]
+            if not bids or not asks:
+                return None
+            best_bid, bid_sz = float(bids[0]["px"]), float(bids[0]["sz"])
+            best_ask, ask_sz = float(asks[0]["px"]), float(asks[0]["sz"])
+            if best_bid <= 0 or best_ask <= 0:
+                return None
+            total_sz = bid_sz + ask_sz
+            micro_price = ((best_bid * ask_sz + best_ask * bid_sz) / total_sz
+                            if total_sz > 0 else (best_bid + best_ask) / 2)
+            return {"best_bid": best_bid, "best_ask": best_ask, "bid_sz": bid_sz, "ask_sz": ask_sz,
+                    "mid": (best_bid + best_ask) / 2, "micro_price": micro_price,
+                    "spread_pct": (best_ask - best_bid) / best_bid}
+        except Exception:
+            return None
 
     def transfer_to_perps(self, amount: float):
         """Moves `amount` USDC from Spot into the Perps margin account --
@@ -391,14 +571,54 @@ class HyperliquidBroker:
         arm this while any position is open."""
         return self.exchange.schedule_cancel(cancel_time_ms)
 
-    def market_close(self, coin: str):
-        """Reduce-only IOC market close of the FULL current position in
-        `coin` -- thin passthrough to the SDK's own market_close, which
-        looks up the live position itself (no stale size passed in) and
-        submits at an aggressive slippage-bounded price. Used by
-        close_small_positions.py; not called anywhere in the automated
-        --loop."""
-        return self.exchange.market_close(coin)
+    def market_close(self, coin: str, sz: float = None):
+        """Reduce-only IOC market close of `coin` -- thin passthrough to the
+        SDK's own market_close, which looks up the live position itself (no
+        stale size passed in when `sz` is None) and submits at an
+        aggressive slippage-bounded price. `sz` (2026-09-17, new_listing_
+        sniper.py's partial take-profit) closes only that much of the
+        position instead of the full thing -- the SDK's own market_close
+        already supports this, this wrapper just never exposed it before
+        since nothing needed a partial close until now. Used by
+        close_small_positions.py (full close) and new_listing_sniper.py
+        (partial); not called anywhere in 30_live_executor.py's own
+        --loop.
+
+        BUG FIX (2026-10-05, live GRASS short): the SDK's market_close
+        fails SILENTLY two ways -- returns None when no position matches
+        `coin` (exact-case match, so e.g. 'KBONK' vs native 'kBONK'), and
+        returns a top-level status 'ok' carrying a per-order 'error' when
+        the IOC is rejected or can't match. Every force-close in
+        30_live_executor.py does `market_close(); then cancel every resting
+        order on the coin`, relying on an exception to skip the cancels --
+        so a silent failure cancelled GRASS's SL + tranche-2 add while the
+        position stayed open, naked for ~14.5h until re-protection fired.
+        Now raises RuntimeError on: no matching position, any order error,
+        or an IOC that filled less than the requested size (the remainder
+        is still open and still needs its stop). Every caller already
+        catches exceptions from this as "close failed, still open"."""
+        native = self.resolve_native_coin(coin)
+        if sz is None:
+            # Pin the full size up front so a partial IOC fill is detectable below.
+            pos = self.get_open_positions().get(native)
+            if pos is None:
+                raise RuntimeError(f"market_close({native}): no open position found to close")
+            sz = abs(float(pos["szi"]))
+        resp = self.exchange.market_close(native, sz=sz)
+        if resp is None:
+            raise RuntimeError(f"market_close({native}): no open position found to close")
+        if resp.get("status") != "ok" or not isinstance(resp.get("response"), dict):
+            raise RuntimeError(f"market_close({native}) rejected: {resp}")
+        statuses = resp["response"].get("data", {}).get("statuses", [])
+        errors = [s["error"] for s in statuses if isinstance(s, dict) and "error" in s]
+        if errors or not statuses:
+            raise RuntimeError(f"market_close({native}) rejected: {'; '.join(errors) or resp}")
+        filled = sum(float(s["filled"]["totalSz"]) for s in statuses
+                     if isinstance(s, dict) and "filled" in s)
+        if filled + 1e-12 < float(sz) * 0.999:
+            raise RuntimeError(f"market_close({native}) only partially filled: "
+                               f"{filled} of {sz} -- remainder still open")
+        return resp
 
     def get_fills_since(self, coin: str, start_time_ms: int) -> list:
         """Fills for `coin` at or after start_time_ms, each with closedPnl,
@@ -441,6 +661,25 @@ class HyperliquidBroker:
         asset = self.info.coin_to_asset[self.resolve_native_coin(coin)]
         return self.info.asset_to_sz_decimals[asset]
 
+    _max_leverage_cache = None   # per-instance, lazy -- see get_max_leverage()
+
+    def get_max_leverage(self, coin: str) -> float:
+        """Hyperliquid's own per-coin leverage ceiling (2026-09-16, explicit
+        user request: "i want to use max leverage" -- confirmed live this
+        varies a lot per coin: BTC 40x, ETH 25x, DOGE/ZEC 10x, MORPHO/ATOM
+        5x. The SDK's Info object caches szDecimals per asset (see
+        _sz_decimals above) but NOT maxLeverage, so this fetches+caches
+        info.meta()'s universe once per broker instance -- static exchange
+        config, never changes mid-session, no reason to re-fetch per call.
+        Raises KeyError (via resolve_native_coin) if the coin isn't found,
+        same fail-loud contract as _sz_decimals -- a caller sizing a REAL
+        leveraged order must never silently fall back to a wrong number
+        here."""
+        if self._max_leverage_cache is None:
+            meta = _with_retry(lambda: self.info.meta())
+            self._max_leverage_cache = {u["name"]: float(u["maxLeverage"]) for u in meta["universe"]}
+        return self._max_leverage_cache[self.resolve_native_coin(coin)]
+
     def round_size(self, coin: str, sz: float) -> float:
         """Floor to the coin's lot size — never round up past the risk
         budget a caller computed."""
@@ -453,6 +692,41 @@ class HyperliquidBroker:
         Hyperliquid's own tick-size rule for perps."""
         decimals = self._sz_decimals(coin)
         return round(float(f"{px:.5g}"), 6 - decimals)
+
+    def nudge_stop_away_from_round_number(self, coin: str, stop_px: float, is_buy: bool,
+                                           buffer_pct: float = 0.003) -> float:
+        """
+        2026-09-11, ported from a real trading-community lesson (The
+        CryptoCartel Guidebook's "How Not To Be Shaken Out" / stop-hunt
+        chapter): a stop-loss resting exactly at an obvious, round,
+        "everyone would put it there" price level is a preferred target
+        for a brief liquidating wick-through before the real move resumes
+        -- confirmed this suite had NO awareness of this anywhere (every
+        SL is computed purely from ATR/volatility distance off entry,
+        with no check for "does this happen to land on a psychological
+        level"). 51_hawkes_cascade_model.py models cascade DYNAMICS
+        statistically but is a standalone research script, never wired
+        into where a real stop actually gets placed.
+
+        ONLY ever pushes the stop FURTHER from entry (never tighter) --
+        this is purely "give it a little more room to not sit exactly on
+        the obvious level," never a risk INCREASE beyond a small buffer,
+        and never a risk DECREASE. "Round" is scale-aware (checks 1x/0.5x/
+        0.25x/0.1x steps of the price's own order of magnitude), not a
+        fixed absolute grid -- a $0.0033 altcoin and a $77,000 BTC each
+        get checked against round numbers AT THEIR OWN SCALE.
+        """
+        if stop_px <= 0:
+            return stop_px
+        magnitude = 10 ** math.floor(math.log10(stop_px))
+        candidates = [round(stop_px / (magnitude * f)) * (magnitude * f)
+                      for f in (1.0, 0.5, 0.25, 0.1)]
+        nearest_round = min(candidates, key=lambda c: abs(c - stop_px))
+        if abs(stop_px - nearest_round) / stop_px >= buffer_pct:
+            return stop_px   # not suspiciously close to a round level -- leave it alone
+        push = stop_px * buffer_pct
+        nudged = stop_px - push if is_buy else stop_px + push
+        return self.round_price(coin, nudged)
 
     # ── Orders ──────────────────────────────────────────────
     def set_leverage(self, coin: str, leverage: int):

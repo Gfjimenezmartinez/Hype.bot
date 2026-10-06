@@ -28,6 +28,7 @@ from contextlib import contextmanager
 import warnings
 warnings.filterwarnings("ignore")
 
+import clock
 from data_loader import (load_all_assets, LOOKBACK_DAYS, format_price,
                           fetch_intraday, fetch_ohlcv, SYMBOLS, COMMON_SYMBOLS,
                           get_or_refresh_cache, load_json_cache, CACHE_DIR)
@@ -341,7 +342,10 @@ def is_quantile_timeframe_cached(symbol: str, ttl_hours: float = QUANTILE_TIMEFR
         entry = cache.get(symbol)
         if not entry:
             return False
-        return (pd.Timestamp.now().timestamp() - entry.get("ts", 0)) / 3600 < ttl_hours
+        # 2026-09-16: was pd.Timestamp.now().timestamp() -- same bug data_loader.py's
+        # own cache already had fixed (treats local wall-clock as if it were UTC,
+        # making a stale cache look fresher than it is). See clock.py's own docstring.
+        return (clock.utc_now_epoch() - entry.get("ts", 0)) / 3600 < ttl_hours
     except Exception:
         return False
 
@@ -447,17 +451,16 @@ def trade_planner_lookahead_guard():
     record), WALKFORWARD_MODEL_SELECTION / CONTROLLER_WALKFORWARD_SELECTION
     (both reflect TODAY's walk-forward-validated cache, not what was
     knowable at any historical bar)."""
-    original = (_r17.ML_AVAILABLE, _r17.ADAPTIVE_SIGNAL_WEIGHTS,
-                _r17.WALKFORWARD_MODEL_SELECTION, _r17.CONTROLLER_WALKFORWARD_SELECTION)
-    _r17.ML_AVAILABLE = False
-    _r17.ADAPTIVE_SIGNAL_WEIGHTS = False
-    _r17.WALKFORWARD_MODEL_SELECTION = False
-    _r17.CONTROLLER_WALKFORWARD_SELECTION = False
-    try:
+    # 2026-10-05: per-THREAD override, not a module-global flip. This guard
+    # also runs inside 30_live_executor's ThreadPoolExecutor (17's
+    # generate_plan() calls STRATEGIES["TradePlanner"] for a per-ticker
+    # strategy override), where flipping _r17's globals switched these off
+    # for every concurrently-planning ticker and could race-restore them to
+    # False permanently. See 17_trade_planner.override_flags().
+    with _r17.override_flags(ML_AVAILABLE=False, ADAPTIVE_SIGNAL_WEIGHTS=False,
+                             WALKFORWARD_MODEL_SELECTION=False,
+                             CONTROLLER_WALKFORWARD_SELECTION=False):
         yield
-    finally:
-        (_r17.ML_AVAILABLE, _r17.ADAPTIVE_SIGNAL_WEIGHTS,
-         _r17.WALKFORWARD_MODEL_SELECTION, _r17.CONTROLLER_WALKFORWARD_SELECTION) = original
 
 
 def strat_trade_planner(df, ticker=None):

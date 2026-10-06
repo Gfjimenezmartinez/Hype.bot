@@ -35,7 +35,8 @@ import warnings
 warnings.filterwarnings("ignore")
 
 from data_loader import (load_all_assets, LOOKBACK_DAYS, DISPLAY_NAMES,
-                          format_price, price_decimals, SYMBOLS, COMMON_SYMBOLS, load_all_funding)
+                          format_price, price_decimals, SYMBOLS, COMMON_SYMBOLS, load_all_funding,
+                          CACHE_DIR, load_json_cache)
 import macro_events   # FOMC/crypto-policy calendar + live news dampener (2026-08-19) --
                        # see that module's docstring. generate_plan() is meanrevert's own
                        # signal generator -- the strategy that actually opened the SOL/AVAX
@@ -252,6 +253,55 @@ ADAPTIVE_SIGNAL_WEIGHTS = True  # Script 16 sets this False for its backtest
 # this False for its backtest too.
 WALKFORWARD_MODEL_SELECTION = True
 
+# Per-THREAD overrides of ML_AVAILABLE / WALKFORWARD_MODEL_SELECTION /
+# CONTROLLER_WALKFORWARD_SELECTION (2026-10-05, real live bug).
+# 30_live_executor.py runs generate_plan() on a ThreadPoolExecutor and used
+# to skip cold walk-forward sweeps by flipping these MODULE globals for one
+# ticker -- which (a) disabled them for every other ticker planning
+# concurrently, and (b) raced on save/restore (thread A saves True & sets
+# False, B saves False, A restores True, B restores False) leaving them
+# stuck False for the rest of the process. Net effect in the live log:
+# ml_signal empty on 10,243 of 10,249 meanrevert rows since 9/16, with
+# walk-forward forecast-model and controller selection likely off too.
+# Reads go through _flag(): a thread-local override if set, else the
+# module global (so 16_backtesting.py's process-wide pin still works).
+import threading as _threading
+from contextlib import contextmanager as _contextmanager
+
+_flag_overrides = _threading.local()
+_MISSING = object()
+
+
+def _flag(name):
+    return getattr(_flag_overrides, name, globals()[name])
+
+
+@_contextmanager
+def override_flags(**flags):
+    """Set module flags for generate_plan() calls on THIS thread only, until
+    the block exits. Nestable (restores the previous per-thread value, not
+    just the global). Used by both 30_live_executor's cold-sweep skip and
+    16_backtesting.trade_planner_lookahead_guard -- the latter runs inside
+    live planning threads too, via a TradePlanner strategy override."""
+    previous = {name: getattr(_flag_overrides, name, _MISSING) for name in flags}
+    for name, value in flags.items():
+        setattr(_flag_overrides, name, value)
+    try:
+        yield
+    finally:
+        for name, value in previous.items():
+            if value is _MISSING:
+                if hasattr(_flag_overrides, name):
+                    delattr(_flag_overrides, name)
+            else:
+                setattr(_flag_overrides, name, value)
+
+
+def skip_walkforward_selection_this_thread():
+    """Disable ML + walk-forward model/controller selection on THIS thread."""
+    return override_flags(ML_AVAILABLE=False, WALKFORWARD_MODEL_SELECTION=False,
+                          CONTROLLER_WALKFORWARD_SELECTION=False)
+
 _signal_hit_rate_cache = None
 
 
@@ -289,7 +339,7 @@ def signal_modulator_weight(signal_col):
     ('ml_correct' or 'bayes_correct'), falling back to
     FIXED_MODULATOR_WEIGHT until enough graded history exists or when
     ADAPTIVE_SIGNAL_WEIGHTS is off (Script 16's backtest)."""
-    if not ADAPTIVE_SIGNAL_WEIGHTS:
+    if not _flag("ADAPTIVE_SIGNAL_WEIGHTS"):
         return FIXED_MODULATOR_WEIGHT
     global _signal_hit_rate_cache
     if _signal_hit_rate_cache is None:
@@ -362,7 +412,7 @@ def _raw_forecast_return(returns, horizon=5, df=None, ticker=None):
     # winning is meaningful too: it means nothing tested beats a
     # no-change forecast right now, so fc_total correctly comes back ~0
     # instead of leaning on a forecast that has no real edge.
-    if (WALKFORWARD_AVAILABLE and WALKFORWARD_MODEL_SELECTION
+    if (WALKFORWARD_AVAILABLE and _flag("WALKFORWARD_MODEL_SELECTION")
             and ticker is not None and len(returns) >= 90):
         try:
             best_model = get_cached_best_model(ticker, returns, horizon_days=horizon)
@@ -481,16 +531,127 @@ def quantile_extreme_signal(returns, lookback=60, extreme_pct=0.90):
     return {"direction": None, "last_return": last_return, "threshold": None}
 
 
-def quantile_levels(returns, price, lookback=60):
+DEFAULT_QUANTILE_LEVELS = [0.02, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.98]
+
+
+def quantile_levels(returns, price, lookback=60, quantiles=None):
+    """`quantiles` (2026-09-14, added for the quantile-based tranche-
+    averaging shadow test in 30_live_executor.py -- see that file's
+    _log_shadow_quantile_tranche()): defaults to DEFAULT_QUANTILE_LEVELS,
+    byte-for-byte what every existing caller already got, so this is a
+    pure addition, not a behavior change for anyone not passing it. A
+    caller wanting a finer step size (e.g. the shadow test's 0.60-0.90
+    ladder, to check whether a smaller step than the coarse 0.75->0.90
+    jump would actually get touched more often) passes its own list."""
     r = returns.iloc[-lookback:].values
     best_dist, best_params = _fit_return_distribution(r)
 
     levels = {}
     if best_dist:
-        for q in [0.02, 0.05, 0.10, 0.25, 0.50, 0.75, 0.90, 0.95, 0.98]:
+        for q in (quantiles if quantiles is not None else DEFAULT_QUANTILE_LEVELS):
             qr = float(best_dist.ppf(q, *best_params))
             levels[q] = price * np.exp(qr)
     return levels
+
+
+# ============================================================
+# SL/TP Hit Probability
+# ============================================================
+# 2026-09-14, explicit user request: "shouldn't we have a mathematical
+# formula that tells us the probability it will hit this SL or TP, and
+# that should also influence our decision." Answers exactly that -- a
+# closed-form probability, not a backtested win-rate estimate.
+
+def barrier_hit_probability(entry, sl, tp, direction, sigma, mu=0.0):
+    """P(price hits `tp` before `sl`), in closed form.
+
+    Models log-price as an arithmetic Brownian motion (drift `mu`,
+    volatility `sigma`, both per the SAME time unit -- e.g. both daily;
+    the result, theta = 2*mu/sigma**2, is time-unit-invariant as long as
+    mu/sigma are consistent, so no holding-period/horizon parameter is
+    needed at all) and solves the classic two-absorbing-barrier hitting
+    problem: f(x) with (sigma**2/2) f'' + mu f' = 0, f(lower)=0,
+    f(upper)=1. This is the same closed-form result behind double-
+    barrier/double-no-touch option pricing (Karlin & Taylor, "A First
+    Course in Stochastic Processes", ch. 7's Brownian-motion-with-drift
+    gambler's-ruin problem, continuous analogue of the discrete one).
+
+    Working in LOG-price space (like quantile_levels()/
+    quantile_extreme_signal() above) makes this scale-free -- a $1
+    altcoin and BTC at $60k are directly comparable once distances are
+    log-returns, not dollars.
+
+    `mu` defaults to 0 (driftless) ON PURPOSE. This is the same point
+    raised directly with the user: a return series' sample MEAN is a far
+    noisier estimator than its standard deviation at any data scale this
+    system realistically has (daily/weekly bars, tens to low hundreds of
+    observations) -- "mu is unknowable, sigma is knowable." With mu=0
+    this collapses to the textbook driftless limit, a/(a+b): a pure
+    risk:reward-geometry probability (how much closer is the target than
+    the stop, in log-price terms), with NO dependency on sigma at all.
+    That's deliberate -- it means this function reads as an honest
+    "is this a mathematically sane bet size" check on the SL/TP levels
+    generate_plan() already built, not a second, circular directional
+    forecast stacked on top of the regime/quantile/trend signal that
+    already picked the direction. Pass a nonzero mu only if you have a
+    principled (not raw-sample-mean) reason to.
+
+    Returns a float in [0, 1]. Degenerate inputs (SL/TP on the wrong
+    side of entry, non-positive sigma) return 0.5 -- fail neutral, same
+    convention as this file's other fail-open helpers."""
+    if entry <= 0 or sl <= 0 or tp <= 0 or sigma is None or sigma <= 0 or np.isnan(sigma):
+        return 0.5
+    if direction == "LONG":
+        a = np.log(entry / sl)    # log-distance down to the stop
+        b = np.log(tp / entry)    # log-distance up to the target
+        drift = mu
+    elif direction == "SHORT":
+        a = np.log(sl / entry)    # log-distance up to the stop
+        b = np.log(entry / tp)    # log-distance down to the target
+        drift = -mu
+    else:
+        return 0.5
+    if a <= 0 or b <= 0:
+        return 0.5   # SL/TP placed on the wrong side of entry -- degenerate plan
+
+    if abs(drift) < 1e-12:
+        return float(np.clip(a / (a + b), 0.0, 1.0))
+
+    theta = 2.0 * drift / (sigma ** 2)
+    # Branch on theta's sign so np.exp() only ever sees a <= 0 argument --
+    # underflows silently to 0.0, never overflows to inf/nan. (An earlier
+    # version clipped both exponents to a flat +-700 bound; for extreme
+    # theta that clip made exp_a and exp_ab collide at the SAME saturated
+    # value, e.g. saturating to P=1 instead of the correct P=0 -- caught
+    # by test_barrier_hit_probability_extreme_drift_saturates_without_error.)
+    if theta > 0:
+        # -theta*a and -theta*(a+b) are both <= 0 here -- direct and safe.
+        exp_a  = np.exp(-theta * a)
+        exp_ab = np.exp(-theta * (a + b))
+        denominator = 1.0 - exp_ab
+        if abs(denominator) < 1e-300:
+            return float(np.clip(a / (a + b), 0.0, 1.0))
+        return float(np.clip((1.0 - exp_a) / denominator, 0.0, 1.0))
+    else:
+        # theta < 0: the naive (1-e^x)/(1-e^y) form has x=-theta*a>0 and
+        # y=-theta*(a+b)>0, both potentially huge. Divide numerator and
+        # denominator through by e^y first (algebraically identical,
+        # verified by hand) so every exponent below is <= 0.
+        theta_abs = -theta
+        exp_negM = np.exp(-theta_abs * (a + b))   # e^-y, in [0, 1]
+        exp_negThetaB = np.exp(-theta_abs * b)    # in (0, 1]
+        denominator = exp_negM - 1.0
+        if abs(denominator) < 1e-300:
+            return float(np.clip(a / (a + b), 0.0, 1.0))
+        return float(np.clip((exp_negM - exp_negThetaB) / denominator, 0.0, 1.0))
+
+
+# Conservative -- see generate_plan()'s use of this constant for exactly
+# which setups it actually catches (rare, by design: existing atr_mult_
+# tp1/sl1 sizing already stays inside this floor; it mainly catches
+# quantile-clamped tp1 targets pushed unusually far without sl1 moving
+# with them).
+HIT_PROBABILITY_FLOOR = 0.30
 
 
 # ============================================================
@@ -689,8 +850,8 @@ def calc_leverage(regime_id, ann_vol, conviction, df=None, ticker=None, max_leve
 
     if CONTROL_AVAILABLE and df is not None:
         try:
-            wf_ticker = ticker if CONTROLLER_WALKFORWARD_SELECTION else None
-            wf_regime = regime_id if CONTROLLER_WALKFORWARD_SELECTION else None
+            wf_ticker = ticker if _flag("CONTROLLER_WALKFORWARD_SELECTION") else None
+            wf_regime = regime_id if _flag("CONTROLLER_WALKFORWARD_SELECTION") else None
             ctrl = get_optimal_position(df, method="lqr", ticker=wf_ticker, regime_id=wf_regime)
             # Raw LQR pull is tiny by construction (heavily cost-penalized);
             # tanh-squash it into a [0.7, 1.0] modulator instead of letting
@@ -713,9 +874,26 @@ def calc_position_size(capital, price, stop_pct, leverage, max_risk_pct=MAX_RISK
     if capital <= 0:
         return 0.0, 0.0   # nothing to size a position with -- e.g. live equity is genuinely $0
     risk_amount = capital * max_risk_pct
-    risk_per_share = price * abs(stop_pct)
-    if risk_per_share < 0.001:
+    # 2026-10-01, real bug found live: this used to be `if risk_per_share <
+    # 0.001: return 0.0, 0.0` -- an ABSOLUTE dollar-per-share floor that
+    # implicitly assumed "normal" asset prices. For a legitimately cheap,
+    # sub-cent asset (confirmed live: KBONK at $0.00386, PUMP at $0.0057,
+    # both whole-units-only on Hyperliquid) an entirely ordinary 3-6% stop
+    # produces risk_per_share well under $0.001 even though nothing about
+    # the trade is degenerate -- shares = risk_amount / risk_per_share is
+    # SUPPOSED to come out large for a cheap asset (thousands of units,
+    # not an error), and the leverage/max_position_pct cap just below
+    # already clamps that back down safely regardless of how large it
+    # starts. The floor was silently zeroing every KBONK/PUMP candidate
+    # system-wide (confirmed: 153+ "size rounds to 0" skips in one
+    # session) while adding no real protection the capped_pct clamp
+    # doesn't already provide. The ACTUAL degenerate cases -- a non-
+    # positive price or a zero/negative stop distance, either of which
+    # would divide by zero or point the position the wrong way -- are
+    # what this guards against now instead.
+    if price <= 0 or stop_pct == 0:
         return 0.0, 0.0
+    risk_per_share = price * abs(stop_pct)
     shares = risk_amount / risk_per_share
     notional = shares * price
     position_pct = notional / capital * 100
@@ -727,13 +905,71 @@ def calc_position_size(capital, price, stop_pct, leverage, max_risk_pct=MAX_RISK
     return round(shares, 4), round(capped_pct, 1)
 
 
+STRATEGY_OVERRIDE_CACHE_PATH = os.path.join(CACHE_DIR, "strategy_selection.json")
+OVERRIDE_CONVICTION_MIN = 0.6    # a switch that barely cleared the walk-forward bar
+                                   # (won exactly WINDOW_MAJORITY_FRACTION of windows,
+                                   # e.g. 3/4) -- same flat value this used to always be
+OVERRIDE_CONVICTION_MAX = 0.85   # a switch that won EVERY window (4/4) -- same ceiling
+                                   # class as this file's own other conviction caps
+                                   # (e.g. the regime_id==1 fc_total branches' 0.85)
+# FIXED 2026-09-12 (real evidence, found analyzing 62_strategy_selector.py's own
+# full-universe run the same night): every validated override used this exact
+# same flat conviction regardless of how strongly it was validated -- a ticker
+# that barely cleared 3/4 windows (ARB, SUI, VVV, BTC) got sized identically to
+# one that won all 4 with a wide margin (ZEC, CHIP, DOGE, TRX, UNI, and 5 more).
+# That threw away real information 62_strategy_selector.py already computed.
+# Now scales linearly between the two constants above by how many windows the
+# winning candidate actually won (62_strategy_selector.py persists this
+# alongside the strategy name specifically so this can use it) -- a strategy
+# right at the pass/fail line gets the same conservative value as before
+# (nothing gets WORSE than the old flat behavior), one with unanimous
+# cross-period agreement gets sized up toward the ceiling.
+WINDOW_MAJORITY_FRACTION_FLOOR = 0.75   # mirrors 62_strategy_selector.py's own
+                                          # WINDOW_MAJORITY_FRACTION -- the scale's zero point
+
+
+def _get_strategy_override(ticker):
+    """Reads 62_strategy_selector.py's own cache for a validated per-ticker
+    engine switch. Returns (strategy_name, conviction) if a validated,
+    non-default switch exists for this ticker, else (None, None).
+    Missing/stale/corrupt cache is a fully supported no-op -- same
+    fail-open contract as 57_regime_method_selector.py's
+    is_regime_method_cached(), never blocks a plan from generating."""
+    try:
+        cache = load_json_cache(STRATEGY_OVERRIDE_CACHE_PATH)
+        entry = cache.get(ticker)
+        if not entry:
+            return None, None
+        value = entry.get("value")
+        # Backward-compatible with the bare-string cache shape this used to
+        # write, in case an older entry hasn't been re-validated yet under
+        # the current (dict-shaped) format -- falls back to the old flat
+        # conviction rather than erroring or silently no-op'ing.
+        if isinstance(value, str):
+            name, frac = value, None
+        elif isinstance(value, dict):
+            name, frac = value.get("strategy"), value.get("windows_won_frac")
+        else:
+            return None, None
+        if not name or name == "TradePlanner":
+            return None, None
+        if frac is None:
+            return name, OVERRIDE_CONVICTION_MIN
+        span = max(1.0 - WINDOW_MAJORITY_FRACTION_FLOOR, 1e-9)
+        scale = min(1.0, max(0.0, (frac - WINDOW_MAJORITY_FRACTION_FLOOR) / span))
+        conviction = OVERRIDE_CONVICTION_MIN + scale * (OVERRIDE_CONVICTION_MAX - OVERRIDE_CONVICTION_MIN)
+        return name, conviction
+    except Exception:
+        return None, None
+
+
 # ============================================================
 # Core: Generate Trade Plan
 # ============================================================
 def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
                    max_leverage=MAX_LEVERAGE, max_position_pct=MAX_POSITION_PCT,
                    quantile_returns_override=None, quantile_extreme_pct=0.90,
-                   fc_total_threshold=0.005):
+                   fc_total_threshold=0.005, bigger_picture_confirm_fn=None):
     """`max_risk_pct`/`max_leverage`/`max_position_pct` default to this
     module's own constants (today's single-tier behavior, every existing
     caller -- 16_backtesting.py, 29_live_accuracy_check.py, run.py's manual
@@ -775,7 +1011,28 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     a DIFFERENT value might still be worth testing later -- but don't
     re-test 0.015 specifically, that number is already disproven, and
     don't enable any value live without redoing this same walk-forward
-    check first."""
+    check first.
+
+    `bigger_picture_confirm_fn` (2026-09-14, None for every existing
+    caller -- 16_backtesting.py, 29_live_accuracy_check.py, run.py all
+    unaffected, byte-for-byte, on purpose): optional `(ticker, side) ->
+    bool` callable, checked ONLY on the regime_id==1 quantile-extreme
+    LONG/SHORT branches below, requiring a BIGGER-timeframe (e.g. weekly)
+    confirmation before a daily-return extreme is trusted as a real
+    reversion setup -- explicit user critique: "shouldn't it look at
+    weekly or monthly... otherwise we are always entering at median...
+    just mean reversion... going back after a spike." `side="high"` for
+    the SHORT branch (fading an extreme UP daily move), `side="low"` for
+    LONG (fading an extreme DOWN move) -- same convention 30_live_
+    executor.py's own _weekly_fade_confirmed() already uses for
+    momentum's structure-fade entries, which is what this file passes in.
+    None (the default) means "no bigger-picture check" -- unchanged
+    behavior. Injected as a callable rather than importing data_loader/
+    doing the fetch directly in here specifically so backtesting/
+    walk-forward scripts that call generate_plan() many times over
+    historical data are NEVER at risk of this making a live network call
+    or changing their own results -- only 30_live_executor.py ever
+    supplies a real function."""
     price   = float(df["close"].iloc[-1])
     returns = df["log_return"].dropna()
     quantile_returns = quantile_returns_override if quantile_returns_override is not None else returns
@@ -832,6 +1089,9 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     # 30_live_executor.py/29_live_accuracy_check.py track this specific
     # signal's own hit rate, same as ml_signal/bayes_signal already are.
     quantile_signal = False
+    override_name = None   # set below if 62_strategy_selector.py has validated a
+                             # different engine for this ticker -- see that block's
+                             # own comment further down for the full rationale
 
     if regime_id == 2:
         direction = "NO TRADE"
@@ -844,7 +1104,7 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
         # Entry logic mirrors the mean-reversion regime below: extreme
         # quantile levels are the same "is this overextended" signal,
         # just gated far more strictly before it's allowed to fire here.
-        if CONTROL_AVAILABLE and CONTROLLER_WALKFORWARD_SELECTION:
+        if CONTROL_AVAILABLE and _flag("CONTROLLER_WALKFORWARD_SELECTION"):
             try:
                 eligible, _ = crisis_pilot_eligible(ticker, df)
             except Exception:
@@ -901,11 +1161,13 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
         # directly via quantile_extreme_signal() -- same unit on both
         # sides, no circularity.
         qsig = quantile_extreme_signal(quantile_returns, lookback=60, extreme_pct=quantile_extreme_pct)
-        if qsig["direction"] == "LONG" and trend != "BEARISH":
+        if (qsig["direction"] == "LONG" and trend != "BEARISH"
+                and (bigger_picture_confirm_fn is None or bigger_picture_confirm_fn(ticker, "low"))):
             direction = "LONG"
             conviction = min(0.4 + abs(qsig["last_return"] - qsig["threshold"]) * 10, 1.0)
             quantile_signal = True
-        elif qsig["direction"] == "SHORT" and trend != "BULLISH":
+        elif (qsig["direction"] == "SHORT" and trend != "BULLISH"
+                and (bigger_picture_confirm_fn is None or bigger_picture_confirm_fn(ticker, "high"))):
             direction = "SHORT"
             conviction = min(0.4 + abs(qsig["last_return"] - qsig["threshold"]) * 10, 1.0)
             quantile_signal = True
@@ -915,6 +1177,51 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
         elif fc_total < -fc_total_threshold and trend in ("BEARISH", "NEUTRAL"):
             direction = "SHORT"
             conviction = min(0.2 + abs(fc_total) * 3, 0.85)
+
+    # ── Per-ticker validated strategy override (2026-09-12) ──────
+    # 62_strategy_selector.py walk-forward + Bonferroni-bootstrap validates
+    # each ticker's engine against THIS function (TradePlanner) as the
+    # default, across all 16_backtesting.py's STRATEGIES -- see that
+    # script's own module docstring for the full methodology (paired daily-
+    # return bootstrap, most-robust-CI-lower-bound wins, burden of proof on
+    # the challenger). Checked here, once, right where the direction/
+    # conviction this function's own branches above just decided is still
+    # live but nothing downstream (ML/Bayes/control-filter/macro
+    # confirmation, leverage, SL/TP) has run yet -- so an override
+    # participates in every one of those exactly like a normal signal
+    # would, not bolted on after the fact.
+    #
+    # Deliberately does NOT apply inside regime_id==2 (Crisis) -- that
+    # blanket no-trade default (and the narrow, separately-validated
+    # crisis_pilot exception above) is a deliberate, hard-won safety
+    # decision, not something a simpler alternate strategy's backtested
+    # edge (measured across ALL regimes pooled, not specifically validated
+    # FOR crisis conditions) should be allowed to override.
+    #
+    # No native confidence score exists for the alternate strategies (they
+    # emit a bare -1/0/+1, not a calibrated conviction) -- override_conviction
+    # is scaled off how cleanly the switch cleared 62_strategy_selector.py's
+    # own cross-period consistency check (OVERRIDE_CONVICTION_MIN/MAX's own
+    # comment above), not a single flat guess. Fails open on any missing
+    # cache/import/malformed-signal error -- falls through to whatever
+    # direction the branches above already decided, same contract as every
+    # other confirmation layer in this function.
+    if regime_id != 2:
+        override_name, override_conviction = _get_strategy_override(ticker)
+        if override_name:
+            try:
+                _r16 = _im("16_backtesting")
+                live_sig = float(_r16.STRATEGIES[override_name](df)[-1])
+                if live_sig > 0:
+                    direction, conviction = "LONG", override_conviction
+                elif live_sig < 0:
+                    direction, conviction = "SHORT", override_conviction
+                else:
+                    direction, conviction = "NO TRADE", 0.0
+                quantile_signal = False
+                crisis_pilot = False
+            except Exception:
+                override_name = None   # fail open -- report no override took effect
 
     # ── No trade → return early ─────────────────────────────
     if direction == "NO TRADE":
@@ -927,7 +1234,8 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
             "fc_total": fc_total, "fc_source": fc_source, "ml": None, "bayes_detect": None,
             "control_filter": None,
             "crisis_pilot": False, "quantile_signal": False, "controller_method": "n/a",
-            "event_risk": {"active": False},
+            "event_risk": {"active": False}, "strategy_override": override_name,
+            "hit_probability": None,
         }
 
     # ── ML confirmation (Script 25) — bounded conviction modulator ──
@@ -939,8 +1247,16 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     # fixed 30% and moves toward this signal's own proven track record
     # once Script 29 has graded enough of its calls; conviction stays
     # capped at 1.0.
+    # Layer trace (2026-10-05, architecture review #1): conviction after each
+    # modulator plus each one's raw (pre-clip) factor, carried on the plan so
+    # 30_live_executor logs it on every candidate row. Logging only -- lets
+    # layer_ablation_report.py replay "what if layer X were 1.0".
+    layer_trace = {"conv_base": conviction, "ml_factor": 1.0, "bayes_factor": 1.0,
+                   "control_factor": 1.0, "macro_factor": 1.0,
+                   "ml_ran": False, "ml_weight": None, "bayes_weight": None, "control_weight": None}
+
     ml_result = None
-    if ML_AVAILABLE:
+    if _flag("ML_AVAILABLE"):
         try:
             symbol = SYMBOLS.get(ticker) or COMMON_SYMBOLS.get(ticker)
             ml_result = (get_best_ml_signal(symbol, ticker_df=df) if symbol
@@ -950,9 +1266,12 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
             disagrees = (ml_result["signal"] == "LONG"  and direction == "SHORT") or \
                         (ml_result["signal"] == "SHORT" and direction == "LONG")
             ml_weight = signal_modulator_weight("ml_correct")
+            layer_trace["ml_ran"], layer_trace["ml_weight"] = True, ml_weight
             if agrees:
+                layer_trace["ml_factor"] = 1.0 + ml_weight * ml_result["confidence"]
                 conviction = min(conviction * (1.0 + ml_weight * ml_result["confidence"]), 1.0)
             elif disagrees:
+                layer_trace["ml_factor"] = 1.0 - ml_weight * ml_result["confidence"]
                 conviction = conviction * (1.0 - ml_weight * ml_result["confidence"])
             # ml_result["signal"] == "FLAT" -> model itself isn't confident, no adjustment
         except Exception:
@@ -992,9 +1311,12 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
             disagrees = (bayes_signal == "LONG"  and direction == "SHORT") or \
                         (bayes_signal == "SHORT" and direction == "LONG")
             bayes_weight = signal_modulator_weight("bayes_correct")
+            layer_trace["bayes_weight"] = bayes_weight
             if agrees:
+                layer_trace["bayes_factor"] = 1.0 + bayes_weight * bayes_confidence
                 conviction = min(conviction * (1.0 + bayes_weight * bayes_confidence), 1.0)
             elif disagrees:
+                layer_trace["bayes_factor"] = 1.0 - bayes_weight * bayes_confidence
                 conviction = conviction * (1.0 - bayes_weight * bayes_confidence)
         except Exception:
             pass
@@ -1025,9 +1347,12 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
                 raw_forecast=fc_total, forecast_error_std=vol["daily_vol"],
                 recent_oos_errors=recent_errors)
             control_weight = signal_modulator_weight("control_correct")
+            layer_trace["control_weight"] = control_weight
             if control_result["should_trade"]:
+                layer_trace["control_factor"] = 1.0 + control_weight * control_result["adaptive_lambda"]
                 conviction = min(conviction * (1.0 + control_weight * control_result["adaptive_lambda"]), 1.0)
             else:
+                layer_trace["control_factor"] = 1.0 - control_weight
                 conviction = conviction * (1.0 - control_weight)
         except Exception:
             pass
@@ -1049,6 +1374,7 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
         try:
             event_risk = macro_events.get_event_risk(ticker)
             if event_risk["active"]:
+                layer_trace["macro_factor"] = event_risk["conviction_mult"]
                 conviction = conviction * event_risk["conviction_mult"]
         except Exception:
             pass   # a feed/calendar hiccup should never block a plan generate_plan()
@@ -1131,6 +1457,33 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
         if q20.get(0.95):
             sl2 = min(sl2, q20[0.95])
 
+    # ── SL/TP Hit Probability (2026-09-14, see barrier_hit_probability()
+    # docstring -- explicit user request: "a mathematical formula that
+    # tells us the probability it will hit this SL or TP, and that
+    # should also influence our decision"). Computed here, right after
+    # entry/sl1/tp1 are final and before position sizing, so it can
+    # actually influence that sizing below rather than being a purely
+    # cosmetic number attached after the fact.
+    hit_probability = barrier_hit_probability(entry, sl1, tp1, direction, sigma=returns.std())
+    if hit_probability < HIT_PROBABILITY_FLOOR:
+        # Geometry alone says this is a bad bet (tp1 sits far more than
+        # ~2.3x farther than sl1, in log-price terms) regardless of how
+        # the regime/quantile/trend signal above scored it -- reject
+        # rather than size it like every other trade. Same dict shape as
+        # the early "NO TRADE" return above.
+        return {
+            "ticker": ticker, "price": price, "direction": "NO TRADE",
+            "regime": regime_name, "trend": trend, "conviction": 0,
+            "leverage": 1.0, "entry": "-", "sl1": "-", "sl2": "-",
+            "tp1": "-", "tp2": "-", "position_pct": 0, "shares": 0,
+            "rr": 0, "vol": vol, "mc": mc, "gpd": gpd, "q60": q60, "q20": q20,
+            "fc_total": fc_total, "fc_source": fc_source, "ml": ml_result, "bayes_detect": bayes_result,
+            "control_filter": control_result,
+            "crisis_pilot": False, "quantile_signal": False, "controller_method": "n/a",
+            "event_risk": event_risk, "strategy_override": override_name,
+            "hit_probability": round(hit_probability, 3),
+        }
+
     # ── Position Sizing ─────────────────────────────────────
     # Risk-per-trade scaled by this trade's own conviction instead of a
     # flat MAX_RISK_PCT for every ticker -- a high-conviction setup (e.g.
@@ -1138,8 +1491,17 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     # marginal one (e.g. a weak ETH signal) as little as 0.5x. Reuses the
     # conviction score already computed above (regime/trend/quantile,
     # sharpened by Script 25's ML confirmation) rather than a new metric.
+    # Then modestly nudged by hit_probability above: favorable geometry
+    # (tp1 closer than sl1, hit_probability above the neutral 0.5) grows
+    # the budget up to +15%, unfavorable-but-still-above-the-floor
+    # geometry shrinks it up to -30% -- bounded so this never dominates
+    # the regime/quantile/trend conviction that set the base value, an
+    # adjustment on top of the existing decision, not a second decision.
     stop_pct = abs(entry - sl1) / entry
-    risk_scale = 0.5 + conviction
+    hit_prob_factor = float(np.clip(hit_probability / 0.5, 0.7, 1.15))
+    risk_scale = (0.5 + conviction) * hit_prob_factor
+    layer_trace.update({"conv_final": conviction, "hit_probability": hit_probability,
+                        "hit_prob_factor": hit_prob_factor, "risk_scale": risk_scale})
     shares, position_pct = calc_position_size(capital, price, stop_pct, leverage,
                                                max_risk_pct=max_risk_pct * risk_scale,
                                                max_position_pct=max_position_pct)
@@ -1161,13 +1523,13 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
         "sl1": round(sl1, price_decimals(sl1)), "sl2": round(sl2, price_decimals(sl2)),
         "tp1": round(tp1, price_decimals(tp1)), "tp2": round(tp2, price_decimals(tp2)),
         "position_pct": position_pct, "shares": shares,
-        "rr": rr,
+        "rr": rr, "hit_probability": round(hit_probability, 3), "layer_trace": layer_trace,
         "vol": vol, "mc": mc, "gpd": gpd, "q60": q60, "q20": q20,
         "fc_total": fc_total, "fc_source": fc_source, "ml": ml_result, "bayes_detect": bayes_result,
         "control_filter": control_result,
         "crisis_pilot": crisis_pilot, "quantile_signal": quantile_signal,
         "controller_method": controller_method,
-        "event_risk": event_risk,
+        "event_risk": event_risk, "strategy_override": override_name,
     }
 
 
