@@ -103,9 +103,11 @@ def candles(coin, start_ms):
     return _candles[coin]
 
 
-def simulate(bars, ts_ms, direction, entry, sl, tp1, tp2, strategy, ratchet=None):
+def simulate(bars, ts_ms, direction, entry, sl, tp1, tp2, strategy, ratchet=None, ratchet_fraction=1.0):
     """Returns (R, outcome) or (None, reason) if it never filled/was invalid.
-    `ratchet` = (trigger_pct, lock_fraction, min_step_pct) or None."""
+    `ratchet` = (trigger_pct, lock_fraction, min_step_pct) or None.
+    `ratchet_fraction` < 1 = the trailing stop covers only that fraction of the
+    position; the rest keeps the original SL and runs to its TP."""
     long_ = direction == "LONG"
     if not all(np.isfinite([entry, sl, tp1])) or entry <= 0:
         return None, "bad_levels"
@@ -124,17 +126,28 @@ def simulate(bars, ts_ms, direction, entry, sl, tp1, tp2, strategy, ratchet=None
     sign = 1 if long_ else -1
     legs = ([(0.5, tp1), (0.5, tp2 if np.isfinite(tp2) else tp1)] if strategy == "meanrevert"
             else [(1.0, tp1)])
+    if ratchet and ratchet_fraction < 1.0:
+        # split each TP leg: `ratchet_fraction` of it trails, the rest keeps the original SL
+        legs = [(w * f, tp, trails) for w, tp in legs
+                for f, trails in ((ratchet_fraction, True), (1 - ratchet_fraction, False))]
+    else:
+        legs = [(w, tp, bool(ratchet)) for w, tp in legs]
     open_legs, pnl, peak, stop = list(legs), 0.0, fill, sl
     hold = bars[(bars.index >= fill_i) & (bars["t"] <= bars.at[fill_i, "t"] + MAX_HOLD_HOURS * 3_600_000)]
     outcome = "time_stop"
     for _, b in hold.iterrows():
-        if (b["l"] <= stop) if long_ else (b["h"] >= stop):
-            pnl += sum(w for w, _ in open_legs) * sign * (stop - fill)
-            kind = "stop" if stop == sl else "ratchet_stop"
-            open_legs, outcome = [], (kind if outcome == "time_stop" else outcome + "+" + kind)
+        for leg in list(open_legs):
+            w, _, trails = leg
+            leg_stop = stop if trails else sl
+            if (b["l"] <= leg_stop) if long_ else (b["h"] >= leg_stop):
+                pnl += w * sign * (leg_stop - fill)
+                open_legs.remove(leg)
+                kind = "stop" if leg_stop == sl else "ratchet_stop"
+                outcome = kind if outcome == "time_stop" else outcome + "+" + kind
+        if not open_legs:
             break
         for leg in list(open_legs):
-            w, tp = leg
+            w, tp, _ = leg
             if (b["h"] >= tp) if long_ else (b["l"] <= tp):
                 pnl += w * sign * (tp - fill)
                 open_legs.remove(leg)
@@ -150,7 +163,7 @@ def simulate(bars, ts_ms, direction, entry, sl, tp1, tp2, strategy, ratchet=None
                     stop = new_stop
     if open_legs:
         last = hold["c"].iloc[-1] if not hold.empty else fill
-        pnl += sum(w for w, _ in open_legs) * sign * (last - fill)
+        pnl += sum(leg[0] for leg in open_legs) * sign * (last - fill)
     pnl -= 2 * TAKER_FEE * fill
     return pnl / risk, outcome
 

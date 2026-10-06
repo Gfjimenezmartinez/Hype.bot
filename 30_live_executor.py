@@ -4710,6 +4710,19 @@ def adopt_unprotected_positions(broker, plan_by_coin_meanrevert, plan_by_coin_mo
             adopted.append({"ticker": ticker, "coin": coin, "action": "dry-run-preview"})
             continue
 
+        # Re-check the position LIVE right before placing (2026-10-06, live SUPER):
+        # the cycle's positions snapshot can predate a stop fill (e.g. laptop sleep
+        # between the positions and orders fetches) -- SUPER closed at 12:43 and
+        # was "re-protected" at 14:05 with an orphan stop. If the position is gone
+        # or flipped side, skip; if the fetch fails, proceed (fail toward protection).
+        try:
+            fresh = broker.get_open_positions().get(coin)
+            if fresh is None or fresh.get("side") != pos["side"]:
+                print(f"  {coin}: position no longer open on a fresh check -- skipping re-protection.")
+                continue
+        except Exception:
+            pass
+
         try:
             sl_resp = _retry(lambda: broker.stop_loss(coin, not is_buy, sz, sl_px))
             sl_errors = _order_errors(sl_resp)

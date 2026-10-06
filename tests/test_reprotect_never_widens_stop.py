@@ -124,3 +124,12 @@ def test_reprotect_keeps_sl_only_while_tranche2_resting(env):
     _run(broker, plan_sl1=1.125)
     row = live_executor._load_log().iloc[-1]
     assert row["status"] == "SL_ONLY" and row["tranche2_status"] == "RESTING"
+
+
+def test_reprotect_skipped_when_position_closed_since_snapshot(env):
+    # 2026-10-06, live SUPER: stale snapshot said open, it had already stopped out.
+    _seed_row(env, sl1=0.7474)
+    broker = _RecordingBroker()
+    broker.get_open_positions = lambda: {}
+    adopted = _run(broker, plan_sl1=1.125)
+    assert broker.stops == [] and adopted == []
