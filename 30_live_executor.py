@@ -747,6 +747,15 @@ def _quantile_tranche2_target(ticker: str, direction: str, entry: float, sl1: fl
 # that gap; the SL only ever moves in the position's favor once triggered --
 # a pullback after a new peak still exits at the better level already locked
 # in, never back toward the original entry-time stop.
+PROFIT_RATCHET_DISABLED_STRATEGIES = {"meanrevert", "momentum"}   # 2026-10-06, explicit user
+                            # request ("closing the position too early"). blocked_trade_sim.py
+                            # replay of real entries (original SLs recovered from the exchange):
+                            # meanrevert no-ratchet +0.071R/trade vs +0.044R at 2%/.65 (+0.027R
+                            # at the old 1%/.50); momentum -0.136R vs -0.186R at its 0.8%/.40.
+                            # Exits are now the original SL + TP1/TP2 (momentum: TP1) only.
+                            # News keeps its ratchet (not evaluated). Win rate will DROP
+                            # (sim: ~83% -> ~62% meanrevert) while average win roughly doubles.
+                            # Remove a strategy from this set to re-enable its ratchet.
 PROFIT_RATCHET_MIN_STEP_PCT = 0.005   # only cancel/replace the live SL when the new level
                             # is at least this much better than the current one -- avoids
                             # cancel/replace churn (and its API/latency cost) every single
@@ -3930,6 +3939,12 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
         prior_peak = float(row["peak_price"]) if pd.notna(row.get("peak_price")) else entry_px
         peak_px = max(prior_peak, current_px) if is_buy else min(prior_peak, current_px)
         log_df.loc[idx, "peak_price"] = peak_px
+
+        # Trailing-stop ratchet OFF for these strategies (2026-10-06, user request after
+        # XMR/kBONK were ratcheted out at +$1.67/+$0.43). Peak is still tracked above
+        # (MFE data). See PROFIT_RATCHET_DISABLED_STRATEGIES for the evidence.
+        if (strategy or "meanrevert") in PROFIT_RATCHET_DISABLED_STRATEGIES:
+            continue
 
         trigger_price_pct, lock_fraction, min_step_pct = ratchet_params_by_strategy.get(
             strategy, ratchet_params_by_strategy["meanrevert"])

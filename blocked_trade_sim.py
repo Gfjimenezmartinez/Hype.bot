@@ -53,7 +53,7 @@ EPISODE_GAP_HOURS = 2.0
 # favorable move reaches trigger, SL -> entry + lock * (peak - entry), moved
 # only when at least min_step better. Live checks once per cycle against the
 # mark; modeled here at each 15m bar close.
-RATCHET = {"meanrevert": (0.020, 0.65, 0.005), "momentum": (0.008, 0.40, 0.01)}   # main profile as of 2026-10-05
+RATCHET = {"meanrevert": None, "momentum": None}   # live as of 2026-10-06: ratchet OFF (PROFIT_RATCHET_DISABLED_STRATEGIES); was (0.020, 0.65, 0.005) / (0.008, 0.40, 0.01)
 BAR_MS = 15 * 60 * 1000
 ENTRY_STATUSES = ("PLACED", "SL_ONLY", "TP_FAILED", "PENDING")
 
