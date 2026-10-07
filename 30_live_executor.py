@@ -7865,6 +7865,24 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
     print("\nLive executor run complete.")
 
 
+def _keep_system_awake():
+    """Ask Windows not to idle-sleep while the --loop process runs (2026-10-07,
+    live GRIFFAIN: the laptop slept 06:10-13:54 UTC, no cycle ran, and a stop
+    removed at 06:35 by a web-UI "cancel all" wasn't re-placed for 7h while the
+    coin fell 28% -- -$45.77). SetThreadExecutionState(ES_CONTINUOUS |
+    ES_SYSTEM_REQUIRED) lasts until this process exits. It blocks IDLE sleep
+    only -- closing the lid or a manual Sleep still suspends the machine, and
+    the display may still turn off. Never raises; no-op off Windows."""
+    try:
+        import ctypes
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+        if ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED):
+            print("[30] Windows idle-sleep blocked while this loop runs (lid-close/manual sleep still suspend).")
+    except Exception:
+        pass
+
+
+
 def main():
     p = argparse.ArgumentParser(description="Script 30 — Live Order Execution (Hyperliquid)")
     p.add_argument("--live", action="store_true",
@@ -8085,6 +8103,7 @@ def main():
     if args.enable_scout:
         label += f", scout every {args.scout_interval} min"
     print(f"[30] Continuous mode — {label}. Ctrl+C to stop.\n")
+    _keep_system_awake()
 
     while True:
         now = datetime.now().timestamp()  # naive-ok: same self-consistent scheduling system as now0 above

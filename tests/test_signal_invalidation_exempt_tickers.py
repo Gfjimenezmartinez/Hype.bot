@@ -44,7 +44,11 @@ class _FakeBroker:
 
 
 def _row(ticker, coin, direction="SHORT"):
-    return {"timestamp": "2026-10-02T16:53:13.869103", "mode": "LIVE", "ticker": ticker,
+    # Recent timestamp, not a fixed date (2026-10-07): a fixed 10/02 date started
+    # tripping the stale-thesis time-stop once wall-clock time moved past its
+    # threshold, so these tests silently stopped exercising signal invalidation.
+    ts = (live_executor._utc_now_naive() - pd.Timedelta(hours=1)).isoformat()
+    return {"timestamp": ts, "mode": "LIVE", "ticker": ticker,
             "coin": coin, "direction": direction, "leverage": 2.9, "entry_price": 0.0039,
             "size": 100000.0, "sl1": np.nan, "tp1": np.nan, "tp2": np.nan,
             "status": "SL_ONLY", "detail": "", "closed": False, "strategy": "meanrevert",
