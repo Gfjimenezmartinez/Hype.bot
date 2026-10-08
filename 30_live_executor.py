@@ -7128,8 +7128,19 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
     # signal regardless of whether opening new exposure is currently allowed.
     profile_preset = RISK_PROFILES[args.profile]
 
+    # A scan/data failure must not abort the cycle (2026-10-08, live: two
+    # cycles died on an API 429 inside a SCAN, and since scans run before
+    # management, that also skipped re-protection / stop-gap cover / TP attach
+    # -- exactly when protection matters). Fall back to the off-tick path:
+    # cached plans, no NEW meanrevert entries this cycle, management still runs.
     if do_meanrevert:
-        assets_data = load_all_assets(period_days=LOOKBACK_DAYS)
+        try:
+            assets_data = load_all_assets(period_days=LOOKBACK_DAYS)
+        except Exception as e:
+            print(f"\n  !! meanrevert market-data load FAILED ({e}) -- skipping NEW meanrevert entries this "
+                  f"cycle; management/protection still runs on cached plans.")
+            do_meanrevert = False
+    if do_meanrevert:
         # verbose=True (2026-09-30, real gap found live): this call's own default
         # (verbose=False) prints NOTHING while it runs, no matter how long it
         # takes -- a cold cache (any ticker whose funding data is >12h stale,
@@ -7328,7 +7339,14 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
 
     if args.enable_momentum and do_momentum:
         print("\n  Scanning momentum screener (swing 4h + day 15m, dual-timeframe confirm)...")
-        momentum_plans, squeeze_pctile_by_ticker = generate_momentum_signals()
+        try:
+            momentum_plans, squeeze_pctile_by_ticker = generate_momentum_signals()
+        except Exception as e:
+            # Same rule as the meanrevert load above: no NEW momentum entries
+            # this cycle, but management/protection below still runs.
+            print(f"  !! momentum scan FAILED ({e}) -- skipping NEW momentum entries this cycle; "
+                  f"management/protection still runs.")
+            momentum_plans, squeeze_pctile_by_ticker = [], {}
         # Signal-persistence filter (2026-08-21) -- see MOMENTUM_SIGNAL_
         # PERSISTENCE_SCANS' comment: this is the fix that was already live
         # in 48_momentum_executor.py but never made it into THIS file, the

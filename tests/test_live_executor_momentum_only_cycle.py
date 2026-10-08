@@ -161,3 +161,25 @@ def test_momentum_only_cycle_enriches_shares_and_leverage_without_keyerror(redir
     assert not fake_rows.empty
     assert (fake_rows["status"] == "ERROR").sum() == 0, (
         f"FAKE ticker logged an ERROR row -- the fix regressed:\n{fake_rows.to_string()}")
+
+
+def test_failed_momentum_scan_still_runs_management(redirected_state, monkeypatch, capsys):
+    """2026-10-08, live: an API 429 inside the momentum scan aborted the whole
+    cycle before management ran (no re-protect / stop-gap cover / TP attach).
+    A scan failure must only skip NEW entries."""
+    def boom():
+        raise RuntimeError("429 Client Error: Too Many Requests")
+    monkeypatch.setattr(live_executor, "generate_momentum_signals", boom)
+    called = []
+    real_manage = live_executor.manage_open_positions
+    monkeypatch.setattr(live_executor, "manage_open_positions",
+                        lambda *a, **k: (called.append(True), real_manage(*a, **k))[1])
+    args = SimpleNamespace(live=False, tickers=None, profile="main", enable_momentum=True,
+                           enable_scout=False, loop=False, interval=5, momentum_interval=3,
+                           scout_interval=5, allow_news_flip=False, confirm_news_flip=None,
+                           enable_news=False, news_ai_autonomous=False)
+    live_executor.run_once(ExplodingBroker(), _make_fake_dl(), args, "DRY_RUN",
+                           do_meanrevert=False, do_momentum=True)
+    out = capsys.readouterr().out
+    assert "momentum scan FAILED" in out
+    assert called, "management must still run after a failed scan"
