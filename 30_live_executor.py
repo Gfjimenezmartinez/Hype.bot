@@ -4890,7 +4890,7 @@ STOP_COVERAGE_ALERT_TOLERANCE_PCT = 0.02   # a gap this small (or a repeat gap t
                             # size for entirely benign reasons) without needing an exact match.
 
 
-def check_stop_coverage_gaps(open_positions, open_orders, live=True):
+def check_stop_coverage_gaps(open_positions, open_orders, live=True, broker=None):
     """
     Alerts (send_alert -> Telegram, if configured) the moment a live
     position's resting protective orders don't cover its full size.
@@ -4951,6 +4951,33 @@ def check_stop_coverage_gaps(open_positions, open_orders, live=True):
                 del state[key]
                 changed = True
             continue
+        # AUTO-COVER (2026-10-07, explicit user request after a manual 407 XLM
+        # add rode with no stop): when the position HAS a stop but it's too
+        # small, add a SECOND reduce-only stop for the uncovered size at the
+        # existing stop's trigger (the most protective one if several) --
+        # adding, never cancel/replace, so protection never dips. A position
+        # with NO stop at all is left to adopt_unprotected_positions().
+        stops = [o for o in coin_orders if "Stop" in o.get("orderType", "") and o.get("triggerPx")]
+        if live and broker is not None and stops:
+            is_long = pos.get("szi", 0) > 0
+            trig = (max if is_long else min)(float(o["triggerPx"]) for o in stops)
+            try:
+                add_sz = broker.round_size(coin, uncovered)
+                if add_sz > 0:
+                    resp = _retry(lambda: broker.stop_loss(coin, not is_long, add_sz, trig))   # closing a long = sell
+                    errors = _order_errors(resp)
+                    if errors:
+                        raise RuntimeError("; ".join(errors))
+                    msg = (f"{coin}: stop covered only {stop_sz:g} of {sz:g} -- added a stop for the "
+                           f"uncovered {add_sz:g} at the existing trigger ${trig:,.6g}.")
+                    print(f"  !! {msg}")
+                    send_alert(msg)
+                    if key in state:
+                        del state[key]
+                        changed = True
+                    continue
+            except Exception as e:
+                print(f"  !! {coin}: auto-cover of the {uncovered:g} uncovered FAILED ({e}) -- alerting instead.")
         last = state.get(key)
         if last is not None and uncovered <= last * (1 + STOP_COVERAGE_ALERT_TOLERANCE_PCT):
             continue   # already alerted for a gap this size -- nothing materially new
@@ -7456,7 +7483,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         frontend_orders = broker.get_frontend_open_orders()
     except Exception:
         frontend_orders = []
-    check_stop_coverage_gaps(open_positions, frontend_orders, live=args.live)
+    check_stop_coverage_gaps(open_positions, frontend_orders, live=args.live, broker=broker)
 
     if equity <= MIN_EQUITY_FLOOR:
         print(f"\n  !! TRADING HALTED — equity ${equity:,.2f} is at or below the "
