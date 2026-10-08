@@ -54,6 +54,9 @@ def _setup(monkeypatch):
     monkeypatch.setattr(live_executor._r27, "scan_once", lambda profile, plot=False: _scan_df(tickers))
     monkeypatch.setattr(live_executor.majors_breakout, "scan_majors_breakout", lambda: [])
     monkeypatch.setattr(live_executor.majors_breakout, "scan_daily_breakout", lambda tickers: [])
+    # 2026-10-08: was unmocked -- a real live ETH cascade signal leaked a plan
+    # into these tests (they must never depend on today's market).
+    monkeypatch.setattr(live_executor.majors_breakout, "scan_eth_cascade_continuation", lambda *a, **k: [])
     monkeypatch.setattr(live_executor.ma_cross_screener, "scan_ma_cross", lambda tickers: [])
     # No live network anywhere -- same belt-and-suspenders mock set
     # tests/test_compression_event_veto.py's own fixture uses. No support/

@@ -98,9 +98,9 @@ STRATEGY_CACHE_PATH = os.path.join(CACHE_DIR, "strategy_selection.json")
 STRATEGY_CACHE_TTL_HOURS = 24.0 * 7   # weekly -- same cost-based reasoning as 57's own cache
                                         # (7 real backtests/ticker here vs 57's 2, even
                                         # more expensive to recompute casually)
-SIGNIFICANCE_CI = 0.90   # base bootstrap CI, applied to the POOLED out-of-sample windows
-                           # only (see WINDOW_MAJORITY_FRACTION below for why this no longer
-                           # needs a further Bonferroni inflation)
+SIGNIFICANCE_CI = 0.90   # base familywise level; each candidate's pooled OOS test runs at
+                           # 1 - 0.10/len(candidates) (Bonferroni, restored 2026-10-08 on top
+                           # of the window gate -- see best_strategy_for_ticker)
 DEFAULT_STRATEGY = "TradePlanner"   # today's actual live meanrevert engine -- see module
                                       # docstring for why the burden of proof is on every
                                       # other candidate, not on this one
@@ -249,7 +249,15 @@ def best_strategy_for_ticker(ticker, df):
                             # reaches the bootstrap, regardless of the pooled mean
 
             pooled = np.concatenate(oos_chunks)
-            lo, hi, _ = moving_block_bootstrap_ci(pooled, ci=SIGNIFICANCE_CI)
+            # Bonferroni across candidates, ON TOP of the window-majority gate
+            # (2026-10-08). The gate alone did not control false switches: a
+            # simulation with this exact gate + bootstrap and 6 no-edge
+            # candidates switched 30.3% of coins away from the default (power
+            # for a real 0.15%/day edge: 30.0% -- most switches were noise).
+            # With 1 - 0.10/K: 9.3% false, 12.3% power. The 2026-09-12 concern
+            # (trend-followers' edge concentrated in few big days) stays
+            # addressed by the window gate, which is unchanged.
+            lo, hi, _ = moving_block_bootstrap_ci(pooled, ci=1 - (1 - SIGNIFICANCE_CI) / max(1, len(candidates)))
             if np.isfinite(lo) and np.isfinite(hi):
                 cand_sig["tested"] = True
                 cand_sig["edge_ci"] = [float(lo), float(hi)]

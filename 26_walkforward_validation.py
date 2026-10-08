@@ -443,7 +443,13 @@ def best_model_for_ticker(returns, horizon_days=5, min_train=MIN_TRAIN, ewma_spa
     # (50%) is the standard, dimensionally correct null hypothesis for
     # "does this model have real directional skill" on a binary sign call.
     diff = hit_best - 0.5
-    lo, hi, _ = moving_block_bootstrap_ci(diff, ci=SIGNIFICANCE_CI)
+    # Selection-bias correction (2026-10-08): `best` is the max over every
+    # non-Naive candidate, so testing it alone at SIGNIFICANCE_CI overstates
+    # its significance. Simulation with this bootstrap: 5 no-edge models ->
+    # a "winner" passed 90% on 22.3% of coins; Bonferroni (1 - 0.10/K) ->
+    # 6.0% (power at a real 56% hit rate: 71% -> 44%).
+    n_competing = max(1, sum(1 for n in valid if n != "Naive"))
+    lo, hi, _ = moving_block_bootstrap_ci(diff, ci=1 - (1 - SIGNIFICANCE_CI) / n_competing)
     significant = np.isfinite(lo) and lo > 0
     significance = {"tested": True, "significant": bool(significant),
                      "runner_up": "chance (50%)", "edge_ci": [lo, hi]}
