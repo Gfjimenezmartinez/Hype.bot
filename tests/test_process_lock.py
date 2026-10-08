@@ -155,3 +155,15 @@ def test_release_removes_the_lock_file(tmp_path):
 
 def test_release_on_a_missing_file_does_not_raise(tmp_path):
     live_executor._release_process_lock("main")   # never acquired -- must not raise
+
+
+def test_exit_hook_never_deletes_another_process_lock(tmp_path, monkeypatch):
+    # 2026-10-08: the atexit hook re-resolved the path at pytest exit (after
+    # monkeypatch undo) and deleted the LIVE bot's real lock file.
+    real = tmp_path / "real_lock.json"
+    real.write_text(json.dumps({"pid": 999999}))
+    live_executor._release_process_lock("main", str(real), owner_pid=os.getpid())
+    assert real.exists(), "must not delete a lock owned by a different PID"
+    real.write_text(json.dumps({"pid": os.getpid()}))
+    live_executor._release_process_lock("main", str(real), owner_pid=os.getpid())
+    assert not real.exists()

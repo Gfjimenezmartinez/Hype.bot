@@ -4334,18 +4334,32 @@ def _acquire_process_lock(profile):
             json.dump({"pid": os.getpid(),
                        "started": datetime.now(timezone.utc).isoformat()}, f)
         import atexit
-        atexit.register(_release_process_lock, profile)
+        # Bind the EXACT path + our PID (2026-10-08, real incident): this used
+        # to register _release_process_lock(profile), which re-resolved the
+        # path at exit time -- in pytest the template is monkeypatched to a
+        # tmp dir during the test but restored by exit, so EVERY test run
+        # deleted the LIVE bot's real lock file. A second live bot then
+        # started unopposed (8:59 AM 10/8) and the two ran for 2h: adopted
+        # each other's entries, doubled CRV, and overwrote each other's log rows.
+        atexit.register(_release_process_lock, profile, lock_path, os.getpid())
     except Exception:
         pass   # never block a real run over a lock-file write failure
     return True
 
 
-def _release_process_lock(profile):
-    lock_path = PROCESS_LOCK_PATH_TEMPLATE.format(profile=profile)
+def _release_process_lock(profile, lock_path=None, owner_pid=None):
+    """Remove the lock -- but only the file we created, and only if it still
+    names our PID (never another process's live lock)."""
+    lock_path = lock_path or PROCESS_LOCK_PATH_TEMPLATE.format(profile=profile)
     try:
+        if owner_pid is not None:
+            import json
+            with open(lock_path) as f:
+                if json.load(f).get("pid") != owner_pid:
+                    return   # someone else's lock -- leave it
         os.remove(lock_path)
-    except OSError:
-        pass   # already gone, or never created -- fine either way
+    except (OSError, ValueError):
+        pass   # already gone, never created, or unreadable -- fine either way
 
 
 def _check_coin_concentration_cap(coin, notional, fresh_positions, real_equity, profile):
