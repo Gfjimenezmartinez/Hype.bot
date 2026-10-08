@@ -8024,6 +8024,12 @@ def main():
                          "are both set (default 3, independent of --interval's meanrevert cadence "
                          "-- momentum setups fade in minutes, meanrevert's daily-bar signal doesn't "
                          "need checking nearly that often). Ignored without --enable-momentum.")
+    p.add_argument("--manage-interval", type=float, default=None, metavar="MINUTES",
+                    help="Minutes between PROTECTION-ONLY passes in --loop mode (2026-10-07): "
+                         "reconcile fills, attach TPs, re-protect, manage positions, auto-cover "
+                         "stop gaps -- no entry scans. Lets --interval/--momentum-interval be "
+                         "slower (fewer threshold-blink entries, fewer API calls) without slowing "
+                         "protection. Default: off (protection runs only with the entry scans, as before).")
     p.add_argument("--enable-news", action="store_true",
                     help="Also run the whale-headline entry scan (merged in 2026-09-14 from the "
                          "standalone news_entry_bot.py) as a THIRD strategy on this SAME --profile "
@@ -8177,6 +8183,7 @@ def main():
     now0 = datetime.now().timestamp()  # naive-ok: self-consistent relative scheduling deltas below, never compared against UTC
     next_mr_due = now0
     next_mom_due = now0 if args.enable_momentum else float("inf")
+    next_manage_due = now0 + (args.manage_interval or 0) * 60 if args.manage_interval else float("inf")
     next_scout_due = now0 if args.enable_scout else float("inf")
 
     # Consecutive-failure circuit breaker (2026-09-11) -- confirmed gap:
@@ -8207,10 +8214,12 @@ def main():
         now = datetime.now().timestamp()  # naive-ok: same self-consistent scheduling system as now0 above
         do_meanrevert = now >= next_mr_due
         do_momentum = args.enable_momentum and now >= next_mom_due
+        do_manage_only = (not (do_meanrevert or do_momentum)) and now >= next_manage_due
         do_scout = args.enable_scout and now >= next_scout_due
 
-        if do_meanrevert or do_momentum:
+        if do_meanrevert or do_momentum or do_manage_only:
             try:
+                # both False = protection-only pass (see --manage-interval)
                 run_once(broker, dl, args, mode, do_meanrevert=do_meanrevert, do_momentum=do_momentum)
                 mr_mom_failures = 0
             except Exception:
@@ -8227,6 +8236,9 @@ def main():
                 next_mr_due = datetime.now().timestamp() + args.interval * 60  # naive-ok: same self-consistent scheduling system
             if do_momentum:
                 next_mom_due = datetime.now().timestamp() + args.momentum_interval * 60  # naive-ok: same
+            if args.manage_interval:
+                # any pass (entry scans included) also manages, so restart the protection clock
+                next_manage_due = datetime.now().timestamp() + args.manage_interval * 60  # naive-ok: same
 
         if do_scout:
             try:
@@ -8244,7 +8256,7 @@ def main():
                                f"check bot_logs/logs.")
             next_scout_due = datetime.now().timestamp() + args.scout_interval * 60  # naive-ok: same self-consistent scheduling system
 
-        due_times = [next_mr_due]
+        due_times = [next_mr_due, next_manage_due]
         next_desc = f"meanrevert {datetime.fromtimestamp(next_mr_due):%H:%M}"
         if args.enable_momentum:
             due_times.append(next_mom_due)
