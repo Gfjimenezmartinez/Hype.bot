@@ -112,6 +112,30 @@ def _fit_manual(features, n_states):
     }
 
 
+def _fit_gmm(features, n_states):
+    """Gaussian-mixture regime fit (2026-10-08, from 36_mixture_models_regime.py
+    -- a third candidate for 57_regime_method_selector.py, adopted per ticker
+    only if it beats HMM out-of-sample). Same volatility relabelling as the
+    other fitters so 0/1/2 mean low/mid/high vol everywhere. Unlike the HMM it
+    has no transition dynamics (each bar classified independently)."""
+    from sklearn.mixture import GaussianMixture
+    gmm = GaussianMixture(n_components=n_states, covariance_type="full",
+                          random_state=42, n_init=3, reg_covar=1e-6)
+    states = gmm.fit(features).predict(features)
+    states = _relabel_by_volatility(states, features, n_states)
+    means = np.array([features[states == s].mean(axis=0) if (states == s).any()
+                      else np.full(features.shape[1], np.nan) for s in range(n_states)])
+    return states, {"means": means, "method": "gmm"}
+
+
+# Backtest override (2026-10-08): when set, detect_regime() uses this fitter
+# regardless of the per-ticker cache. 56_regime_method_comparison.run_one()
+# sets it -- it used to monkeypatch fit_hmm only, but detect_regime() calls
+# _fit_manual DIRECTLY for tickers cached as KMeans, so for ARB/AAVE/PENGU the
+# selector's "HMM" backtest silently ran KMeans and compared KMeans to itself.
+FORCED_FIT_FN = None
+
+
 def _relabel_by_volatility(states, features, n_states, return_mapping=False):
     """Ensure regime 0=low vol, 1=mid, 2=high vol."""
     vol_col = 1 if features.shape[1] > 1 else 0
@@ -195,8 +219,12 @@ def detect_regime(df, ticker=None):
         return 1, REGIME_NAMES[1], REGIME_STRAT[1]
 
     method = _cached_regime_method(ticker) if ticker is not None else "HMM"
-    if method == "KMeans":
+    if FORCED_FIT_FN is not None:
+        states, _ = FORCED_FIT_FN(feat_clean)
+    elif method == "KMeans":
         states, _ = _fit_manual(feat_clean, N_REGIMES)
+    elif method == "GMM":
+        states, _ = _fit_gmm(feat_clean, N_REGIMES)
     else:
         states, _ = fit_hmm(feat_clean)
     current = int(states[-1])

@@ -59,6 +59,11 @@ def _force_hmm(features, n_states=None):
     return _r15._fit_hmmlearn(features, n_states)
 
 
+def _force_gmm(features, n_states=None):
+    n_states = n_states if n_states is not None else _r15.N_REGIMES
+    return _r15._fit_gmm(features, n_states)
+
+
 def run_one(ticker, df, method_fn, return_equity=False):
     """Runs 16_backtesting.py's own strat_trade_planner (real generate_plan(),
     real lookahead guard) with fit_hmm monkey-patched for the duration of
@@ -69,12 +74,16 @@ def run_one(ticker, df, method_fn, return_equity=False):
     which needs the daily-return series, not just the aggregate metrics
     dict this function already produced for the universe-wide comparison
     above)."""
-    original = _r15.fit_hmm
+    original, original_forced = _r15.fit_hmm, _r15.FORCED_FIT_FN
     _r15.fit_hmm = method_fn
+    # 2026-10-08: also force via FORCED_FIT_FN -- detect_regime() bypasses
+    # fit_hmm for tickers cached as KMeans, so patching fit_hmm alone let the
+    # per-ticker cache leak into the very comparison that builds the cache.
+    _r15.FORCED_FIT_FN = method_fn
     try:
         sig = _r16.strat_trade_planner(df, ticker=ticker)
     finally:
-        _r15.fit_hmm = original
+        _r15.fit_hmm, _r15.FORCED_FIT_FN = original, original_forced
     equity, trades = _r16.backtest(df, sig)
     metrics = _r16.calc_metrics(equity, df)
     stats = _r16.trade_stats(trades)

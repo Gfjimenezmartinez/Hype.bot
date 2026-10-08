@@ -83,51 +83,60 @@ SIGNIFICANCE_CI = 0.90   # same bootstrap CI level as 26_walkforward_validation'
 DEFAULT_METHOD = "HMM"   # as-designed default; see module docstring
 
 
+CHALLENGERS = {"KMeans": "_force_kmeans", "GMM": "_force_gmm"}   # each challenges DEFAULT_METHOD
+# Two challengers per ticker = two tests -> each runs at a stricter CI so the
+# chance of a false switch stays about where the single 90% test had it
+# (2026-10-08, GMM added from 36_mixture_models_regime.py).
+CHALLENGER_CI = 1 - (1 - SIGNIFICANCE_CI) / len(CHALLENGERS)
+
+
 def best_regime_method_for_ticker(ticker, df):
-    """Returns (method, significance_dict). method is 'HMM' or 'KMeans'.
-    significance_dict mirrors 26_walkforward_validation.best_model_for_ticker's
-    shape: {"tested": bool, "significant": bool|None, "edge_ci": [lo, hi]|None,
-    "km_sharpe": float, "hmm_sharpe": float}."""
+    """Returns (method, significance_dict). method is 'HMM', 'KMeans' or 'GMM'.
+    Each challenger is compared to HMM (the default) on a paired daily-return
+    difference over the SAME walk-forward backtest; a challenger is adopted
+    only if its moving-block-bootstrap CI vs HMM excludes zero on the
+    positive side (at CHALLENGER_CI). If several qualify, highest Sharpe wins.
+    HMM also stays when the test can't run. significance_dict keeps the old
+    keys (km_sharpe, hmm_sharpe, edge_ci = KMeans-vs-HMM) plus gmm_sharpe and
+    per-challenger "edges"."""
     min_history = _r16.TRADE_PLANNER_CONFIG["min_history"]
     significance = {"tested": False, "significant": None, "edge_ci": None,
-                     "km_sharpe": None, "hmm_sharpe": None}
+                     "km_sharpe": None, "hmm_sharpe": None, "gmm_sharpe": None, "edges": {}}
     if df is None or len(df) < min_history:
         return DEFAULT_METHOD, significance
 
     try:
-        km_metrics, km_equity = _r56.run_one(ticker, df, _r56._force_kmeans, return_equity=True)
         hm_metrics, hm_equity = _r56.run_one(ticker, df, _r56._force_hmm, return_equity=True)
     except Exception:
         return DEFAULT_METHOD, significance
-
-    significance["km_sharpe"] = km_metrics["sharpe"]
     significance["hmm_sharpe"] = hm_metrics["sharpe"]
-
-    # Paired daily-return difference (HMM - KMeans) on the SAME price path --
-    # correlated series, not two independent samples. A CI excluding zero
-    # means the edge survives resampling, not just a lucky point estimate.
-    km_ret = np.diff(km_equity) / km_equity[:-1]
     hm_ret = np.diff(hm_equity) / hm_equity[:-1]
-    n = min(len(km_ret), len(hm_ret))
-    if n < 10:
+
+    winners = []
+    for name, fn_name in CHALLENGERS.items():
+        try:
+            metrics, equity = _r56.run_one(ticker, df, getattr(_r56, fn_name), return_equity=True)
+        except Exception:
+            continue
+        significance["km_sharpe" if name == "KMeans" else "gmm_sharpe"] = metrics["sharpe"]
+        ret = np.diff(equity) / equity[:-1]
+        n = min(len(ret), len(hm_ret))
+        if n < 10:
+            continue
+        diff = ret[-n:] - hm_ret[-n:]   # challenger - HMM
+        lo, hi, _ = moving_block_bootstrap_ci(diff, ci=CHALLENGER_CI)
+        significance["tested"] = True
+        significance["edges"][name] = [lo, hi]
+        if name == "KMeans":
+            significance["edge_ci"] = [-hi, -lo]   # legacy orientation: HMM - KMeans
+        if np.isfinite(lo) and lo > 0:
+            winners.append((metrics["sharpe"], name))
+
+    if not significance["tested"]:
         return DEFAULT_METHOD, significance
-
-    diff = hm_ret[-n:] - km_ret[-n:]
-    lo, hi, _ = moving_block_bootstrap_ci(diff, ci=SIGNIFICANCE_CI)
-    significance["tested"] = True
-    significance["edge_ci"] = [lo, hi]
-
-    if not np.isfinite(lo) or not np.isfinite(hi):
-        significance["significant"] = None
-        return DEFAULT_METHOD, significance
-
-    if lo > 0:
+    if winners:
         significance["significant"] = True
-        return "HMM", significance
-    if hi < 0:
-        significance["significant"] = True
-        return "KMeans", significance
-
+        return max(winners)[1], significance
     significance["significant"] = False
     return DEFAULT_METHOD, significance
 
@@ -197,17 +206,19 @@ def main():
         results[ticker] = method
         dt = time.time() - t0
         if sig["tested"]:
-            ci = sig["edge_ci"]
+            edges = ", ".join(f"{k}-HMM=[{lo:+.5f}, {hi:+.5f}]" for k, (lo, hi) in sig["edges"].items())
+            sharpes = ", ".join(f"{k}={v:+.2f}" for k, v in (("HMM", sig["hmm_sharpe"]), ("KMeans", sig["km_sharpe"]),
+                                                           ("GMM", sig["gmm_sharpe"])) if v is not None)
             print(f"  [{i}/{len(universe)}] {ticker:8s} -> {method:7s}  "
-                  f"(significant={sig['significant']}, edge_ci=[{ci[0]:+.5f}, {ci[1]:+.5f}], "
-                  f"km_sharpe={sig['km_sharpe']:+.2f}, hmm_sharpe={sig['hmm_sharpe']:+.2f})  ({dt:.0f}s)")
+                  f"(significant={sig['significant']}, {edges}; sharpe {sharpes})  ({dt:.0f}s)")
         else:
             print(f"  [{i}/{len(universe)}] {ticker:8s} -> {method:7s}  (untested -- insufficient data)  ({dt:.0f}s)")
 
     print(f"\n  Done in {time.time() - t_start:.0f}s.")
     n_hmm = sum(1 for m in results.values() if m == "HMM")
     n_km = sum(1 for m in results.values() if m == "KMeans")
-    print(f"\n  Final split: HMM={n_hmm}, KMeans={n_km}, out of {len(results)} ticker(s).")
+    n_gmm = sum(1 for m in results.values() if m == "GMM")
+    print(f"\n  Final split: HMM={n_hmm}, KMeans={n_km}, GMM={n_gmm}, out of {len(results)} ticker(s).")
     print(f"  Cached to {REGIME_METHOD_CACHE_PATH} (TTL {REGIME_METHOD_CACHE_TTL_HOURS/24:.0f} days).")
     print("\n  This cache IS live: 15_regime_detection.detect_regime(df, ticker=...) reads it")
     print("  automatically (read-only, never triggers a recompute itself) whenever an entry is")
