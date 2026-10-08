@@ -129,6 +129,24 @@ CONVICTION_MULT = 0.75      # dampener -- this is confirmed happening RIGHT NOW,
 # match always takes priority. Curated, not exhaustive -- extend as new
 # market-moving figures show up (this list was seeded from the 2026-09-10
 # Arthur Hayes/ETHFI incident).
+# Whole-word keyword matching (2026-10-07). Plain substring tests (`kw in low`)
+# produced false hits that the live bot acted on: "sues" in "issues", "sued" in
+# "pursued", "hack" in "hackathon", "war" in "warn"/"reward"/"toward"/"software",
+# "coup" in "coupon", "sold" in "soldier". A market-wide risk-off false hit marks
+# EVERY coin bearish, and manage_open_positions() force-closes every long on it.
+# Keywords in _STEM_KEYWORDS are deliberate word stems and keep prefix matching.
+_STEM_KEYWORDS = {"de-escalat", "accumulat", "acquir", "liquidat", "etf approv"}
+_KW_RE_CACHE = {}
+
+
+def _has(kw, low):
+    rx = _KW_RE_CACHE.get(kw)
+    if rx is None:
+        tail = "" if kw in _STEM_KEYWORDS else r"(?![a-z0-9])"
+        rx = _KW_RE_CACHE[kw] = re.compile(r"(?<![a-z0-9])" + re.escape(kw) + tail)
+    return rx.search(low) is not None
+
+
 WHALE_ACTORS = {
     "michael saylor": ["BTC"], "saylor": ["BTC"], "microstrategy": ["BTC"],
     "tom lee": ["ETH"], "fundstrat": ["ETH"], "bitmine": ["ETH"],
@@ -245,21 +263,21 @@ def get_position_news_signal(ticker: str, position_direction: str) -> dict:
         low = title.lower()
         tickers = h["tickers"]
 
-        whale_names_hit = [a for a in WHALE_ACTORS if a in low]
+        whale_names_hit = [a for a in WHALE_ACTORS if _has(a, low)]
         actor_ticker_match = any(ticker in WHALE_ACTORS[a] for a in whale_names_hit)
         ticker_relevant = ticker in tickers or actor_ticker_match
-        is_risk_off = any(kw in low for kw in GEOPOLITICAL_RISK_OFF_KEYWORDS)
-        is_risk_on = any(kw in low for kw in GEOPOLITICAL_RISK_ON_KEYWORDS)
-        has_macro_context = any(kw in low for kw in MACRO_DATA_CONTEXT_KEYWORDS)
-        is_macro_bullish = has_macro_context and any(kw in low for kw in MACRO_BULLISH_SURPRISE_KEYWORDS)
-        is_macro_bearish = has_macro_context and any(kw in low for kw in MACRO_BEARISH_SURPRISE_KEYWORDS)
+        is_risk_off = any(_has(kw, low) for kw in GEOPOLITICAL_RISK_OFF_KEYWORDS)
+        is_risk_on = any(_has(kw, low) for kw in GEOPOLITICAL_RISK_ON_KEYWORDS)
+        has_macro_context = any(_has(kw, low) for kw in MACRO_DATA_CONTEXT_KEYWORDS)
+        is_macro_bullish = has_macro_context and any(_has(kw, low) for kw in MACRO_BULLISH_SURPRISE_KEYWORDS)
+        is_macro_bearish = has_macro_context and any(_has(kw, low) for kw in MACRO_BEARISH_SURPRISE_KEYWORDS)
 
         if not ticker_relevant and not (is_risk_off or is_risk_on or is_macro_bullish or is_macro_bearish):
             continue   # not about this ticker, and not a market-wide shock/macro surprise either
 
         whale_hit = bool(whale_names_hit) and ticker_relevant
-        has_buy = any(v in low for v in BUY_VERBS)
-        has_sell = any(v in low for v in SELL_VERBS)
+        has_buy = any(_has(v, low) for v in BUY_VERBS)
+        has_sell = any(_has(v, low) for v in SELL_VERBS)
 
         direction = None
         if whale_hit and has_buy and not has_sell:
@@ -274,9 +292,9 @@ def get_position_news_signal(ticker: str, position_direction: str) -> dict:
             direction = "bearish"
         elif is_macro_bullish:
             direction = "bullish"
-        elif ticker_relevant and any(kw in low for kw in IMPACT_BEARISH_KEYWORDS):
+        elif ticker_relevant and any(_has(kw, low) for kw in IMPACT_BEARISH_KEYWORDS):
             direction = "bearish"
-        elif ticker_relevant and any(kw in low for kw in IMPACT_BULLISH_KEYWORDS):
+        elif ticker_relevant and any(_has(kw, low) for kw in IMPACT_BULLISH_KEYWORDS):
             direction = "bullish"
         elif ticker_relevant and has_buy and not has_sell:
             direction = "bullish"
@@ -394,11 +412,11 @@ def scan_headline_entry_candidates(exclude_tickers=None) -> list:
     for h in headlines:
         title = h["title"]
         low = title.lower()
-        whale_names_hit = [a for a in WHALE_ACTORS if a in low]
+        whale_names_hit = [a for a in WHALE_ACTORS if _has(a, low)]
         if not whale_names_hit:
             continue
-        has_buy = any(v in low for v in BUY_VERBS)
-        has_sell = any(v in low for v in SELL_VERBS)
+        has_buy = any(_has(v, low) for v in BUY_VERBS)
+        has_sell = any(_has(v, low) for v in SELL_VERBS)
         if has_buy == has_sell:
             continue   # neither verb, or both -- not unambiguous, skip (same rule as get_position_news_signal)
         direction = "bullish" if has_buy else "bearish"
@@ -494,7 +512,7 @@ def _is_recent(pub_date_str, max_age_hours) -> bool:
 
 def _tag_headline(title: str) -> dict:
     low = title.lower()
-    impact = any(kw in low for kw in IMPACT_KEYWORDS)
+    impact = any(_has(kw, low) for kw in IMPACT_KEYWORDS)
     tickers = set()
     for word, tkr in _NAME_TO_TICKER.items():
         if re.search(r"\b" + re.escape(word) + r"\b", low):

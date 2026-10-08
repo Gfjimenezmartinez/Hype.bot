@@ -5133,6 +5133,15 @@ def _process_ticker(plan, broker, dl, mode, args, open_positions, resting_coins,
                "regime": plan.get("regime"), "forecast_total": plan.get("fc_total"),
                "entry": plan.get("entry"), "stop_loss": plan.get("sl1"), "take_profit": plan.get("tp1")}
     news_sig = news_feed.get_position_news_signal(ticker, plan["direction"])
+    if news_sig.get("adverse"):
+        # Entry/exit consistency (2026-10-07): manage_open_positions() force-closes
+        # a position on adverse news, so entering INTO adverse news just buys a
+        # forced close on the next pass (PENDLE was entered and force-closed 3x,
+        # ~2h apart = the cooldown, on 10/7). Skip instead.
+        print(f"  {ticker} ({coin}): adverse news for a {plan['direction']} -- {news_sig['reason']} "
+              f"-- skipping (would be force-closed on the next management pass).")
+        return {**base_row, "size": 0, "status": "SKIPPED",
+                "detail": f"adverse news: {news_sig['reason']}"}
     if news_sig.get("reason"):
         llm_ctx["live_news_or_whale_signal"] = news_sig["reason"]
     llm_conviction = llm_advisor.get_llm_conviction_adjustment(ticker, plan["direction"], llm_ctx)
@@ -5821,6 +5830,15 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
                "swing_score": plan.get("swing_score"), "day_score": plan.get("day_score"),
                "entry": plan.get("entry"), "stop_loss": plan.get("sl1")}
     news_sig = news_feed.get_position_news_signal(ticker, plan["direction"])
+    if news_sig.get("adverse"):
+        # Entry/exit consistency (2026-10-07): manage_open_positions() force-closes
+        # a position on adverse news, so entering INTO adverse news just buys a
+        # forced close on the next pass (PENDLE was entered and force-closed 3x,
+        # ~2h apart = the cooldown, on 10/7). Skip instead.
+        print(f"  {ticker} ({coin}): adverse news for a {plan['direction']} -- {news_sig['reason']} "
+              f"-- skipping (would be force-closed on the next management pass).")
+        return {**base_row, "size": 0, "status": "SKIPPED",
+                "detail": f"adverse news: {news_sig['reason']}"}
     if news_sig.get("reason"):
         llm_ctx["live_news_or_whale_signal"] = news_sig["reason"]
     llm_conviction = llm_advisor.get_llm_conviction_adjustment(ticker, plan["direction"], llm_ctx)
@@ -6143,6 +6161,15 @@ def _process_news_ticker(plan, broker, mode, args, open_positions, resting_coins
                "whale_actor": plan.get("whale_actor"), "headline_title": plan.get("headline_title"),
                "entry": plan.get("entry"), "stop_loss": plan.get("sl1")}
     news_sig = news_feed.get_position_news_signal(ticker, plan["direction"])
+    if news_sig.get("adverse"):
+        # Entry/exit consistency (2026-10-07): manage_open_positions() force-closes
+        # a position on adverse news, so entering INTO adverse news just buys a
+        # forced close on the next pass (PENDLE was entered and force-closed 3x,
+        # ~2h apart = the cooldown, on 10/7). Skip instead.
+        print(f"  {ticker} ({coin}): adverse news for a {plan['direction']} -- {news_sig['reason']} "
+              f"-- skipping (would be force-closed on the next management pass).")
+        return {**base_row, "size": 0, "status": "SKIPPED",
+                "detail": f"adverse news: {news_sig['reason']}"}
     if news_sig.get("reason"):
         llm_ctx["live_news_or_whale_signal"] = news_sig["reason"]
     llm_conviction = llm_advisor.get_llm_conviction_adjustment(ticker, plan["direction"], llm_ctx)
