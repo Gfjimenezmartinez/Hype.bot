@@ -90,6 +90,7 @@ Usage:
 
 import argparse
 import os
+import sys
 import threading
 import time
 import traceback
@@ -3246,7 +3247,7 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None, live=True)
     return log_df, finalized
 
 
-def _finalize_forced_close(log_df, idx, broker, coin):
+def _finalize_forced_close(log_df, idx, broker, coin, reason=None):
     """
     BUG FIX (2026-09-13, found via a duplicated "ADA closed -- exit~$0.21
     pnl=$-0.49" line printed twice in one live run): every force-close
@@ -3282,6 +3283,11 @@ def _finalize_forced_close(log_df, idx, broker, coin):
     reconcile_live_orders() catches it next cycle exactly as before --
     never raises, never blocks the force-close flow that called it.
     """
+    if reason:
+        # 2026-10-07: record WHY the bot force-closed -- before this, the log
+        # couldn't distinguish its 7 forced-close rules (GRIFFAIN/PENDLE/ZEC
+        # were force-closed minutes after entry with no way to tell which rule).
+        log_df.loc[idx, "detail"] = f"force-closed: {reason}"
     try:
         row = log_df.loc[idx]
         # tz="UTC" LOCALIZES the naive-but-UTC "timestamp" field (attaches UTC
@@ -3550,7 +3556,7 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
                     broker.cancel_order(coin, int(oid))
                 except Exception:
                     pass
-            log_df = _finalize_forced_close(log_df, idx, broker, coin)
+            log_df = _finalize_forced_close(log_df, idx, broker, coin, reason=f"adverse news: {news_sig['reason']}")
             to_direction = "LONG" if pos["side"] == "SHORT" else "SHORT"
             print(f"  {row['ticker']} ({coin}): adverse news -- {news_sig['reason']} -- position "
                   f"closed, resting orders cancelled.")
@@ -3639,7 +3645,7 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
                         broker.cancel_order(coin, int(oid))
                     except Exception:
                         pass
-                log_df = _finalize_forced_close(log_df, idx, broker, coin)
+                log_df = _finalize_forced_close(log_df, idx, broker, coin, reason=f"short-squeeze risk: {squeeze_reason}")
                 print(f"  {row['ticker']} ({coin}): squeeze risk -- {squeeze_reason} -- position "
                       f"closed, resting orders cancelled.")
                 send_alert(f"{row['ticker']} ({coin}): closed on short-squeeze risk -- {squeeze_reason}")
@@ -3733,7 +3739,7 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
                             broker.cancel_order(coin, int(oid))
                         except Exception:
                             pass
-                    log_df = _finalize_forced_close(log_df, idx, broker, coin)
+                    log_df = _finalize_forced_close(log_df, idx, broker, coin, reason=f"structure breach: {structure_reason}")
                     print(f"  {row['ticker']} ({coin}): structure breach -- {structure_reason} -- position "
                           f"closed, resting orders cancelled.")
                     send_alert(f"{row['ticker']} ({coin}): closed on structure breach -- {structure_reason}")
@@ -3784,7 +3790,7 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
                         broker.cancel_order(coin, int(oid))
                     except Exception:
                         pass
-                log_df = _finalize_forced_close(log_df, idx, broker, coin)
+                log_df = _finalize_forced_close(log_df, idx, broker, coin, reason="cascade-continuation time-stop")
                 print(f"  {row['ticker']} ({coin}): cascade-continuation time-stop -- held "
                       f"{hours_held:.2f}h, closing per the backtested {majors_breakout.CASCADE_HOLD_HOURS}h "
                       f"unconditional hold (unrealized pnl ${pos.get('unrealized_pnl', 0):.2f}).")
@@ -3832,7 +3838,7 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
                         broker.cancel_order(coin, int(oid))
                     except Exception:
                         pass
-                log_df = _finalize_forced_close(log_df, idx, broker, coin)
+                log_df = _finalize_forced_close(log_df, idx, broker, coin, reason="news max-hold time-stop")
                 print(f"  {row['ticker']} ({coin}): news max-hold time-stop -- held "
                       f"{hours_held:.2f}h, closing per the {NEWS_MAX_HOLD_HOURS:.0f}h unconditional "
                       f"hold (unrealized pnl ${pos.get('unrealized_pnl', 0):.2f}).")
@@ -3889,7 +3895,7 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
                     broker.cancel_order(coin, int(oid))
                 except Exception:
                     pass
-            log_df = _finalize_forced_close(log_df, idx, broker, coin)
+            log_df = _finalize_forced_close(log_df, idx, broker, coin, reason="stale-thesis time-stop")
             print(f"  {row['ticker']} ({coin}): stale thesis -- held {days_held:.1f}d without "
                   f"turning profitable (unrealized pnl ${pos.get('unrealized_pnl', 0):.2f}), "
                   f"closing regardless of current signal.")
@@ -3976,7 +3982,7 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
                     broker.cancel_order(coin, int(oid))
                 except Exception:
                     pass   # already gone/triggered -- harmless
-            log_df = _finalize_forced_close(log_df, idx, broker, coin)
+            log_df = _finalize_forced_close(log_df, idx, broker, coin, reason=f"signal invalidated ({pos['side']} -> {current_direction})")
             print(f"  {row['ticker']} ({coin}): signal invalidated ({pos['side']} -> "
                   f"{current_direction}) -- position closed, resting orders cancelled.")
             send_alert(f"{row['ticker']} ({coin}): signal invalidated ({pos['side']} -> "
@@ -7865,6 +7871,43 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
     print("\nLive executor run complete.")
 
 
+class _Tee:
+    def __init__(self, *streams):
+        self.streams = streams
+
+    def write(self, data):
+        for st in self.streams:
+            try:
+                st.write(data)
+                st.flush()
+            except Exception:
+                pass
+        return len(data)
+
+    def flush(self):
+        for st in self.streams:
+            try:
+                st.flush()
+            except Exception:
+                pass
+
+
+def _tee_console_to_file(path):
+    """Mirror everything --loop prints into `path` (append), with a timestamp
+    header per run (2026-10-07: GRIFFAIN/PENDLE/ZEC were force-closed minutes
+    after entry and the console -- the only record of WHICH rule fired -- was
+    gone). Never raises; the terminal output is unchanged."""
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        f = open(path, "a", encoding="utf-8", buffering=1)
+        f.write(f"\n===== run started {_utc_now_naive().isoformat()} UTC (pid {os.getpid()}) =====\n")
+        sys.stdout = _Tee(sys.__stdout__, f)
+        sys.stderr = _Tee(sys.__stderr__, f)
+        print(f"[30] console also logged to {path}")
+    except Exception as e:
+        print(f"[30] console file logging unavailable ({e})")
+
+
 def _keep_system_awake():
     """Ask Windows not to idle-sleep while the --loop process runs (2026-10-07,
     live GRIFFAIN: the laptop slept 06:10-13:54 UTC, no cycle ran, and a stop
@@ -8102,6 +8145,7 @@ def main():
         label += f", momentum every {args.momentum_interval} min"
     if args.enable_scout:
         label += f", scout every {args.scout_interval} min"
+    _tee_console_to_file(os.path.join(SUITE_DIR, "bot_logs", f"{args.profile}_live.log"))
     print(f"[30] Continuous mode — {label}. Ctrl+C to stop.\n")
     _keep_system_awake()
 
