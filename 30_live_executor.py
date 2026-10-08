@@ -3944,7 +3944,14 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
         # news positions on a "signal" concept that was never built for them.
         # News positions are managed ONLY by their own SL/TP, the trailing
         # ratchet below, and the unconditional NEWS_MAX_HOLD_HOURS time-stop.
-        if (current_direction is not None and current_direction != pos["side"]
+        # Only a REVERSAL invalidates (2026-10-08): the fresh signal must point the
+        # opposite way. "NO TRADE" (signal faded below threshold) no longer
+        # force-closes -- the trade's own SL/TP manage it. First two logged
+        # forced closes were both "-> NO TRADE" (PENDLE entered/closed 3x on 10/7);
+        # replay since 9/28: 36 of 54 meanrevert trades were force-closed, and
+        # holding them to SL/TP would have averaged +0.080R/trade better
+        # (90% CI -0.088..+0.246, held better in 56%) -- leaning, not proven.
+        if (current_direction in ("LONG", "SHORT") and current_direction != pos["side"]
                 and origin != "adopted"
                 and strategy not in ("momentum", "news")
                 and coin not in (skip_invalidation_coins or ())

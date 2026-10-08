@@ -110,3 +110,16 @@ def test_exempt_ticker_still_left_alone_even_at_a_loss(tmp_path, monkeypatch):
         broker, plan_direction_by_coin_by_strategy, ratchet_params_by_strategy={},
         open_positions=open_positions, open_orders=[], live=True)
     assert broker.market_close_calls == []
+
+
+def test_faded_signal_no_trade_does_not_force_close(tmp_path, monkeypatch):
+    # 2026-10-08: only a reversal invalidates; "NO TRADE" (faded) rides to SL/TP.
+    rows = [_row("SOMECOIN", "SOMECOIN", direction="SHORT")]
+    _isolate_log(tmp_path, monkeypatch, rows)
+    broker = _FakeBroker()
+    open_positions = {"SOMECOIN": {"side": "SHORT", "unrealized_pnl": -1.0,
+                                    "margin_used": 50.0, "szi": -100000.0}}
+    live_executor.manage_open_positions(
+        broker, {"meanrevert": {"SOMECOIN": "NO TRADE"}}, ratchet_params_by_strategy={},
+        open_positions=open_positions, open_orders=[], live=True)
+    assert broker.market_close_calls == []
