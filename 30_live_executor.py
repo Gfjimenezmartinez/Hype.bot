@@ -858,7 +858,7 @@ RISK_PROFILES = {
         # Kelly-criterion caveat as before still applies: this raises the
         # CEILING calc_leverage() can reach, not the risk-per-trade budget
         # that decides how much of it any single trade actually uses.
-        max_risk_pct=0.02, max_leverage="exchange_max", max_position_pct=None,
+        max_risk_pct=0.01, max_leverage="exchange_max", max_position_pct=None,   # was 0.02 -- halved 2026-10-09 (see MIN_ENTRY_24H_VOLUME_USD comment; no positive edge shown yet)
         max_portfolio_utilization_pct=MAX_PORTFOLIO_MARGIN_UTILIZATION_PCT,
         enable_tranche_averaging=True, quantile_extreme_pct=0.97,
         # 2026-10-05, user OK'd "loosen a bit": was 0.010 / 0.50. blocked_trade_sim.py
@@ -1084,7 +1084,8 @@ MOMENTUM_CHASE_RSI_MAX = 90.0    # 2026-08-21, explicit user incident: ETH swing
                                   # looks bullish. MOMENTUM_CHASE_RSI_MIN below is the mirror
                                   # for EXHAUSTION/SHORT entries chasing an already-oversold dump.
 MOMENTUM_CHASE_RSI_MIN = 10.0
-MOMENTUM_MAX_RISK_PCT = 0.045
+MOMENTUM_MAX_RISK_PCT = 0.0225   # was 0.045 -- halved 2026-10-09 until clean data shows an edge
+#
 MOMENTUM_MIN_LEVERAGE = 2.0
 MOMENTUM_MAX_LEVERAGE = 3.5
 MOMENTUM_MAX_POSITION_PCT = 65.0   # was 70.0 -- 2026-10-01, real finding: this is the PER-
@@ -1222,7 +1223,8 @@ MOMENTUM_DRAWDOWN_KILL_SWITCH_PCT = 0.35   # was 0.20 -- raised 2026-07-22 after
 # history behind its tuning; this signal has NONE (see news_entry_bot.py's
 # own "HONEST LIMITATION" -- no historical headline archive exists anywhere
 # in this suite to backtest against, forward-tested only, by design).
-NEWS_MAX_RISK_PCT = 0.03
+NEWS_MAX_RISK_PCT = 0.015   # was 0.03 -- halved 2026-10-09
+#
 NEWS_MIN_LEVERAGE = 1.5
 NEWS_MAX_LEVERAGE = 2.5
 NEWS_MAX_POSITION_PCT = 50.0
@@ -5100,6 +5102,35 @@ def resolve_coin(ticker, dl, broker):
 
 
 
+MIN_ENTRY_24H_VOLUME_USD = 10_000_000   # 2026-10-09: no NEW entries on coins trading less than
+                            # this per day (every strategy). Bot-only round trips since 9/16 by
+                            # the coin's 24h volume: <$10M 83 trips -$93.81 (-$1.13/trade);
+                            # $10-30M 33 trips -$14.68; >$30M 14 trips -$12.23. GRIFFAIN ($1.3M/day)
+                            # alone cost -$83 over 4 trips 10/6-10/9. (Volume bucket uses current
+                            # volume as a proxy for volume at entry.) Existing positions unaffected.
+_VOLUME_CACHE = {"ts": 0.0, "vol": {}}
+
+
+def _liquidity_skip_reason(broker, coin):
+    """Reason string if `coin`'s 24h notional volume is below
+    MIN_ENTRY_24H_VOLUME_USD, else None. One metaAndAssetCtxs call, cached
+    5 min. Fails OPEN (None) if volume can't be fetched -- never blocks over a
+    data hiccup."""
+    try:
+        if time.time() - _VOLUME_CACHE["ts"] > 300:
+            meta, ctxs = broker.info.meta_and_asset_ctxs()
+            _VOLUME_CACHE["vol"] = {u["name"]: float(c.get("dayNtlVlm") or 0)
+                                    for u, c in zip(meta["universe"], ctxs)}
+            _VOLUME_CACHE["ts"] = time.time()
+        vol = _VOLUME_CACHE["vol"].get(coin)
+    except Exception:
+        return None
+    if vol is not None and vol < MIN_ENTRY_24H_VOLUME_USD:
+        return (f"24h volume ${vol / 1e6:.1f}M below the ${MIN_ENTRY_24H_VOLUME_USD / 1e6:.0f}M "
+                f"liquidity floor")
+    return None
+
+
 def _process_ticker(plan, broker, dl, mode, args, open_positions, resting_coins, live_mids=None):
     """One ticker's full order-placement flow, from coin resolution
     through logging. Returns the log row dict for this ticker. Any
@@ -5149,6 +5180,10 @@ def _process_ticker(plan, broker, dl, mode, args, open_positions, resting_coins,
     if coin in open_positions:
         print(f"  {ticker} ({coin}): position already open on Hyperliquid — skipping (no duplicate entry).")
         return {**base_row, "size": 0, "status": "SKIPPED", "detail": "position already open"}
+    liq_reason = _liquidity_skip_reason(broker, coin)
+    if liq_reason:
+        print(f"  {ticker} ({coin}): {liq_reason} -- skipping.")
+        return {**base_row, "size": 0, "status": "SKIPPED", "detail": liq_reason}
 
     if coin in resting_coins:
         print(f"  {ticker} ({coin}): already has a resting entry bracket — skipping (no duplicate order).")
@@ -5836,6 +5871,10 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
         return {**base_row, "size": 0, "status": "SKIPPED", "detail": "position already open"}
     if coin in resting_coins:
         return {**base_row, "size": 0, "status": "SKIPPED", "detail": "already has a resting entry"}
+    liq_reason = _liquidity_skip_reason(broker, coin)
+    if liq_reason:
+        print(f"  {ticker} ({coin}): {liq_reason} -- skipping.")
+        return {**base_row, "size": 0, "status": "SKIPPED", "detail": liq_reason}
 
     # Loaded ONCE and passed to all three risk_guards.py calls below (2026-
     # 09-11, side effect of that extraction) -- see the matching comment
@@ -6173,6 +6212,10 @@ def _process_news_ticker(plan, broker, mode, args, open_positions, resting_coins
         return {**base_row, "size": 0, "status": "SKIPPED", "detail": "position already open"}
     if coin in resting_coins:
         return {**base_row, "size": 0, "status": "SKIPPED", "detail": "already has a resting entry"}
+    liq_reason = _liquidity_skip_reason(broker, coin)
+    if liq_reason:
+        print(f"  {ticker} ({coin}): {liq_reason} -- skipping.")
+        return {**base_row, "size": 0, "status": "SKIPPED", "detail": liq_reason}
 
     guard_log_df = _load_log()
 
