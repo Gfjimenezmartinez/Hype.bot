@@ -136,6 +136,7 @@ from risk_guards import _check_cooldown_guard, _check_loss_streak_guard, _kelly_
 # MAX_CONCURRENT_NEW_ENTRIES's hard top-N truncation (removed, see
 # _run_portfolio_allocator()'s call site for why).
 import portfolio_allocator
+import alt_executor   # live alt-strategy packages (vol breakout/pairs/carry/LST), 2026-10-20
 
 _r17 = _im("17_trade_planner")
 generate_plan = _r17.generate_plan
@@ -4680,7 +4681,9 @@ def adopt_unprotected_positions(broker, plan_by_coin_meanrevert, plan_by_coin_mo
     except Exception:
         stop_orders = None   # fall back to reduce-only orders from open_orders below
 
-    scout_owned_coins = _load_scout_owned_coins(profile)
+    # Alt-strategy packages (alt_executor.py, 2026-10-20) get the same
+    # hands-off treatment as Scout: their legs carry their own stops/exits.
+    scout_owned_coins = _load_scout_owned_coins(profile) | alt_executor.owned_coins(profile)
     other_profile_owned_coins = _load_other_profile_owned_coins(broker, profile)
     adoption_candidates = _load_adoption_candidates_state()
     # 2026-09-16: was datetime.now() -- naive LOCAL time; this file already has
@@ -7663,6 +7666,18 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         frontend_orders = []
     check_stop_coverage_gaps(open_positions, frontend_orders, live=args.live, broker=broker)
 
+    # Alt-strategy packages (2026-10-20): managed on EVERY pass, before any
+    # early return below, so exits/leg-integrity run even when new entries
+    # are halted. Their coins are then treated as busy for this book's own
+    # entries (one netted position per coin per account on Hyperliquid).
+    if args.profile == "main":
+        try:
+            alt_executor.manage(broker, live=args.live, profile=args.profile, alert=send_alert)
+        except Exception as e:
+            print(f"  [alt] manage failed (retrying next pass): {e}")
+            send_alert(f"alt-strategy manage pass failed: {e}")
+        resting_coins |= alt_executor.owned_coins(args.profile)
+
     if equity <= MIN_EQUITY_FLOOR:
         print(f"\n  !! TRADING HALTED — equity ${equity:,.2f} is at or below the "
               f"${MIN_EQUITY_FLOOR:,.0f} drawdown floor. No new entries will be placed. "
@@ -8112,13 +8127,19 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                                       "status": "ERROR", "detail": f"unexpected error: {e}"})
 
     # Alternative strategies (2026-10-20, user request): vol breakout, pairs,
-    # funding carry, LST arb -- SHADOW ONLY, logged for grading, no orders.
-    # Hourly-throttled inside the router; nothing it does can reach trading.
+    # funding carry, LST arb. The router logs every signal for grading
+    # (hourly-throttled); alt_executor then opens the fresh ones whose
+    # strategy is LIVE_ENABLED, within its own caps. Reached only when no
+    # kill switch / utilization ceiling returned early above.
     if args.profile == "main":
         try:
-            _im("67_alt_strategy_router").run_shadow_cycle()
+            fresh = _im("67_alt_strategy_router").run_shadow_cycle()
+            if fresh:
+                alt_executor.open_from_signals(
+                    broker, fresh, live=args.live, profile=args.profile, alert=send_alert,
+                    busy_coins=set(broker.get_open_positions()) | {o.get("coin") for o in broker.get_open_orders()})
         except Exception as e:
-            print(f"  [alt-shadow] skipped: {e}")
+            print(f"  [alt] skipped this pass: {e}")
 
     if not log_rows:
         print("\n  No actionable trades this run.")

@@ -51,3 +51,5 @@ def _alt_strategy_shadow_isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(router, "LOG_PATH", str(tmp_path / "shadow_alt_strategies_log.csv"))
     monkeypatch.setattr(router, "STATE_PATH", str(tmp_path / "shadow_alt_strategies_state.json"))
     monkeypatch.setattr(router, "SCANNERS", ())
+    import alt_executor
+    monkeypatch.setattr(alt_executor, "_state_path", lambda profile: str(tmp_path / f"{profile}_alt_positions.json"))

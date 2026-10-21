@@ -821,3 +821,92 @@ class HyperliquidBroker:
         has fired, and (b) replace tranche 1's original SL with a
         recomputed one once tranche 2 fills."""
         return self.exchange.cancel(coin, oid)
+
+    # ── Alt strategies (2026-10-20): IOC legs, OCO stop entries, spot ──
+    def ioc_order(self, coin: str, is_buy: bool, sz: float, ref_px: float, slippage: float = 0.005,
+                  reduce_only: bool = False):
+        """Marketable IOC limit at ref_px +/- slippage. Returns (filled_sz,
+        avg_px); raises on rejection. Works for perps and for spot pairs
+        registered via register_spot_market()."""
+        px = ref_px * (1 + slippage if is_buy else 1 - slippage)
+        px = self.round_spot_price(coin, px) if coin.startswith("@") else self.round_price(coin, px)
+        resp = self.exchange.order(coin, is_buy, sz, px, order_type={"limit": {"tif": "Ioc"}},
+                                   reduce_only=reduce_only)
+        if not isinstance(resp, dict) or resp.get("status") != "ok":
+            raise RuntimeError(f"ioc_order({coin}) rejected: {resp}")
+        statuses = resp["response"].get("data", {}).get("statuses", [])
+        errors = [s["error"] for s in statuses if isinstance(s, dict) and "error" in s]
+        if errors:
+            raise RuntimeError(f"ioc_order({coin}) rejected: {'; '.join(errors)}")
+        filled = [s["filled"] for s in statuses if isinstance(s, dict) and "filled" in s]
+        sz_f = sum(float(f["totalSz"]) for f in filled)
+        avg = (sum(float(f["totalSz"]) * float(f["avgPx"]) for f in filled) / sz_f) if sz_f else None
+        return sz_f, avg
+
+    def stop_entry_bracket(self, coin: str, is_buy: bool, sz: float, trigger_px: float,
+                           sl_trigger_px: float, tp_trigger_px: float):
+        """Stop-market ENTRY (buy above / sell below the market) with its own
+        reduce-only SL and TP children, one grouped "normalTpsl" action --
+        the children only arm once the parent triggers and fills, so the
+        position is protected even if the bot is asleep when it fires.
+        Same hand-built signing as bracket_entry() (SDK 0.20 doesn't expose
+        `grouping`)."""
+        trig = self.round_price(coin, trigger_px)
+        orders = [
+            {"coin": coin, "is_buy": is_buy, "sz": sz, "limit_px": self._trigger_limit_px(coin, is_buy, trigger_px),
+             "order_type": {"trigger": {"isMarket": True, "triggerPx": trig, "tpsl": "sl"}}, "reduce_only": False},
+            {"coin": coin, "is_buy": not is_buy, "sz": sz,
+             "limit_px": self._trigger_limit_px(coin, not is_buy, sl_trigger_px),
+             "order_type": {"trigger": {"isMarket": True, "triggerPx": self.round_price(coin, sl_trigger_px),
+                                        "tpsl": "sl"}}, "reduce_only": True},
+            {"coin": coin, "is_buy": not is_buy, "sz": sz,
+             "limit_px": self._trigger_limit_px(coin, not is_buy, tp_trigger_px),
+             "order_type": {"trigger": {"isMarket": True, "triggerPx": self.round_price(coin, tp_trigger_px),
+                                        "tpsl": "tp"}}, "reduce_only": True},
+        ]
+        wires = [order_request_to_order_wire(o, self.exchange.info.name_to_asset(o["coin"])) for o in orders]
+        timestamp = get_timestamp_ms()
+        action = {"type": "order", "orders": wires, "grouping": "normalTpsl"}
+        signature = sign_l1_action(self.exchange.wallet, action, self.exchange.vault_address, timestamp,
+                                   self.exchange.expires_after, self.exchange.base_url == MAINNET_API_URL)
+        return self.exchange._post_action(action, signature, timestamp)
+
+    _spot_meta_cache = None
+
+    def register_spot_market(self, pair_id: str) -> dict:
+        """Make one spot pair (e.g. '@142') tradeable through the SDK.
+
+        The SDK's own spot parsing indexes `tokens` by LIST POSITION, which
+        crashes (IndexError) on Hyperliquid's live token list -- that's why
+        this class builds Info/Exchange with spot_meta disabled. This adds
+        just the requested pair, looking its tokens up by their real
+        `index` field, to both Info objects. Returns {base, base_sz_decimals}."""
+        if self._spot_meta_cache is None:
+            self._spot_meta_cache = _with_retry(lambda: self.info.spot_meta())
+        meta = self._spot_meta_cache
+        tokens = {t["index"]: t for t in meta["tokens"]}
+        u = next((x for x in meta["universe"] if x["name"] == pair_id), None)
+        if u is None:
+            raise KeyError(f"spot pair {pair_id} not found")
+        base = tokens[u["tokens"][0]]
+        asset = 10000 + u["index"]
+        infos = [self.info]
+        try:
+            infos.append(self.exchange.info)
+        except RuntimeError:
+            pass   # no signing key (dry run) -- read-side registration is enough
+        for inf in infos:
+            inf.coin_to_asset[pair_id] = asset
+            inf.name_to_coin[pair_id] = pair_id
+            inf.asset_to_sz_decimals[asset] = base["szDecimals"]
+        return {"base": base["name"], "base_sz_decimals": base["szDecimals"]}
+
+    def round_spot_price(self, pair_id: str, px: float) -> float:
+        """Spot tick rule: 5 significant figures, at most 8 - szDecimals decimals."""
+        decimals = self.info.asset_to_sz_decimals[self.info.coin_to_asset[pair_id]]
+        return round(float(f"{px:.5g}"), 8 - decimals)
+
+    def get_spot_balances(self) -> dict:
+        """{token name: total balance} on the spot side of the account."""
+        state = _with_retry(lambda: self.info.spot_user_state(self.account_address))
+        return {b["coin"]: float(b.get("total", 0)) for b in state.get("balances", [])}

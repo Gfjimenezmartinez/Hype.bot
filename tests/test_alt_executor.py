@@ -1,0 +1,262 @@
+"""
+alt_executor.py (2026-10-20): live execution of the alt-strategy packages,
+against a fake broker that records every call (no network, no orders).
+"""
+import time
+import types
+
+import pytest
+
+import alt_executor as ax
+
+
+def _ok(oid=1):
+    return {"status": "ok", "response": {"data": {"statuses": [{"resting": {"oid": oid}}]}}}
+
+
+class FakeBroker:
+    def __init__(self, mids, equity=1000.0, spot=None, positions=None, fail_ioc=()):
+        self.mids, self.equity = dict(mids), equity
+        self.spot = dict(spot or {})
+        self.positions = dict(positions or {})
+        self.fail_ioc = set(fail_ioc)
+        self.calls = []
+        self.orders = []
+        self.info = types.SimpleNamespace(coin_to_asset={"@142": 10142}, asset_to_sz_decimals={10142: 5})
+
+    def get_equity(self): return self.equity
+    def get_live_mids(self): return self.mids
+    def get_spot_balances(self): return self.spot
+    def get_open_positions(self): return self.positions
+    def get_frontend_open_orders(self): return self.orders
+    def set_leverage(self, coin, lev): self.calls.append(("lev", coin, lev))
+    def get_max_leverage(self, coin): return 20
+    def round_size(self, coin, sz): return round(sz, 4)
+    def register_spot_market(self, pair): return {"base": "UBTC", "base_sz_decimals": 5}
+
+    def ioc_order(self, coin, is_buy, sz, ref_px, slippage=0.005, reduce_only=False):
+        self.calls.append(("ioc", coin, is_buy, sz))
+        if coin in self.fail_ioc:
+            raise RuntimeError("rejected")
+        if not coin.startswith("@"):
+            self.positions[coin] = {"szi": sz if is_buy else -sz}
+        return sz, ref_px
+
+    def stop_loss(self, coin, closing_is_buy, sz, trig):
+        self.calls.append(("stop", coin, closing_is_buy, sz, round(trig, 6)))
+        return _ok(77)
+
+    def market_close(self, coin, sz=None):
+        self.calls.append(("close", coin))
+        if coin not in self.positions:
+            raise RuntimeError(f"market_close({coin}): no open position found to close")
+        del self.positions[coin]
+
+    def cancel_order(self, coin, oid): self.calls.append(("cancel", coin, oid))
+
+    def stop_entry_bracket(self, coin, is_buy, sz, trig, sl, tp):
+        self.calls.append(("stop_entry", coin, is_buy, sz, trig, sl, tp))
+        return _ok(len(self.calls))
+
+
+PAIR_SIG = {"strategy": "pairs", "signal_type": "kalman_spread", "key": "ETH/BTC", "direction": "LONG_SPREAD",
+            "legs": [{"market": "ETH", "side": "BUY", "weight": 1.0}, {"market": "BTC", "side": "SELL", "weight": 0.7}],
+            "entry": -0.42, "sl": -0.45, "tp": -0.40, "beta": 0.7}
+MIDS = {"ETH": 2500.0, "BTC": 83000.0, "SOL": 106.0, "@142": 83000.0}
+
+
+def _vbo(key="SOL"):
+    return {"strategy": "vol_breakout", "key": key, "direction": "OCO",
+            "legs": [{"market": key, "side": "BUY_STOP"}, {"market": key, "side": "SELL_STOP"}],
+            "box_hi": 108.0, "box_lo": 104.0, "sl": 106.0, "tp_long": 112.0, "tp_short": 100.0,
+            "entry_valid_h": 24, "hold_h": 48}
+
+
+# ── sizing ──────────────────────────────────────────────────────────────
+
+def test_pairs_sized_from_risk_and_hedge_ratio():
+    legs, why = ax.plan_package(PAIR_SIG, equity=1000, spot_usdc=0, mids=MIDS)
+    a, b = legs
+    assert a["is_buy"] and not b["is_buy"]
+    # $5 risk over a 0.03 spread stop -> $166.67 of ETH, capped so A+B <= 50% equity
+    assert a["notional"] == pytest.approx(min(5 / 0.03, 500 / 1.7))
+    assert b["notional"] == pytest.approx(a["notional"] * 0.7)
+
+
+def test_vbo_sized_from_box_and_refuses_when_already_broken_out():
+    legs, _ = ax.plan_package(_vbo(), 1000, 0, MIDS)
+    assert legs[0]["notional"] == pytest.approx(5 / (2 / 108))
+    legs, why = ax.plan_package(_vbo(), 1000, 0, {**MIDS, "SOL": 109.0})
+    assert legs is None and "outside" in why
+
+
+def test_carry_never_opens_without_spot_usdc():
+    sig = {"strategy": "funding_carry", "key": "BTC", "direction": "LONG_SPOT_SHORT_PERP",
+           "legs": [{"market": "@142", "side": "BUY"}, {"market": "BTC", "side": "SELL"}]}
+    legs, why = ax.plan_package(sig, 1000, spot_usdc=3.0, mids=MIDS)
+    assert legs is None and "spot USDC" in why
+    legs, _ = ax.plan_package(sig, 1000, spot_usdc=100.0, mids=MIDS)
+    assert legs[0]["kind"] == "spot" and legs[0]["notional"] == pytest.approx(95.0)
+
+
+def test_lst_skipped_on_a_thin_book():
+    sig = {"strategy": "lst_arb", "key": "KHYPE", "direction": "LONG_LST_SHORT_HYPE", "tradeable": False,
+           "spot_day_vlm": 12000, "legs": [{"market": "@336", "side": "BUY"}, {"market": "HYPE", "side": "SELL"}]}
+    legs, why = ax.plan_package(sig, 1000, 500, MIDS)
+    assert legs is None and "thin" in why
+
+
+def test_tiny_account_refuses_sub_minimum_legs():
+    legs, why = ax.plan_package(PAIR_SIG, equity=20, spot_usdc=0, mids=MIDS)
+    assert legs is None and "$10" in why
+
+
+# ── entry ───────────────────────────────────────────────────────────────
+
+def test_second_leg_failure_unwinds_the_first():
+    b = FakeBroker(MIDS, fail_ioc={"BTC"})
+    legs, _ = ax.plan_package(PAIR_SIG, 1000, 0, MIDS)
+    assert ax.open_legs(b, "pairs", legs, MIDS) is None
+    assert ("close", "ETH") in b.calls and "ETH" not in b.positions
+    assert not any(c[0] == "stop" for c in b.calls)
+
+
+def test_successful_pair_gets_backstop_stops_on_both_legs():
+    b = FakeBroker(MIDS)
+    legs, _ = ax.plan_package(PAIR_SIG, 1000, 0, MIDS)
+    done = ax.open_legs(b, "pairs", legs, MIDS)
+    stops = [c for c in b.calls if c[0] == "stop"]
+    assert len(done) == 2 and len(stops) == 2
+    eth_stop = next(s for s in stops if s[1] == "ETH")
+    assert eth_stop[2] is False and eth_stop[4] == pytest.approx(2500 * 0.92)   # long leg: sell stop 8% below
+    btc_stop = next(s for s in stops if s[1] == "BTC")
+    assert btc_stop[2] is True and btc_stop[4] == pytest.approx(83000 * 1.08)
+    assert ("lev", "ETH", 3) in b.calls
+
+
+def test_open_from_signals_respects_busy_coins_and_dry_run():
+    b = FakeBroker(MIDS)
+    assert ax.open_from_signals(b, [PAIR_SIG], live=True, busy_coins={"BTC"}) == []
+    assert ax.open_from_signals(b, [PAIR_SIG], live=False, busy_coins=set()) == []
+    assert not any(c[0] in ("ioc", "stop") for c in b.calls)
+
+
+def test_open_from_signals_live_records_package_and_owns_coins():
+    b = FakeBroker(MIDS)
+    opened = ax.open_from_signals(b, [PAIR_SIG], live=True, busy_coins=set())
+    assert len(opened) == 1 and ax.owned_coins() == {"ETH", "BTC"}
+    # the same coins can't be used twice
+    assert ax.open_from_signals(b, [PAIR_SIG], live=True, busy_coins=set()) == []
+
+
+def test_total_gross_cap():
+    b = FakeBroker(MIDS)
+    sig2 = {**PAIR_SIG, "key": "SOL/ETH",
+            "legs": [{"market": "SOL", "side": "BUY"}, {"market": "LINK", "side": "SELL"}]}
+    b.mids["LINK"] = 12.0
+    ax.TOTAL_MAX_GROSS_PCT, old = 0.3, ax.TOTAL_MAX_GROSS_PCT
+    try:
+        assert len(ax.open_from_signals(b, [PAIR_SIG, sig2], live=True, busy_coins=set())) == 1
+    finally:
+        ax.TOTAL_MAX_GROSS_PCT = old
+
+
+def test_vbo_arms_two_bracketed_stop_entries():
+    b = FakeBroker(MIDS)
+    opened = ax.open_from_signals(b, [_vbo()], live=True, busy_coins=set())
+    entries = [c for c in b.calls if c[0] == "stop_entry"]
+    assert opened[0]["status"] == "ARMED" and len(entries) == 2
+    buy = next(e for e in entries if e[2])
+    assert buy[4:] == (108.0, 106.0, 112.0)
+
+
+# ── management ──────────────────────────────────────────────────────────
+
+def _open_pair(b):
+    return ax.open_from_signals(b, [PAIR_SIG], live=True, busy_coins=set())[0]
+
+
+def test_leg_lost_closes_the_other_leg():
+    b = FakeBroker(MIDS)
+    _open_pair(b)
+    del b.positions["BTC"]                    # BTC leg stopped out
+    ax.manage(b, live=True)
+    p = ax.load_state()["packages"][0]
+    assert p["status"] == "CLOSED" and "BTC" in p["close_reason"]
+    assert "ETH" not in b.positions
+
+
+def test_pair_target_closes_package():
+    b = FakeBroker(MIDS)
+    _open_pair(b)
+    import math
+    # move ETH up until log(ETH) - 0.7*log(BTC) >= tp (-0.40)
+    b.mids["ETH"] = math.exp(-0.39 + 0.7 * math.log(83000))
+    ax.manage(b, live=True)
+    p = ax.load_state()["packages"][0]
+    assert p["status"] == "CLOSED" and "target" in p["close_reason"]
+
+
+def test_relative_move_stop_and_hold():
+    b = FakeBroker(MIDS)
+    sig = {**PAIR_SIG, "signal_type": "relative_move", "direction": "SHORT_SPREAD", "entry": 0.03, "sl": 0.055,
+           "hold_h": 120, "legs": [{"market": "ETH", "side": "SELL"}, {"market": "BTC", "side": "BUY"}]}
+    ax.open_from_signals(b, [sig], live=True, busy_coins=set())
+    ax.manage(b, live=True)
+    assert ax.load_state()["packages"][0]["status"] == "OPEN"     # nothing moved
+    b.mids["ETH"] *= 1.03                                          # gap widens another 3% > 2.5%
+    ax.manage(b, live=True)
+    assert "widened" in ax.load_state()["packages"][0]["close_reason"]
+
+
+def test_failed_close_marks_broken_and_retries():
+    b = FakeBroker(MIDS)
+    _open_pair(b)
+    del b.positions["BTC"]
+    real = b.market_close
+    b.market_close = lambda coin, sz=None: (_ for _ in ()).throw(RuntimeError("api down"))
+    ax.manage(b, live=True)
+    assert ax.load_state()["packages"][0]["status"] == "BROKEN"
+    b.market_close = real
+    ax.manage(b, live=True)
+    assert ax.load_state()["packages"][0]["status"] == "CLOSED"
+
+
+def test_vbo_fill_cancels_the_opposite_entry_then_closes_on_sl():
+    b = FakeBroker(MIDS)
+    ax.open_from_signals(b, [_vbo()], live=True, busy_coins=set())
+    b.positions["SOL"] = {"szi": 1.5}
+    b.orders = [{"coin": "SOL", "oid": 900, "side": "A", "reduceOnly": False},     # untriggered sell entry
+                {"coin": "SOL", "oid": 901, "side": "A", "reduceOnly": True}]      # the long's own SL child
+    ax.manage(b, live=True)
+    p = ax.load_state()["packages"][0]
+    assert p["status"] == "FILLED" and p["fill_side"] == "LONG"
+    assert ("cancel", "SOL", 900) in b.calls and ("cancel", "SOL", 901) not in b.calls
+    del b.positions["SOL"]
+    ax.manage(b, live=True)
+    assert ax.load_state()["packages"][0]["close_reason"] == "SL/TP hit"
+
+
+def test_vbo_expires_untriggered():
+    b = FakeBroker(MIDS)
+    ax.open_from_signals(b, [_vbo()], live=True, busy_coins=set())
+    st = ax.load_state()
+    st["packages"][0]["opened_at"] = time.time() - 25 * 3600
+    ax.save_state(st)
+    b.orders = [{"coin": "SOL", "oid": 5, "side": "B", "reduceOnly": False}]
+    ax.manage(b, live=True)
+    p = ax.load_state()["packages"][0]
+    assert p["status"] == "CLOSED" and p["close_reason"] == "never triggered" and ("cancel", "SOL", 5) in b.calls
+
+
+def test_dry_run_manage_never_closes():
+    b = FakeBroker(MIDS)
+    _open_pair(b)
+    del b.positions["BTC"]
+    ax.manage(b, live=False)
+    assert ax.load_state()["packages"][0]["status"] == "OPEN"
+    assert ("close", "ETH") not in b.calls
+
+
+def test_suite_uses_isolated_state_file():
+    assert "pytest" in ax._state_path("main").lower() or "tmp" in ax._state_path("main").lower()
