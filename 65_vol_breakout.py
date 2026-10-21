@@ -5,8 +5,10 @@ places orders.
 
 GARCH(1,1) (arch) fitted to the last 1000 hourly returns. When the
 one-step-ahead vol forecast is at or below the 10th percentile of the
-model's own conditional vol over the last 30 days ("Vol Squeeze" regime),
-arm a two-sided breakout: buy stop at the 24h high, sell stop at the 24h
+model's own conditional vol over the last 30 days AND price sits in a
+compressed daily density zone (daily_structure.get_density_zones(), the
+coiled-range flag from the 8/18 incident work) -- the "Vol Squeeze"
+regime, both measures agreeing -- arm a two-sided breakout: buy stop at the 24h high, sell stop at the 24h
 low (first to trigger wins), SL at the range midpoint, TP at 2R, 48h
 time-stop. barrier_hit_probability() (17_trade_planner) is reported for
 the TP-vs-SL geometry.
@@ -42,9 +44,14 @@ def garch_squeeze(log_returns):
     return fc / 100, float((hist < fc).mean())
 
 
-def evaluate(coin, df, forecast_vol, pctile):
-    """Pure logic. df: closed 1h bars with h/l/c columns."""
+def evaluate(coin, df, forecast_vol, pctile, density=None):
+    """Pure logic. df: closed 1h bars with h/l/c columns. density: the
+    daily_structure.get_density_zones() result -- when given, price must
+    also sit in a compressed (coiled) daily density zone; an empty/failed
+    lookup counts as not compressed (no new entry on missing data)."""
     if pctile > SQUEEZE_PCTILE or len(df) < BOX_BARS:
+        return None
+    if density is not None and not density.get("compressed"):
         return None
     box = df.iloc[-BOX_BARS:]
     hi, lo = float(box.h.max()), float(box.l.min())
@@ -60,6 +67,7 @@ def evaluate(coin, df, forecast_vol, pctile):
             "tp_long": hi + TP_R * (hi - mid), "tp_short": lo - TP_R * (mid - lo),
             "box_width_pct": (hi / lo - 1) * 100, "garch_vol_1h": forecast_vol, "vol_pctile": pctile,
             "p_tp_long": p_long, "p_tp_short": p_short,
+            "density_fraction_of_max": (density or {}).get("price_zone_fraction_of_max"),
             "entry_valid_h": ENTRY_VALID_H, "hold_h": HOLD_H, "bar_time": str(df.index[-1])}
 
 
@@ -74,7 +82,14 @@ def scan(universe=UNIVERSE):
             fc, pct = garch_squeeze(lr)
         except Exception:
             continue
-        sig = evaluate(coin, df, fc, pct)
+        if pct > SQUEEZE_PCTILE:
+            continue   # skip the daily density fetch for the common, not-squeezed case
+        try:
+            import daily_structure
+            density = daily_structure.get_density_zones(coin, price=float(df.c.iloc[-1]))
+        except Exception:
+            density = {}
+        sig = evaluate(coin, df, fc, pct, density=density)
         if sig:
             signals.append(sig)
     return signals

@@ -260,3 +260,21 @@ def test_dry_run_manage_never_closes():
 
 def test_suite_uses_isolated_state_file():
     assert "pytest" in ax._state_path("main").lower() or "tmp" in ax._state_path("main").lower()
+
+
+def test_package_pnl_attributes_only_its_own_window_and_coins():
+    import alt_pnl_report as rep
+    pkg = {"strategy": "funding_carry", "opened_at": 1000.0, "closed_at": 2000.0,
+           "legs": [{"market": "@142", "kind": "spot"}, {"market": "BTC", "kind": "perp"}]}
+    fills = [
+        {"coin": "@142", "time": 1_000_500, "side": "B", "sz": "0.001", "px": "80000", "fee": "0.05"},   # buy $80
+        {"coin": "@142", "time": 1_999_000, "side": "A", "sz": "0.001", "px": "81000", "fee": "0.05"},   # sell $81
+        {"coin": "BTC", "time": 1_999_000, "closedPnl": "-0.90", "fee": "0.04"},
+        {"coin": "BTC", "time": 5_000_000, "closedPnl": "50", "fee": "0"},       # later trade, not this package
+        {"coin": "ETH", "time": 1_500_000, "closedPnl": "9", "fee": "0"},        # other coin
+    ]
+    funding = [{"time": 1_500_000, "delta": {"coin": "BTC", "usdc": "0.30"}},
+               {"time": 1_500_000, "delta": {"coin": "ETH", "usdc": "5"}}]
+    r = rep.package_pnl(pkg, fills, funding)
+    assert r["funding"] == pytest.approx(0.30)
+    assert r["pnl"] == pytest.approx((81 - 80) - 0.10 + (-0.90 - 0.04) + 0.30)

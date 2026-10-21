@@ -193,3 +193,23 @@ def test_grader_reads_levels_from_the_router_log_format(monkeypatch):
     router._append([sig])
     g = report.grade(pd.read_csv(router.LOG_PATH))
     assert g.outcome.iloc[0] == "never_triggered"
+
+
+def test_vbo_requires_density_compression_when_checked():
+    assert vbo.evaluate("X", _bars(), 0.003, pctile=0.05, density={"compressed": False}) is None
+    assert vbo.evaluate("X", _bars(), 0.003, pctile=0.05, density={}) is None        # failed lookup
+    sig = vbo.evaluate("X", _bars(), 0.003, pctile=0.05,
+                       density={"compressed": True, "price_zone_fraction_of_max": 0.8})
+    assert sig and sig["density_fraction_of_max"] == 0.8
+
+
+def test_spread_signal_gated_by_live_cointegration():
+    logA, logB = _coint_pair()
+    logA = logA.copy()
+    logA[-1] -= 0.02
+    assert pairs.evaluate_spread("A", "B", logA, logB, 0.9, coint_p=0.40) is None
+    assert pairs.evaluate_spread("A", "B", logA, logB, 0.9, coint_p=0.01) is not None
+    assert pairs.coint_pvalue(logA, logB) < 0.05                    # truly cointegrated synthetic pair
+    rng = np.random.default_rng(3)
+    walk_a, walk_b = np.cumsum(rng.normal(0, .01, 900)), np.cumsum(rng.normal(0, .01, 900))
+    assert pairs.coint_pvalue(walk_a, walk_b) > 0.10               # two independent random walks

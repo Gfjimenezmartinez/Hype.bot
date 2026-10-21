@@ -16,7 +16,9 @@ Two signal types per curated pair (A/B):
     CONTINUATION on average, a not-significant +0.55% at 5 days (CI
     -0.24..+1.32, better in 2025-26) -- graded here to find out.
 
-Regime gate ("Correlated"): 30d correlation of hourly returns >= 0.75.
+Regime gate ("Correlated"): 30d correlation of hourly returns >= 0.75,
+plus, for kalman_spread, an Engle-Granger p < 0.10 on the same 30d --
+re-tested every scan so a pair whose relationship breaks stops trading.
 
 Why curated pairs and not a scan: the 10/20 walk-forward study
 (pairs_study.py) found cointegration-selected pairs from all 276 did no
@@ -30,6 +32,8 @@ import alt_strategy_data as data
 PAIRS = [("ETH", "BTC"), ("SOL", "ETH"), ("SOL", "BTC"), ("BNB", "BTC"), ("AVAX", "SOL"), ("LINK", "ETH")]
 FORM_BARS = 720
 MIN_CORR = 0.75
+MAX_COINT_P = 0.10             # live Engle-Granger gate for kalman_spread; looser than 0.05
+                               # since only 6 curated pairs are tested (not a 276-pair scan)
 ENTRY_Q, STOP_Q = 0.10, 0.01
 KALMAN_DELTA = 1e-5            # state drift: small = slowly varying hedge ratio
 REL_MOVE_MIN, REL_MOVE_HOLD_H = 0.025, 120
@@ -55,9 +59,22 @@ def kalman_hedge(y, x, delta=KALMAN_DELTA):
     return beta, alpha, spread
 
 
-def evaluate_spread(a, b, logA, logB, rets_corr):
-    """Pure logic on aligned log-price arrays. Returns a signal dict or None."""
+def coint_pvalue(logA, logB):
+    """Engle-Granger p-value on the formation window, current bar excluded.
+    Re-run every scan, so a pair whose relationship broke stops trading."""
+    from statsmodels.tsa.stattools import coint
+    try:
+        return float(coint(logA[-FORM_BARS - 1:-1], logB[-FORM_BARS - 1:-1])[1])
+    except Exception:
+        return 1.0
+
+
+def evaluate_spread(a, b, logA, logB, rets_corr, coint_p=None):
+    """Pure logic on aligned log-price arrays. Returns a signal dict or None.
+    coint_p: when given, the spread signal also requires p < MAX_COINT_P."""
     if rets_corr < MIN_CORR or len(logA) < FORM_BARS + 50:
+        return None
+    if coint_p is not None and coint_p >= MAX_COINT_P:
         return None
     beta, _, _ = kalman_hedge(logA, logB)
     b_now = beta[-1]   # prior state: estimated without the current bar
@@ -110,10 +127,12 @@ def scan():
             continue
         logs = np.log(both.values)
         corr = float(np.corrcoef(np.diff(logs[-FORM_BARS:, 0]), np.diff(logs[-FORM_BARS:, 1]))[0, 1])
-        for sig in (evaluate_spread(a, b, logs[:, 0], logs[:, 1], corr),
+        p = coint_pvalue(logs[:, 0], logs[:, 1]) if corr >= MIN_CORR else 1.0
+        for sig in (evaluate_spread(a, b, logs[:, 0], logs[:, 1], corr, coint_p=p),
                     evaluate_relative_move(a, b, both.values[:, 0], both.values[:, 1], corr)):
             if sig:
                 sig["bar_time"] = str(both.index[-1])
+                sig["coint_p"] = p   # recorded on relative_move too, not gated (it's a fade, not a spread)
                 signals.append(sig)
     return signals
 
