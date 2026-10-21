@@ -2415,6 +2415,23 @@ def generate_momentum_signals():
     for reason_key, tickers in macro_reason_groups.items():
         print(f"  {', '.join(tickers)}: {reason_key}")
 
+    # Squeeze-guard consistency (2026-10-20, real finding): the additive
+    # paths above (majors/daily breakout, MA cross, cascade) skip the
+    # crowded-short veto, but manage_open_positions()'s squeeze defense
+    # reads this SAME funding_fuel_pctile and force-closes a flat-or-losing
+    # short at the same threshold -- W x3, BNB, JUP, WLFI, BTC, XMR were all
+    # entered then closed ~1 min later (10/13-10/20), paying fees for
+    # nothing. Never open a short the guard would close on its next pass.
+    kept = []
+    for p in plans:
+        pctile = squeeze_pctile_by_ticker.get(p["ticker"], 0.0)
+        if p["direction"] == "SHORT" and pctile >= _r27.SQUEEZE_CROWDING_VETO_PCTILE:
+            print(f"  {p['ticker']}: {p.get('signal_type') or 'momentum'} SHORT vetoed -- funding in the "
+                  f"most-crowded-short tail (pctile={pctile:.2f}); the squeeze guard would close it at once.")
+            continue
+        kept.append(p)
+    plans = kept
+
     return plans, squeeze_pctile_by_ticker
 
 
@@ -2665,6 +2682,27 @@ def _cancel_superseded_order(broker, coin, oid, context):
               f"RESTING on the exchange ({cancel_err}) -- left in place, needs manual cleanup.")
 
 
+def _attach_tranche1_tps(broker, coin, is_buy, row):
+    """Place TP1/TP2 for tranche 1's own size (row tp1_sz/tp2_sz, set at
+    entry against tranche 1 only) at the row's ORIGINAL tp1/tp2. A zero-size
+    leg (too small to split -> one full-size leg at tp1) is skipped rather
+    than sent as a $0 order. Raises on the first rejected leg. Returns
+    (tp1_oid, tp2_oid), either possibly None."""
+    oids = []
+    for sz_col, px_col in (("tp1_sz", "tp1"), ("tp2_sz", "tp2")):
+        sz = float(row[sz_col]) if pd.notna(row.get(sz_col)) else 0.0
+        if sz <= 0 or pd.isna(row.get(px_col)):
+            oids.append(None)
+            continue
+        resp = _retry(lambda: broker.take_profit(coin, not is_buy, sz, float(row[px_col])))
+        errors = _order_errors(resp)
+        if errors:
+            raise RuntimeError("; ".join(errors))
+        got = _order_oids(resp)
+        oids.append(got[0] if got else None)
+    return oids[0], oids[1]
+
+
 def _close_fills_for_this_trade(fills):
     """
     Close fills belonging to ONE logical trade: everything from the first
@@ -2892,9 +2930,30 @@ def reconcile_pending_entries(broker, open_positions=None, resting_coins=None, l
             # `strategy`) -- fires for meanrevert AND momentum rows alike
             # since 2026-09-14 (momentum can now use tranches too, see
             # _process_momentum_ticker's own tranche block).
+            #
+            # 2026-10-20 change (real finding): "only defers the profit target"
+            # cost real money -- STRK 10/13 ran 6% through BOTH TP levels with no
+            # TP order on the book, then tranche 2 filled near the top and the
+            # SL fired (-$14 instead of ~+$16). Tranche 1's own TPs are now
+            # attached immediately; reconcile_tranches() replaces them with
+            # full-size legs if tranche 2 fills, and cancels the add if a TP
+            # takes profit first. Status stays SL_ONLY so reconcile still owns it.
             if row.get("tranche2_status") == "RESTING":
                 log_df.loc[idx, "status"] = "SL_ONLY"
-                log_df.loc[idx, "detail"] = "tranche 1 filled, SL active; watching for tranche 2"
+                if not live:
+                    print(f"  [DRY RUN] {row['ticker']} ({coin}): tranche 1 filled -- would attach "
+                          f"tranche-1 TP now (tranche 2 still resting), no order sent.")
+                    continue
+                try:
+                    tp1_oid, tp2_oid = _attach_tranche1_tps(broker, coin, is_buy, row)
+                    log_df.loc[idx, "tp1_oid"] = tp1_oid
+                    log_df.loc[idx, "tp2_oid"] = tp2_oid
+                    log_df.loc[idx, "detail"] = "tranche 1 filled, SL + tranche-1 TP active; watching for tranche 2"
+                except Exception as e:
+                    log_df.loc[idx, "detail"] = (f"tranche 1 filled, SL active; tranche-1 TP attach failed "
+                                                  f"({e}) -- retried when tranche 2 resolves")
+                    send_alert(f"{row['ticker']} ({coin}): tranche 1 filled, SL live, but its TP failed to "
+                               f"attach: {e}")
                 newly_filled.append({"ticker": row["ticker"], "coin": coin})
                 continue
 
@@ -3072,11 +3131,29 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None, live=True)
                 continue
             if pd.notna(tranche2_oid):
                 _cancel_superseded_order(broker, coin, tranche2_oid, "stale tranche-2 add, original SL fired")
+            for tp_col in ("tp1_oid", "tp2_oid"):   # tranche-1 TPs (2026-10-20), reduce-only leftovers
+                _cancel_superseded_order(broker, coin, row.get(tp_col), "tranche-1 TP, position already flat")
             log_df.loc[idx, "tranche2_status"] = "CANCELLED"
             log_df.loc[idx, "detail"] = "original SL fired before tranche 2 filled; add order cancelled"
             continue
 
         current_sz = abs(open_positions[coin]["szi"])
+
+        if current_sz < tranche_sz * 0.99:
+            # A tranche-1 TP took profit while tranche 2 was still resting
+            # (only possible since 2026-10-20, when those TPs started being
+            # attached immediately). Don't average into a trade that's already
+            # paying out: cancel the add; the remaining TP leg + SL stay as-is.
+            if not live:
+                print(f"  [DRY RUN] {row['ticker']} ({coin}): tranche-1 TP filled before tranche 2 -- "
+                      f"would cancel the add now, no order sent.")
+                continue
+            if pd.notna(tranche2_oid):
+                _cancel_superseded_order(broker, coin, tranche2_oid, "tranche-2 add, tranche-1 TP already hit")
+            log_df.loc[idx, "status"] = "PLACED"
+            log_df.loc[idx, "tranche2_status"] = "CANCELLED"
+            log_df.loc[idx, "detail"] = "tranche-1 TP hit before tranche 2 filled; add order cancelled"
+            continue
 
         # The position growing is only OUR tranche 2 if our tranche-2 order is
         # actually gone from the book (2026-10-06, live ETH: a 1.38 manual web-UI
@@ -3162,6 +3239,10 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None, live=True)
                 tp1_resp = _retry(lambda: broker.take_profit(coin, not is_buy, tp1_sz, new_tp1))
                 tp2_resp = _retry(lambda: broker.take_profit(coin, not is_buy, tp2_sz, new_tp2))
                 tp1_oids, tp2_oids = _order_oids(tp1_resp), _order_oids(tp2_resp)
+                # New full-size legs are live -- now drop tranche 1's own TPs
+                # (2026-10-20) so the book never holds both sets.
+                for tp_col in ("tp1_oid", "tp2_oid"):
+                    _cancel_superseded_order(broker, coin, row.get(tp_col), "tranche-1 TP, tranche-2 finalize")
                 log_df.loc[idx, "status"] = "PLACED"
                 log_df.loc[idx, "tranche2_status"] = "FILLED"
                 log_df.loc[idx, "size"] = current_sz
@@ -3228,14 +3309,17 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None, live=True)
                 print(f"  [DRY RUN] {row['ticker']} ({coin}): tranche 2 never filled -- would "
                       f"attach TP for tranche 1 only now, no order sent.")
                 continue
-            tp1_sz = float(row["tp1_sz"]) if pd.notna(row.get("tp1_sz")) else 0.0
-            tp2_sz = float(row["tp2_sz"]) if pd.notna(row.get("tp2_sz")) else 0.0
+            if pd.notna(row.get("tp1_oid")) or pd.notna(row.get("tp2_oid")):
+                # Tranche-1 TPs already went on at fill time (2026-10-20) --
+                # they're exactly the legs this branch would place.
+                log_df.loc[idx, "status"] = "PLACED"
+                log_df.loc[idx, "tranche2_status"] = "CANCELLED"
+                log_df.loc[idx, "detail"] = "tranche 2 never filled (expired/cancelled); tranche-1 TP already attached"
+                continue
             try:
-                tp1_resp = _retry(lambda: broker.take_profit(coin, not is_buy, tp1_sz, float(row["tp1"])))
-                tp2_resp = _retry(lambda: broker.take_profit(coin, not is_buy, tp2_sz, float(row["tp2"])))
-                tp1_oids, tp2_oids = _order_oids(tp1_resp), _order_oids(tp2_resp)
-                log_df.loc[idx, "tp1_oid"] = tp1_oids[0] if tp1_oids else None
-                log_df.loc[idx, "tp2_oid"] = tp2_oids[0] if tp2_oids else None
+                tp1_oid, tp2_oid = _attach_tranche1_tps(broker, coin, is_buy, row)
+                log_df.loc[idx, "tp1_oid"] = tp1_oid
+                log_df.loc[idx, "tp2_oid"] = tp2_oid
                 log_df.loc[idx, "status"] = "PLACED"
                 log_df.loc[idx, "tranche2_status"] = "CANCELLED"
                 log_df.loc[idx, "detail"] = "tranche 2 never filled (expired/cancelled); TP attached for tranche 1 only"
@@ -3243,7 +3327,19 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None, live=True)
                 log_df.loc[idx, "status"] = "TP_FAILED"
                 log_df.loc[idx, "tranche2_status"] = "CANCELLED"
                 log_df.loc[idx, "detail"] = f"tranche 2 never filled; TP attach failed after retries: {e}"
-        # else: tranche 2 still resting, size unchanged -- still waiting, no action.
+        elif pd.isna(row.get("tp1_oid")) and pd.isna(row.get("tp2_oid")):
+            # Still waiting, but tranche 1 has no TP on the book (its fill-time
+            # attach failed, or it filled before 2026-10-20) -- attach now.
+            if not live:
+                continue
+            try:
+                tp1_oid, tp2_oid = _attach_tranche1_tps(broker, coin, is_buy, row)
+                log_df.loc[idx, "tp1_oid"] = tp1_oid
+                log_df.loc[idx, "tp2_oid"] = tp2_oid
+                log_df.loc[idx, "detail"] = "tranche 1 filled, SL + tranche-1 TP active; watching for tranche 2"
+            except Exception as e:
+                log_df.loc[idx, "detail"] = f"tranche 1 filled, SL active; tranche-1 TP attach failed ({e}), retrying"
+        # else: tranche 2 still resting, size unchanged, TP on -- still waiting, no action.
 
     _save_log(log_df)
     return log_df, finalized
@@ -7713,6 +7809,23 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         # among candidates that DO deserve to compete.
         trades = _apply_pre_allocator_conviction_filter(trades)
         trades = _apply_meanrevert_max_stop_veto(trades)
+        # Same squeeze-guard consistency veto as generate_momentum_signals()'s
+        # tail (2026-10-20): XMR meanrevert shorts were opened then squeeze-
+        # closed minutes later on 10/13. Needs momentum's funding map -- empty
+        # (no-op) when momentum is disabled, exactly like the guard itself.
+        kept = []
+        for pl in trades:
+            try:
+                pctile = squeeze_pctile_by_coin.get(broker.resolve_native_coin(pl["ticker"]))
+            except KeyError:
+                pctile = None
+            if (pl["direction"] == "SHORT" and pctile is not None
+                    and pctile >= _r27.SQUEEZE_CROWDING_VETO_PCTILE):
+                print(f"  {pl['ticker']}: meanrevert SHORT vetoed -- funding in the most-crowded-short "
+                      f"tail (pctile={pctile:.2f}); the squeeze guard would close it at once.")
+                continue
+            kept.append(pl)
+        trades = kept
 
     # Cross-strategy concentration check (2026-07-24, confirmed real gap:
     # apply_portfolio_risk_adjustments was never referenced anywhere in
@@ -7997,6 +8110,15 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                                       "coin": None, "direction": plan.get("direction"), "size": 0,
                                       "strategy": "news",
                                       "status": "ERROR", "detail": f"unexpected error: {e}"})
+
+    # Alternative strategies (2026-10-20, user request): vol breakout, pairs,
+    # funding carry, LST arb -- SHADOW ONLY, logged for grading, no orders.
+    # Hourly-throttled inside the router; nothing it does can reach trading.
+    if args.profile == "main":
+        try:
+            _im("67_alt_strategy_router").run_shadow_cycle()
+        except Exception as e:
+            print(f"  [alt-shadow] skipped: {e}")
 
     if not log_rows:
         print("\n  No actionable trades this run.")

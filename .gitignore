@@ -53,3 +53,6 @@ config.scalp.json
 config.fade.json
 config.restart.json
 alerts_config.json
+
+# alt-strategy API cache (2026-10-20)
+cache/alt_strategies/

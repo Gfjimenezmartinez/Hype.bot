@@ -37,3 +37,17 @@ def _no_real_llm_calls(monkeypatch):
     same test."""
     import llm_advisor
     monkeypatch.setattr(llm_advisor, "ANTHROPIC_API_KEY", "")
+
+
+@pytest.fixture(autouse=True)
+def _alt_strategy_shadow_isolated(monkeypatch, tmp_path):
+    """2026-10-20: 30_live_executor.run_once() now calls the alt-strategy
+    router every cycle. Without this, any end-to-end test would hit the
+    real Hyperliquid API and append to the REAL shadow_alt_strategies_log.csv
+    (same leak class as the 9/17 orderbook_imbalance_log pollution). Paths go
+    to tmp and no scanner runs unless a test installs its own."""
+    import importlib
+    router = importlib.import_module("67_alt_strategy_router")
+    monkeypatch.setattr(router, "LOG_PATH", str(tmp_path / "shadow_alt_strategies_log.csv"))
+    monkeypatch.setattr(router, "STATE_PATH", str(tmp_path / "shadow_alt_strategies_state.json"))
+    monkeypatch.setattr(router, "SCANNERS", ())

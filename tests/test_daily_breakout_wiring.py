@@ -184,3 +184,26 @@ def test_universe_passed_to_scan_daily_breakout_matches_scanned_tickers(_neutral
     monkeypatch.setattr(live_executor.majors_breakout, "scan_daily_breakout", fake_scan)
     live_executor.generate_momentum_signals()
     assert seen == {"FAKE": "FAKE/USDC:USDC"}
+
+
+def test_short_into_crowded_short_funding_is_vetoed(monkeypatch, _neutral_setup):
+    # 2026-10-20: the squeeze guard force-closes a flat/losing short at this
+    # same funding percentile -- W/BNB/JUP/WLFI were entered then closed ~1 min
+    # later. The entry side now refuses it up front.
+    row = _scan_row(price=100.0, trend="NEUTRAL", rsi=50.0,
+                    funding_fuel_pctile=live_executor._r27.SQUEEZE_CROWDING_VETO_PCTILE + 0.02)
+    monkeypatch.setattr(live_executor._r27, "scan_once", lambda profile, plot=False: _scan_df(row))
+    monkeypatch.setattr(live_executor.majors_breakout, "scan_daily_breakout",
+                        lambda tickers: [_daily_candidate(direction="SHORT")])
+    plans, _ = live_executor.generate_momentum_signals()
+    assert not _has_daily_breakout(plans, direction="SHORT")
+
+
+def test_long_unaffected_by_crowded_short_funding(monkeypatch, _neutral_setup):
+    row = _scan_row(price=100.0, trend="NEUTRAL", rsi=50.0,
+                    funding_fuel_pctile=live_executor._r27.SQUEEZE_CROWDING_VETO_PCTILE + 0.02)
+    monkeypatch.setattr(live_executor._r27, "scan_once", lambda profile, plot=False: _scan_df(row))
+    monkeypatch.setattr(live_executor.majors_breakout, "scan_daily_breakout",
+                        lambda tickers: [_daily_candidate(direction="LONG")])
+    plans, _ = live_executor.generate_momentum_signals()
+    assert _has_daily_breakout(plans, direction="LONG")
