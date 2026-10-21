@@ -89,6 +89,7 @@ Usage:
 """
 
 import argparse
+import json
 import os
 import sys
 import threading
@@ -2636,6 +2637,8 @@ def send_alert(message: str):
     chat_id = cfg.get("telegram_chat_id")
     if not token or not chat_id:
         return
+    if _alert_recently_sent(message):
+        return
     try:
         import requests
         requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
@@ -2643,6 +2646,42 @@ def send_alert(message: str):
                        timeout=10)
     except Exception:
         pass
+
+
+ALERT_DEDUPE_PATH = os.path.join(SUITE_DIR, "alert_dedupe_state.json")
+ALERT_REPEAT_COOLDOWN_H = 4.0
+
+
+def _alert_recently_sent(message):
+    """True if the same alert already went out within ALERT_REPEAT_COOLDOWN_H.
+
+    2026-10-20, real finding: condition-based alerts re-fire every cycle
+    while the condition holds -- "XPL margin below floor" went out ~440
+    times and "SQUEEZE RISK on ADOPTED XMR" ~100 times over a few days, one
+    Telegram message every 2-5 minutes. Numbers are stripped before
+    comparing (a moving price/pnl isn't a new alert), so the first
+    occurrence always sends and a still-true condition re-alerts every few
+    hours instead of every cycle. Fails open: any state-file problem sends."""
+    import re
+    key = re.sub(r"[-+$]?\d[\d,.]*%?", "#", message)[:300]
+    now = time.time()
+    try:
+        with open(ALERT_DEDUPE_PATH) as f:
+            state = json.load(f)
+    except Exception:
+        state = {}
+    last = state.get(key)
+    if last is not None and now - last < ALERT_REPEAT_COOLDOWN_H * 3600:
+        return True
+    state = {k: v for k, v in state.items() if now - v < ALERT_REPEAT_COOLDOWN_H * 3600}
+    state[key] = now
+    try:
+        with open(ALERT_DEDUPE_PATH + ".tmp", "w") as f:
+            json.dump(state, f)
+        os.replace(ALERT_DEDUPE_PATH + ".tmp", ALERT_DEDUPE_PATH)
+    except Exception:
+        pass
+    return False
 
 
 def _cancel_superseded_order(broker, coin, oid, context):
@@ -3590,14 +3629,22 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
         # user decision (2026-07-29) to alert rather than auto-act, since an
         # automatic response here (resize? close? re-leverage down?) has real
         # tradeoffs the user wants to decide per-case, not have the bot guess.
+        # 2026-10-20: only when leverage actually went UP vs entry -- margin
+        # also dips under the floor from ordinary price moves and the 10/9
+        # halved sizing, which fired this ~440x for XPL with a false "manual
+        # leverage change" message. Implied leverage = position value / margin.
         margin_used = pos.get("margin_used")
-        if margin_used is not None and margin_used < MIN_TRADE_MARGIN_FLOOR:
-            print(f"  !! {row['ticker']} ({coin}): margin ${margin_used:.2f} is below the "
-                  f"${MIN_TRADE_MARGIN_FLOOR:.0f} floor (likely a manual leverage change since "
-                  f"entry) -- alert only, no automatic action taken.")
-            send_alert(f"{row['ticker']} ({coin}): margin ${margin_used:.2f} has fallen below "
-                       f"the ${MIN_TRADE_MARGIN_FLOOR:.0f} floor (likely a manual leverage "
-                       f"change) -- alert only, review manually.")
+        entry_lev = pd.to_numeric(row.get("leverage"), errors="coerce")
+        implied_lev = (pos.get("position_value", 0.0) / margin_used) if margin_used else None
+        leverage_raised = (implied_lev is not None and pd.notna(entry_lev) and entry_lev > 0
+                           and implied_lev > entry_lev * 1.2)
+        if margin_used is not None and margin_used < MIN_TRADE_MARGIN_FLOOR and leverage_raised:
+            print(f"  !! {row['ticker']} ({coin}): leverage raised since entry ({entry_lev:.0f}x -> "
+                  f"~{implied_lev:.0f}x), margin ${margin_used:.2f} now below the "
+                  f"${MIN_TRADE_MARGIN_FLOOR:.0f} floor -- alert only, no automatic action taken.")
+            send_alert(f"{row['ticker']} ({coin}): leverage raised since entry ({entry_lev:.0f}x -> "
+                       f"~{implied_lev:.0f}x), margin now below the ${MIN_TRADE_MARGIN_FLOOR:.0f} "
+                       f"floor -- alert only, review manually.")
 
         strategy = row.get("strategy")
         strategy = "meanrevert" if pd.isna(strategy) else strategy

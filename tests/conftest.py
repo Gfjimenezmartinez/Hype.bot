@@ -53,3 +53,5 @@ def _alt_strategy_shadow_isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(router, "SCANNERS", ())
     import alt_executor
     monkeypatch.setattr(alt_executor, "_state_path", lambda profile: str(tmp_path / f"{profile}_alt_positions.json"))
+    live_executor = importlib.import_module("30_live_executor")
+    monkeypatch.setattr(live_executor, "ALERT_DEDUPE_PATH", str(tmp_path / "alert_dedupe_state.json"))

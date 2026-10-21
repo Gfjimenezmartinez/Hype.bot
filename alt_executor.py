@@ -209,7 +209,7 @@ def open_legs(broker, strategy, legs, mids, alert=print):
                 try:
                     _close_leg(broker, d, mids)
                 except Exception as e2:
-                    alert(f"ALT {strategy}: UNWIND FAILED on {d['market']} ({e2}) -- position may be "
+                    alert(f"[alt-book] {strategy}: UNWIND FAILED on {d['market']} ({e2}) -- position may be "
                           f"open without its hedge, close it manually")
             print(f"  [alt] {strategy}: leg {leg['market']} filled {filled}/{sz} ({err}) -- unwound")
             return None
@@ -217,7 +217,7 @@ def open_legs(broker, strategy, legs, mids, alert=print):
         try:
             d["stop_oid"] = _protect(broker, strategy, d)
         except Exception as e:
-            alert(f"ALT {strategy}: backstop stop failed on {d['market']}: {e} (bot exits still active)")
+            alert(f"[alt-book] {strategy}: backstop stop failed on {d['market']}: {e} (bot exits still active)")
     return done
 
 
@@ -275,7 +275,7 @@ def open_from_signals(broker, signals, live, busy_coins, profile="main", alert=p
         active.append(pkg)
         taken |= perp_coins
         save_state(state, profile)
-        alert(f"ALT OPENED {tag}: " + ", ".join(f"{'BUY' if l['is_buy'] else 'SELL'} {l['market']}"
+        alert(f"[alt-book] OPENED {tag}: " + ", ".join(f"{'BUY' if l['is_buy'] else 'SELL'} {l['market']}"
                                                  for l in pkg["legs"]))
         opened.append(pkg)
     return opened
@@ -293,7 +293,7 @@ def _arm_breakout(broker, legs, mids, alert):
         errs = [x["error"] for x in statuses if isinstance(x, dict) and "error" in x]
         if errs or not isinstance(resp, dict) or resp.get("status") != "ok":
             _cancel_coin_orders(broker, coin)
-            alert(f"ALT vol_breakout {coin}: stop-entry rejected ({errs or resp}) -- nothing left armed")
+            alert(f"[alt-book] vol_breakout {coin}: stop-entry rejected ({errs or resp}) -- nothing left armed")
             return []
         armed.append({"market": coin, "kind": "perp", "is_buy": leg["is_buy"], "size": sz,
                       "entry_px": leg["trigger"], "sl": leg["sl"], "tp": leg["tp"]})
@@ -350,11 +350,11 @@ def _close_package(broker, p, reason, mids, alert):
     if errors:
         p["status"] = "BROKEN"
         p["close_error"] = "; ".join(errors)
-        alert(f"ALT {p['strategy']} {p['key']}: close FAILED ({p['close_error']}) -- retrying every pass")
+        alert(f"[alt-book] {p['strategy']} {p['key']}: close FAILED ({p['close_error']}) -- retrying every pass")
         return
     p["status"], p["closed_at"], p["close_reason"] = "CLOSED", time.time(), reason
     p["exit_px"] = {leg["market"]: mids.get(leg["market"]) for leg in p["legs"]}
-    alert(f"ALT CLOSED {p['strategy']} {p['key']}: {reason}")
+    alert(f"[alt-book] CLOSED {p['strategy']} {p['key']}: {reason}")
 
 
 def manage(broker, live, profile="main", alert=print):
@@ -409,7 +409,7 @@ def _manage_breakout(broker, p, positions, mids, now, live, alert):
                             broker.cancel_order(coin, int(o["oid"]))
                         except Exception:
                             pass
-            alert(f"ALT vol_breakout {coin}: {p['fill_side']} breakout filled (SL/TP attached on exchange)")
+            alert(f"[alt-book] vol_breakout {coin}: {p['fill_side']} breakout filled (SL/TP attached on exchange)")
         elif (now - p["opened_at"]) / 3600 >= prm.get("entry_valid_h", 24):
             if live:
                 _cancel_coin_orders(broker, coin)
@@ -420,7 +420,7 @@ def _manage_breakout(broker, p, positions, mids, now, live, alert):
             if live:
                 _cancel_coin_orders(broker, coin)
             p["status"], p["closed_at"], p["close_reason"] = "CLOSED", now, "SL/TP hit"
-            alert(f"ALT vol_breakout {coin}: closed by its SL/TP")
+            alert(f"[alt-book] vol_breakout {coin}: closed by its SL/TP")
         elif (now - p["filled_at"]) / 3600 >= prm.get("hold_h", 48):
             if not live:
                 print(f"  [alt][DRY RUN] vol_breakout {coin}: would time-stop")
@@ -429,6 +429,6 @@ def _manage_breakout(broker, p, positions, mids, now, live, alert):
                 broker.market_close(coin)
                 _cancel_coin_orders(broker, coin)
                 p["status"], p["closed_at"], p["close_reason"] = "CLOSED", now, "48h time stop"
-                alert(f"ALT vol_breakout {coin}: 48h time stop")
+                alert(f"[alt-book] vol_breakout {coin}: 48h time stop")
             except Exception as e:
-                alert(f"ALT vol_breakout {coin}: time-stop close failed ({e}), retrying")
+                alert(f"[alt-book] vol_breakout {coin}: time-stop close failed ({e}), retrying")
