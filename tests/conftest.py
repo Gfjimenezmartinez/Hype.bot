@@ -55,3 +55,39 @@ def _alt_strategy_shadow_isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(alt_executor, "_state_path", lambda profile: str(tmp_path / f"{profile}_alt_positions.json"))
     live_executor = importlib.import_module("30_live_executor")
     monkeypatch.setattr(live_executor, "ALERT_DEDUPE_PATH", str(tmp_path / "alert_dedupe_state.json"))
+
+
+@pytest.fixture(autouse=True)
+def _token_unlocks_isolated(monkeypatch, tmp_path):
+    """2026-10-22: entries call token_unlocks.refresh_in_background_if_stale(),
+    which would otherwise start a real network refresh that overwrites the
+    REAL token_unlock_calendar.csv. Paths go to tmp and the refresh is a no-op
+    unless a test installs its own."""
+    import token_unlocks
+    monkeypatch.setattr(token_unlocks, "CALENDAR_PATH", str(tmp_path / "token_unlock_calendar.csv"))
+    monkeypatch.setattr(token_unlocks, "PROTOCOL_MAP_PATH", str(tmp_path / "token_unlock_protocol_map.json"))
+    monkeypatch.setattr(token_unlocks, "refresh_in_background_if_stale", lambda *a, **k: False)
+
+
+# Read-only config, not something the bot writes -- tests may rely on its contents.
+_LIVE_EXECUTOR_PATHS_KEPT_REAL = {"ALERTS_CONFIG_PATH"}
+
+
+@pytest.fixture(autouse=True)
+def _live_executor_files_isolated(monkeypatch, tmp_path):
+    """2026-10-20: FAKE rows found in the REAL shadow_allocator_log.csv (8)
+    and shadow_efficiency_ratio_log.csv (56), one batch per suite run --
+    same leak class as 9/17's orderbook_imbalance_log. Naming paths one at a
+    time kept missing each newly added log, so redirect EVERY module-level
+    *_PATH constant in 30_live_executor that points at a .csv/.json inside
+    the suite dir. A test that sets its own path still overrides this."""
+    import importlib
+    live_executor = importlib.import_module("30_live_executor")
+    suite_dir = os.path.normcase(os.path.abspath(live_executor.SUITE_DIR))
+    for name, value in list(vars(live_executor).items()):
+        if (not name.isupper() or not name.endswith("_PATH") or not isinstance(value, str)
+                or name in _LIVE_EXECUTOR_PATHS_KEPT_REAL):
+            continue
+        if (os.path.normcase(os.path.dirname(os.path.abspath(value))) == suite_dir
+                and value.lower().endswith((".csv", ".json"))):
+            monkeypatch.setattr(live_executor, name, str(tmp_path / os.path.basename(value)))

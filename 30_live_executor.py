@@ -107,6 +107,7 @@ warnings.filterwarnings("ignore")
 from data_loader import load_all_assets, LOOKBACK_DAYS, load_all_funding, fetch_intraday, log_universe_snapshot
 import daily_structure
 import macro_events
+import token_unlocks
 import news_feed
 import new_listing_sniper
 import llm_advisor
@@ -1292,6 +1293,13 @@ EFFICIENCY_RATIO_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, "shadow_efficiency_ra
 # no entry is ever blocked or resized off these yet.
 ER_SHADOW_LOW = 0.2    # 1h/10-bar ER below this = "chop" (the would-block bucket)
 ER_SHADOW_HIGH = 0.4   # above this = "trending"
+TOKEN_UNLOCK_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, "shadow_token_unlock_log.csv")   # remapped per-profile in main()
+# Shadow-only (2026-10-22) -- see _log_shadow_token_unlock(). A LONG entered
+# within this many days before a cliff unlock of at least this % of supply is
+# flagged would_dampen (event study: -2.1% to -3.7% vs the coin's own drift in
+# that week, token_unlocks.py's docstring). No entry is blocked or resized yet.
+TOKEN_UNLOCK_SHADOW_DAYS = 7
+TOKEN_UNLOCK_SHADOW_MIN_PCT = 2.0
 ORDERBOOK_IMBALANCE_LOG_PATH = os.path.join(SUITE_DIR, "orderbook_imbalance_log.csv")   # remapped per-profile in main()
 ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH = os.path.join(SUITE_DIR, "orderbook_imbalance_weighted_log.csv")
                                   # remapped per-profile in main() -- a SEPARATE file from
@@ -5248,7 +5256,13 @@ def resolve_coin(ticker, dl, broker):
 
 
 
-MIN_ENTRY_24H_VOLUME_USD = 10_000_000   # 2026-10-09: no NEW entries on coins trading less than
+MIN_ENTRY_24H_VOLUME_USD = 3_000_000    # 2026-10-20: lowered from $10M. In a quiet tape only ~20
+                            # of 234 perps cleared $10M (DOGE/LINK/AVAX/LTC all under), and
+                            # entries fell to 1/day then 0 -- every candidate skipped. The $10M
+                            # case was mostly GRIFFAIN: ex-GRIFFAIN, the <$10M bucket was ~79
+                            # trips / -$11 (-$0.14/trade), no worse than the bigger buckets.
+                            # $3M still excludes GRIFFAIN-class coins.
+                            # Original 2026-10-09 rationale: no NEW entries on coins trading less than
                             # this per day (every strategy). Bot-only round trips since 9/16 by
                             # the coin's 24h volume: <$10M 83 trips -$93.81 (-$1.13/trade);
                             # $10-30M 33 trips -$14.68; >$30M 14 trips -$12.23. GRIFFAIN ($1.3M/day)
@@ -5658,6 +5672,8 @@ def _place_ticker_entry(base_row, ticker, coin, plan, broker, args, is_buy, sz, 
                                          plan["entry"], plan["sl1"], plan["tp1"])
             _log_shadow_efficiency_ratio(ticker, coin, plan["direction"], "meanrevert",
                                          plan["entry"], plan.get("conviction"))
+            _log_shadow_token_unlock(ticker, coin, plan["direction"], "meanrevert",
+                                     plan["entry"], plan.get("conviction"))
             if use_tranches:
                 try:
                     t2_resp = _retry(lambda: broker.limit_entry(coin, is_buy, entry_sz, tranche2_trigger_px))
@@ -5806,6 +5822,36 @@ def _log_shadow_efficiency_ratio(ticker, coin, direction, strategy, entry, convi
                   f"WOULD have blocked this entry; logged only, order unaffected.")
     except Exception as e:
         print(f"  [shadow-ER] logging failed for {ticker} (non-fatal, no order affected): {e}")
+
+
+def _log_shadow_token_unlock(ticker, coin, direction, strategy, entry, conviction):
+    """Logging ONLY -- never places, cancels, or influences any real order.
+    Records the largest upcoming cliff unlock for `coin` within
+    TOKEN_UNLOCK_SHADOW_DAYS (token_unlocks.upcoming_unlock) and flags
+    would_dampen for a LONG into a >= TOKEN_UNLOCK_SHADOW_MIN_PCT cliff.
+    Shorts into the same cliff are logged as would_favor so both sides of
+    the effect get graded. Join to exchange fills (coin + timestamp) before
+    promoting it to anything live. Also kicks the calendar's weekly
+    background refresh. Never raises."""
+    try:
+        token_unlocks.refresh_in_background_if_stale()
+        ev = token_unlocks.upcoming_unlock(coin, horizon_days=TOKEN_UNLOCK_SHADOW_DAYS)
+        big = ev is not None and ev["pct_supply"] >= TOKEN_UNLOCK_SHADOW_MIN_PCT
+        row = {"timestamp": _utc_now_naive().isoformat(), "ticker": ticker, "coin": coin,
+               "direction": direction, "strategy": strategy, "entry": entry,
+               "conviction": conviction,
+               "unlock_date": ev and ev["date"], "days_until": ev and ev["days_until"],
+               "pct_supply": ev and ev["pct_supply"], "usd_est": ev and ev["usd_est"],
+               "calendar_age_days": token_unlocks.calendar_age_days(),
+               "would_dampen": big and direction == "LONG",
+               "would_favor": big and direction == "SHORT"}
+        is_new = not os.path.exists(TOKEN_UNLOCK_SHADOW_LOG_PATH)
+        pd.DataFrame([row]).to_csv(TOKEN_UNLOCK_SHADOW_LOG_PATH, mode="a", header=is_new, index=False)
+        if row["would_dampen"]:
+            print(f"  [shadow-unlock] {ticker}: {ev['pct_supply']:.1f}% of supply unlocks {ev['date']} "
+                  f"({ev['days_until']}d) -- WOULD have dampened this LONG; logged only, order unaffected.")
+    except Exception as e:
+        print(f"  [shadow-unlock] logging failed for {ticker} (non-fatal, no order affected): {e}")
 
 
 def _log_orderbook_imbalance(ticker, coin, direction, ob, vetoed):
@@ -6280,6 +6326,8 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
                                              plan["entry"], plan["sl1"], plan["tp1"])
                 _log_shadow_efficiency_ratio(ticker, coin, plan["direction"], "momentum",
                                              plan["entry"], plan.get("conviction"))
+                _log_shadow_token_unlock(ticker, coin, plan["direction"], "momentum",
+                                         plan["entry"], plan.get("conviction"))
                 if use_tranches:
                     try:
                         t2_resp = _retry(lambda: broker.limit_entry(coin, is_buy, entry_sz, tranche2_trigger_px))
@@ -8394,7 +8442,7 @@ def main():
     global LOG_PATH, MOMENTUM_STATE_PATH, OVERALL_STATE_PATH, ADOPTION_CANDIDATE_STATE_PATH, SIGNAL_STREAK_STATE_PATH
     global PENDING_NEWS_FLIP_STATE_PATH, SHADOW_ALLOCATOR_LOG_PATH, NEWS_AI_AUTONOMOUS_STATE_PATH
     global QUANTILE_TRANCHE_SHADOW_LOG_PATH, ORDERBOOK_IMBALANCE_LOG_PATH, STOP_COVERAGE_ALERT_STATE_PATH
-    global EFFICIENCY_RATIO_SHADOW_LOG_PATH
+    global EFFICIENCY_RATIO_SHADOW_LOG_PATH, TOKEN_UNLOCK_SHADOW_LOG_PATH
     global BOOK_PRESSURE_LOG_PATH, ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH
     if args.profile != "main":
         LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_orders_log.csv")
@@ -8408,6 +8456,7 @@ def main():
         NEWS_AI_AUTONOMOUS_STATE_PATH = os.path.join(SUITE_DIR, f"{args.profile}_news_ai_autonomous_state.json")
         QUANTILE_TRANCHE_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_quantile_tranche_log.csv")
         EFFICIENCY_RATIO_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_efficiency_ratio_log.csv")
+        TOKEN_UNLOCK_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_token_unlock_log.csv")
         ORDERBOOK_IMBALANCE_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_orderbook_imbalance_log.csv")
         ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH = os.path.join(
             SUITE_DIR, f"{args.profile}_orderbook_imbalance_weighted_log.csv")
