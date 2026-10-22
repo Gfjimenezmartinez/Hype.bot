@@ -14,9 +14,12 @@ Safety design:
     exits are enforced by the bot each pass; those stops are the backstop.
   - Leg integrity: if any leg disappears (stopped, liquidated, closed by
     hand) the remaining legs are closed -- a half package is a naked bet.
-  - Vol breakout's two stop entries each carry their own SL+TP children
-    (broker.stop_entry_bracket), so a fill is protected the instant it
-    happens, bot running or not.
+  - Vol breakout arms two plain stop entries (broker.stop_entry). Hyperliquid
+    won't attach SL/TP children to a trigger parent ("Main order cannot be
+    trigger order", every signal 10/20-10/22), so the SL+TP go on at the
+    first manage() pass after a fill and are retried every pass (with an
+    alert) until both are on. The position is unprotected for that window
+    -- one manage interval normally, longer if the laptop sleeps.
   - Coin ownership: Hyperliquid nets one position per coin per account, so
     a coin held/armed here is excluded from the main book's entries and
     adoption (owned_coins()), and this module never uses a coin the main
@@ -287,7 +290,7 @@ def _arm_breakout(broker, legs, mids, alert):
     armed = []
     for leg in legs:
         sz = _size(broker, leg, leg["trigger"])
-        resp = broker.stop_entry_bracket(coin, leg["is_buy"], sz, leg["trigger"], leg["sl"], leg["tp"])
+        resp = broker.stop_entry(coin, leg["is_buy"], sz, leg["trigger"])
         statuses = (resp or {}).get("response", {}).get("data", {}).get("statuses", []) \
             if isinstance(resp, dict) else []
         errs = [x["error"] for x in statuses if isinstance(x, dict) and "error" in x]
@@ -393,6 +396,39 @@ def manage(broker, live, profile="main", alert=print):
     save_state(state, profile)
 
 
+def _resting_oid(resp):
+    try:
+        st = resp["response"]["data"]["statuses"][0]
+        return (st.get("resting") or {}).get("oid")
+    except Exception:
+        return None
+
+
+def _protect_breakout(broker, p, pos, alert):
+    """Reduce-only SL + TP for a filled breakout, sized to the actual
+    position. Each order is placed once (its oid is kept); p['protected']
+    flips True only when both rest. Never raises."""
+    coin = p["key"]
+    leg = next((l for l in p["legs"] if l["is_buy"] == (p["fill_side"] == "LONG")), None)
+    if leg is None:
+        return
+    closing_is_buy = not leg["is_buy"]
+    sz = abs(pos["szi"])
+    for key, place, px in (("sl_oid", broker.stop_loss, leg["sl"]), ("tp_oid", broker.take_profit, leg["tp"])):
+        if p.get(key):
+            continue
+        try:
+            p[key] = _resting_oid(place(coin, closing_is_buy, sz, px))
+        except Exception as e:
+            p[key] = None
+            print(f"  [alt] vol_breakout {coin}: {key[:2].upper()} placement raised: {e}")
+    p["protected"] = bool(p.get("sl_oid") and p.get("tp_oid"))
+    if not p["protected"]:
+        missing = [k[:2].upper() for k in ("sl_oid", "tp_oid") if not p.get(k)]
+        alert(f"[alt-book] vol_breakout {coin}: {p['fill_side']} position has NO {'/'.join(missing)} on the "
+              f"exchange yet -- retrying every pass")
+
+
 def _manage_breakout(broker, p, positions, mids, now, live, alert):
     coin = p["key"]
     pos = positions.get(coin)
@@ -401,7 +437,7 @@ def _manage_breakout(broker, p, positions, mids, now, live, alert):
         if pos is not None:
             p["status"], p["filled_at"] = "FILLED", now
             p["fill_side"] = "LONG" if pos["szi"] > 0 else "SHORT"
-            if live:   # drop the untriggered opposite stop entry (its own children go with it)
+            if live:   # drop the untriggered opposite stop entry
                 for o in broker.get_frontend_open_orders():
                     if o.get("coin") == coin and not o.get("reduceOnly") \
                             and (o.get("side") == "A") == (p["fill_side"] == "LONG"):
@@ -409,7 +445,9 @@ def _manage_breakout(broker, p, positions, mids, now, live, alert):
                             broker.cancel_order(coin, int(o["oid"]))
                         except Exception:
                             pass
-            alert(f"[alt-book] vol_breakout {coin}: {p['fill_side']} breakout filled (SL/TP attached on exchange)")
+            alert(f"[alt-book] vol_breakout {coin}: {p['fill_side']} breakout filled")
+            if live:
+                _protect_breakout(broker, p, pos, alert)
         elif (now - p["opened_at"]) / 3600 >= prm.get("entry_valid_h", 24):
             if live:
                 _cancel_coin_orders(broker, coin)
@@ -421,7 +459,10 @@ def _manage_breakout(broker, p, positions, mids, now, live, alert):
                 _cancel_coin_orders(broker, coin)
             p["status"], p["closed_at"], p["close_reason"] = "CLOSED", now, "SL/TP hit"
             alert(f"[alt-book] vol_breakout {coin}: closed by its SL/TP")
-        elif (now - p["filled_at"]) / 3600 >= prm.get("hold_h", 48):
+            return
+        if live and not p.get("protected"):
+            _protect_breakout(broker, p, pos, alert)   # retried every pass until both are on
+        if (now - p["filled_at"]) / 3600 >= prm.get("hold_h", 48):
             if not live:
                 print(f"  [alt][DRY RUN] vol_breakout {coin}: would time-stop")
                 return

@@ -843,33 +843,19 @@ class HyperliquidBroker:
         avg = (sum(float(f["totalSz"]) * float(f["avgPx"]) for f in filled) / sz_f) if sz_f else None
         return sz_f, avg
 
-    def stop_entry_bracket(self, coin: str, is_buy: bool, sz: float, trigger_px: float,
-                           sl_trigger_px: float, tp_trigger_px: float):
-        """Stop-market ENTRY (buy above / sell below the market) with its own
-        reduce-only SL and TP children, one grouped "normalTpsl" action --
-        the children only arm once the parent triggers and fills, so the
-        position is protected even if the bot is asleep when it fires.
-        Same hand-built signing as bracket_entry() (SDK 0.20 doesn't expose
-        `grouping`)."""
-        trig = self.round_price(coin, trigger_px)
-        orders = [
-            {"coin": coin, "is_buy": is_buy, "sz": sz, "limit_px": self._trigger_limit_px(coin, is_buy, trigger_px),
-             "order_type": {"trigger": {"isMarket": True, "triggerPx": trig, "tpsl": "sl"}}, "reduce_only": False},
-            {"coin": coin, "is_buy": not is_buy, "sz": sz,
-             "limit_px": self._trigger_limit_px(coin, not is_buy, sl_trigger_px),
-             "order_type": {"trigger": {"isMarket": True, "triggerPx": self.round_price(coin, sl_trigger_px),
-                                        "tpsl": "sl"}}, "reduce_only": True},
-            {"coin": coin, "is_buy": not is_buy, "sz": sz,
-             "limit_px": self._trigger_limit_px(coin, not is_buy, tp_trigger_px),
-             "order_type": {"trigger": {"isMarket": True, "triggerPx": self.round_price(coin, tp_trigger_px),
-                                        "tpsl": "tp"}}, "reduce_only": True},
-        ]
-        wires = [order_request_to_order_wire(o, self.exchange.info.name_to_asset(o["coin"])) for o in orders]
-        timestamp = get_timestamp_ms()
-        action = {"type": "order", "orders": wires, "grouping": "normalTpsl"}
-        signature = sign_l1_action(self.exchange.wallet, action, self.exchange.vault_address, timestamp,
-                                   self.exchange.expires_after, self.exchange.base_url == MAINNET_API_URL)
-        return self.exchange._post_action(action, signature, timestamp)
+    def stop_entry(self, coin: str, is_buy: bool, sz: float, trigger_px: float):
+        """Standalone stop-market ENTRY (buy above / sell below the market),
+        not reduce-only, no children. 2026-10-22: the earlier grouped version
+        (trigger parent + SL/TP children, "normalTpsl") was rejected on every
+        vol-breakout signal since 10/20 -- Hyperliquid: "Main order cannot be
+        trigger order". Protection goes on after the fill instead
+        (alt_executor._protect_breakout)."""
+        return self.exchange.order(
+            coin, is_buy, sz, self._trigger_limit_px(coin, is_buy, trigger_px),
+            order_type={"trigger": {"triggerPx": self.round_price(coin, trigger_px),
+                                    "isMarket": True, "tpsl": "sl"}},
+            reduce_only=False,
+        )
 
     _spot_meta_cache = None
 

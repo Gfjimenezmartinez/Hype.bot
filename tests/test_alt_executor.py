@@ -54,9 +54,17 @@ class FakeBroker:
 
     def cancel_order(self, coin, oid): self.calls.append(("cancel", coin, oid))
 
-    def stop_entry_bracket(self, coin, is_buy, sz, trig, sl, tp):
-        self.calls.append(("stop_entry", coin, is_buy, sz, trig, sl, tp))
+    def stop_entry(self, coin, is_buy, sz, trig):
+        self.calls.append(("stop_entry", coin, is_buy, sz, trig))
         return _ok(len(self.calls))
+
+    fail_tp = False
+
+    def take_profit(self, coin, closing_is_buy, sz, trig):
+        self.calls.append(("tp", coin, closing_is_buy, sz, round(trig, 6)))
+        if self.fail_tp:
+            raise RuntimeError("tp rejected")
+        return _ok(88)
 
 
 PAIR_SIG = {"strategy": "pairs", "signal_type": "kalman_spread", "key": "ETH/BTC", "direction": "LONG_SPREAD",
@@ -161,13 +169,17 @@ def test_total_gross_cap():
         ax.TOTAL_MAX_GROSS_PCT = old
 
 
-def test_vbo_arms_two_bracketed_stop_entries():
+def test_vbo_arms_two_plain_stop_entries():
+    """No SL/TP children at arm time -- Hyperliquid rejects them on a
+    trigger parent ("Main order cannot be trigger order", 10/20-10/22)."""
     b = FakeBroker(MIDS)
     opened = ax.open_from_signals(b, [_vbo()], live=True, busy_coins=set())
     entries = [c for c in b.calls if c[0] == "stop_entry"]
     assert opened[0]["status"] == "ARMED" and len(entries) == 2
-    buy = next(e for e in entries if e[2])
-    assert buy[4:] == (108.0, 106.0, 112.0)
+    assert {e[4] for e in entries} == {108.0, 104.0}
+    assert not any(c[0] in ("stop", "tp") for c in b.calls)
+    buy_leg = next(l for l in opened[0]["legs"] if l["is_buy"])
+    assert (buy_leg["sl"], buy_leg["tp"]) == (106.0, 112.0)
 
 
 # ── management ──────────────────────────────────────────────────────────
@@ -232,6 +244,9 @@ def test_vbo_fill_cancels_the_opposite_entry_then_closes_on_sl():
     p = ax.load_state()["packages"][0]
     assert p["status"] == "FILLED" and p["fill_side"] == "LONG"
     assert ("cancel", "SOL", 900) in b.calls and ("cancel", "SOL", 901) not in b.calls
+    # protection placed right after the fill, sized to the real position
+    assert ("stop", "SOL", False, 1.5, 106.0) in b.calls and ("tp", "SOL", False, 1.5, 112.0) in b.calls
+    assert p["protected"] is True
     del b.positions["SOL"]
     ax.manage(b, live=True)
     assert ax.load_state()["packages"][0]["close_reason"] == "SL/TP hit"
@@ -278,3 +293,34 @@ def test_package_pnl_attributes_only_its_own_window_and_coins():
     r = rep.package_pnl(pkg, fills, funding)
     assert r["funding"] == pytest.approx(0.30)
     assert r["pnl"] == pytest.approx((81 - 80) - 0.10 + (-0.90 - 0.04) + 0.30)
+
+
+def test_vbo_short_fill_protection_and_retry_until_both_on():
+    b = FakeBroker(MIDS)
+    ax.open_from_signals(b, [_vbo()], live=True, busy_coins=set())
+    b.positions["SOL"] = {"szi": -2.0}
+    b.fail_tp = True
+    alerts = []
+    ax.manage(b, live=True, alert=alerts.append)
+    p = ax.load_state()["packages"][0]
+    assert p["fill_side"] == "SHORT" and p["protected"] is False
+    assert ("stop", "SOL", True, 2.0, 106.0) in b.calls             # short: buy-side SL at box mid
+    assert any("NO TP" in a for a in alerts)
+    b.fail_tp = False
+    b.calls.clear()
+    ax.manage(b, live=True, alert=alerts.append)
+    p = ax.load_state()["packages"][0]
+    assert p["protected"] is True
+    assert ("tp", "SOL", True, 2.0, 100.0) in b.calls
+    assert not any(c[0] == "stop" for c in b.calls)                 # SL already on -- not duplicated
+    b.calls.clear()
+    ax.manage(b, live=True)
+    assert not any(c[0] in ("stop", "tp") for c in b.calls)         # fully protected -- nothing more
+
+
+def test_vbo_dry_run_fill_places_nothing():
+    b = FakeBroker(MIDS)
+    ax.open_from_signals(b, [_vbo()], live=True, busy_coins=set())
+    b.positions["SOL"] = {"szi": 1.5}
+    ax.manage(b, live=False)
+    assert not any(c[0] in ("stop", "tp", "cancel") for c in b.calls)
