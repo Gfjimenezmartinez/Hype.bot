@@ -66,13 +66,22 @@ HEADLINE_MAX_AGE_HOURS = 6.0
 # show up (this one was seeded from the 2026-08-19 White House summit +
 # Hyperliquid SEC/CFTC incident).
 IMPACT_KEYWORDS = [
-    "sec ", " sec,", "cftc", "fomc", "federal reserve", "the fed", "rate cut",
+    "sec", "cftc",   # was "sec " / " sec,": the space defeated _has's word-boundary lookahead
+                     # ("The SEC said" never matched); _has already rejects "second"/"secure" "fomc", "federal reserve", "the fed", "rate cut",
     "rate hike", "white house", "congress", "senate", "clarity act",
     "executive order", "lawsuit", "sues", "sued", "hack", "exploit",
     "hacked", "exchange halt", "bankrupt", "etf approv", "etf reject",
     "regulation", "regulator", "sanctions", "indictment", "liquidat",
     "delist", "unlock", "shutdown", "hearing",
 ]
+
+# Incident words that only mean something for the coin they name. A headline
+# hitting ONLY these and naming no known ticker is not market-wide: 2026-10-22,
+# "PHP flaw draws millions of exploit attempts, Cloudflare CEO warns" (a web-
+# security story) dampened all 59 coins for 6h and disabled every density fade.
+# Still a full impact hit when the headline names the ticker being checked.
+TICKER_ONLY_IMPACT_KEYWORDS = {"hack", "hacked", "exploit", "lawsuit", "sues", "sued",
+                               "indictment", "delist", "unlock"}
 
 # Name -> ticker, built from data_loader's DISPLAY_NAMES (covers the
 # suite's COMMON_SYMBOLS) plus aliases/majors headlines actually use by
@@ -512,7 +521,9 @@ def _is_recent(pub_date_str, max_age_hours) -> bool:
 
 def _tag_headline(title: str) -> dict:
     low = title.lower()
-    impact = any(_has(kw, low) for kw in IMPACT_KEYWORDS)
+    hits = [kw for kw in IMPACT_KEYWORDS if _has(kw, low)]
+    impact = bool(hits)
+    market_wide = any(kw not in TICKER_ONLY_IMPACT_KEYWORDS for kw in hits)
     tickers = set()
     for word, tkr in _NAME_TO_TICKER.items():
         if re.search(r"\b" + re.escape(word) + r"\b", low):
@@ -520,7 +531,7 @@ def _tag_headline(title: str) -> dict:
     for sym in _SAFE_TICKER_SYMBOLS:
         if re.search(r"\b" + sym + r"\b", title):   # case-sensitive, tickers are caps
             tickers.add(sym)
-    return {"impact": impact, "tickers": sorted(tickers)}
+    return {"impact": impact, "market_wide": market_wide, "tickers": sorted(tickers)}
 
 
 def get_recent_headlines(hours: float = HEADLINE_MAX_AGE_HOURS) -> list:
@@ -545,7 +556,8 @@ def get_live_event_risk(ticker: str = None) -> dict:
     mentions that ticker by name, OR a high-impact headline mentions no
     specific known ticker at all (market-wide by default -- "the SEC
     announced new crypto rules" affects everything even if it doesn't
-    say "BTC").
+    say "BTC"). An untagged headline counts as market-wide only if it hits
+    a keyword outside TICKER_ONLY_IMPACT_KEYWORDS.
     """
     try:
         headlines = get_recent_headlines()
@@ -557,10 +569,11 @@ def get_live_event_risk(ticker: str = None) -> dict:
     for h in headlines:
         if not h["impact"]:
             continue
+        market_wide = not h["tickers"] and h.get("market_wide", True)
         if ticker is None:
-            if not h["tickers"]:
+            if market_wide:
                 hits.append(h)
-        elif ticker in h["tickers"] or not h["tickers"]:
+        elif ticker in h["tickers"] or market_wide:
             hits.append(h)
 
     if not hits:

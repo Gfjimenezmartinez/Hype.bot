@@ -2656,6 +2656,15 @@ def send_alert(message: str):
         pass
 
 
+def _alert_and_print(message: str):
+    """send_alert + the console/log file. alt_executor reports outcomes ONLY
+    through its alert callback, so with plain send_alert every vol-breakout
+    stop-entry rejection since 10/20 reached Telegram and nowhere else --
+    bot_logs showed nothing at all (found 2026-10-22)."""
+    print(f"  {message}")
+    send_alert(message)
+
+
 ALERT_DEDUPE_PATH = os.path.join(SUITE_DIR, "alert_dedupe_state.json")
 ALERT_REPEAT_COOLDOWN_H = 4.0
 
@@ -7767,7 +7776,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
     # entries (one netted position per coin per account on Hyperliquid).
     if args.profile == "main":
         try:
-            alt_executor.manage(broker, live=args.live, profile=args.profile, alert=send_alert)
+            alt_executor.manage(broker, live=args.live, profile=args.profile, alert=_alert_and_print)
         except Exception as e:
             print(f"  [alt] manage failed (retrying next pass): {e}")
             send_alert(f"alt-strategy manage pass failed: {e}")
@@ -8231,10 +8240,20 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
             fresh = _im("67_alt_strategy_router").run_shadow_cycle()
             if fresh:
                 alt_executor.open_from_signals(
-                    broker, fresh, live=args.live, profile=args.profile, alert=send_alert,
+                    broker, fresh, live=args.live, profile=args.profile, alert=_alert_and_print,
                     busy_coins=set(broker.get_open_positions()) | {o.get("coin") for o in broker.get_open_orders()})
         except Exception as e:
             print(f"  [alt] skipped this pass: {e}")
+        # The router only scans hourly and was otherwise silent, so the console
+        # looked like only meanrevert/momentum ran (2026-10-22). One line per cycle.
+        try:
+            active = [p for p in alt_executor.load_state(args.profile).get("packages", [])
+                      if p.get("status") in alt_executor.ACTIVE]
+            print(f"  [alt] {len(active)}/{alt_executor.MAX_PACKAGES} package(s) active"
+                  + (": " + ", ".join(f"{p['strategy']} {p['key']} {p['direction']} ({p['status']})"
+                                      for p in active) if active else ""))
+        except Exception as e:
+            print(f"  [alt] status unavailable: {e}")
 
     if not log_rows:
         print("\n  No actionable trades this run.")
@@ -8266,6 +8285,57 @@ class _Tee:
                 pass
 
 
+CONSOLE_LOG_MAX_BYTES = 500 * 1024 * 1024
+CONSOLE_LOG_BACKUPS = 3
+
+
+class _RotatingLogFile:
+    """Append-only text log that rolls path -> path.1 -> ... -> path.N once
+    it passes max_bytes (checked at open and on every write). 2026-10-22:
+    main_live.log had grown to 7GB with no cap (~0.5GB/day). Never raises
+    from write -- a logging failure must not reach the trading loop."""
+
+    def __init__(self, path, max_bytes=None, backups=None):
+        self.path = path
+        self.max_bytes = CONSOLE_LOG_MAX_BYTES if max_bytes is None else max_bytes
+        self.backups = CONSOLE_LOG_BACKUPS if backups is None else backups
+        self._f = open(path, "a", encoding="utf-8", buffering=1)
+        self._size = os.path.getsize(path)
+        self._limit = self.max_bytes
+        if self._size > self._limit:
+            self._rotate()
+
+    def _rotate(self):
+        self._f.close()
+        try:
+            for i in range(self.backups - 1, 0, -1):
+                src = f"{self.path}.{i}"
+                if os.path.exists(src):
+                    os.replace(src, f"{self.path}.{i + 1}")
+            os.replace(self.path, f"{self.path}.1")
+            self._limit = self.max_bytes
+        except OSError:   # e.g. Windows: another program has the file open --
+            self._limit = os.path.getsize(self.path) + self.max_bytes // 8   # keep appending, retry later
+        self._f = open(self.path, "a", encoding="utf-8", buffering=1)
+        self._size = os.path.getsize(self.path)
+
+    def write(self, data):
+        try:
+            self._f.write(data)
+            self._size += len(data)
+            if self._size > self._limit:
+                self._rotate()
+        except Exception:
+            pass
+        return len(data)
+
+    def flush(self):
+        try:
+            self._f.flush()
+        except Exception:
+            pass
+
+
 def _tee_console_to_file(path):
     """Mirror everything --loop prints into `path` (append), with a timestamp
     header per run (2026-10-07: GRIFFAIN/PENDLE/ZEC were force-closed minutes
@@ -8273,7 +8343,7 @@ def _tee_console_to_file(path):
     gone). Never raises; the terminal output is unchanged."""
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        f = open(path, "a", encoding="utf-8", buffering=1)
+        f = _RotatingLogFile(path)
         f.write(f"\n===== run started {_utc_now_naive().isoformat()} UTC (pid {os.getpid()}) =====\n")
         sys.stdout = _Tee(sys.__stdout__, f)
         sys.stderr = _Tee(sys.__stderr__, f)

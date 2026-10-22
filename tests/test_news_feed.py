@@ -510,3 +510,31 @@ def test_soft_candidates_fetch_failure_fails_open(monkeypatch):
         raise RuntimeError("rss down")
     monkeypatch.setattr(nf, "get_recent_headlines", _raise)
     assert nf.get_soft_headline_candidates() == []
+
+
+# 2026-10-22: a web-security headline ("exploit", no crypto ticker) dampened
+# every coin for 6h. Incident words only count for the coin they name.
+def test_ticker_only_keyword_without_ticker_is_not_market_wide(monkeypatch):
+    title = "PHP flaw draws millions of exploit attempts, Cloudflare CEO warns"
+    tag = nf._tag_headline(title)
+    assert tag["impact"] is True and tag["market_wide"] is False and tag["tickers"] == []
+    monkeypatch.setattr(nf, "get_recent_headlines", lambda: [{"title": title, **tag}])
+    assert nf.get_live_event_risk("SOL")["active"] is False
+    assert nf.get_live_event_risk(None)["active"] is False
+
+
+def test_ticker_only_keyword_still_hits_the_named_coin(monkeypatch):
+    title = "Solana DeFi protocol hacked for $40M"
+    tag = nf._tag_headline(title)
+    monkeypatch.setattr(nf, "get_recent_headlines", lambda: [{"title": title, **tag}])
+    assert "SOL" in tag["tickers"]
+    assert nf.get_live_event_risk("SOL")["active"] is True
+    assert nf.get_live_event_risk("ETH")["active"] is False
+
+
+def test_market_wide_keyword_alongside_incident_word_stays_market_wide(monkeypatch):
+    title = "SEC sues major exchange after exploit"
+    tag = nf._tag_headline(title)
+    assert tag["market_wide"] is True
+    monkeypatch.setattr(nf, "get_recent_headlines", lambda: [{"title": title, **tag}])
+    assert nf.get_live_event_risk("SOL")["active"] is True

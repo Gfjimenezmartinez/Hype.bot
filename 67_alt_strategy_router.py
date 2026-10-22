@@ -115,8 +115,8 @@ def run_shadow_cycle(force=False):
             _append(fresh)
         _save_state(state)
         counts = {n: sum(s["strategy"] == n for s in fresh) for n, _ in SCANNERS}
-        print(f"  [alt-shadow] {len(found)} active signal(s), {len(fresh)} new logged {counts} "
-              f"-- shadow only, no orders.")
+        print(f"  [alt] scanned: {len(found)} active signal(s), {len(fresh)} new {counts} "
+              f"-- new ones go to alt_executor (LIVE where alt_executor.LIVE_ENABLED).")
         return fresh
     except Exception as e:
         print(f"  [alt-shadow] cycle failed (trading unaffected): {e}")
