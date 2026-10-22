@@ -242,6 +242,12 @@ DAILY_BREAKOUT_ZSCORE_MIN = 2.5     # same convention/value as BREAKOUT_ZSCORE_M
                                      # coin's own trailing daily-return distribution.
 DAILY_BREAKOUT_VOLZ_MIN = 1.0       # matches BREAKOUT_VOLZ_MIN
 DAILY_BREAKOUT_CONVICTION_BASE = 0.55   # matches BREAKOUT_CONVICTION_BASE
+DAILY_BREAKOUT_MIN_KEPT = 0.5       # live price must still hold at least this fraction of
+                                     # the breakout bar's move. 2026-10-22: the signal judges
+                                     # YESTERDAY's closed bar, so it stayed "live" all day while
+                                     # ALT gave back its whole +29% 10/21 breakout; the bot went
+                                     # LONG at -22% and -30% from the first entry (and averaged
+                                     # down) on a breakout that no longer existed.
 
 
 def scan_daily_breakout(tickers: dict) -> list:
@@ -307,6 +313,9 @@ def _compute_daily_breakout(name: str, df: pd.DataFrame):
     # the return that triggered this used the closed bar, but the actual
     # order goes in against wherever the market is right now.
     price = float(close.iloc[-1])
+    base, breakout_close = float(close.iloc[-3]), float(close.iloc[-2])
+    if breakout_close == base or (price - base) / (breakout_close - base) < DAILY_BREAKOUT_MIN_KEPT:
+        return None   # move already given back -- see DAILY_BREAKOUT_MIN_KEPT
     # Same stop/target formula and 1-5% cap as _compute_breakout() above,
     # reused unvalidated rather than guessed at fresh -- revisit with real
     # daily_breakout trade data once there's enough of it to judge by,

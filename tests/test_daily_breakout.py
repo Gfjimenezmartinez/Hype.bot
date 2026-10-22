@@ -157,3 +157,32 @@ def test_scan_daily_breakout_empty_universe_returns_empty(monkeypatch):
     monkeypatch.setattr(mb, "fetch_intraday_parallel",
                         lambda tickers, interval, limit, use_cache, verbose: {})
     assert mb.scan_daily_breakout({}) == []
+
+
+# ============================================================
+# DAILY_BREAKOUT_MIN_KEPT -- breakout already given back (2026-10-22 ALT)
+# ============================================================
+
+def test_real_incident_alt_fully_given_back_does_not_fire():
+    """ALT 10/21 closed +29% (0.0100 -> 0.0130, vol 3.6x); on 10/22 it fell
+    to ~0.0083, below the breakout's own base. The bot bought it three times
+    on 10/22 off the stale 10/21 bar."""
+    df = _daily_df(daily_return=0.29, vol_multiple=3.6, forming_return=-0.36)
+    assert mb._compute_daily_breakout("ALT", df) is None
+
+
+@pytest.mark.parametrize("forming_return,fires", [
+    (-0.05, True),    # 0.29 move, ~76% still kept
+    (-0.10, True),    # ~56% kept -- above the 50% floor
+    (-0.14, False),   # ~42% kept -- most of it gone
+])
+def test_long_breakout_partial_giveback(forming_return, fires):
+    df = _daily_df(daily_return=0.29, vol_multiple=4.2, forming_return=forming_return)
+    assert (mb._compute_daily_breakout("BCH", df) is not None) is fires
+
+
+def test_short_breakdown_fully_reversed_does_not_fire():
+    df = _daily_df(daily_return=-0.25, vol_multiple=3.0, forming_return=0.40)   # back above the base
+    assert mb._compute_daily_breakout("DUMP", df) is None
+    df = _daily_df(daily_return=-0.25, vol_multiple=3.0, forming_return=0.05)   # most of the drop held
+    assert mb._compute_daily_breakout("DUMP", df)["direction"] == "SHORT"
