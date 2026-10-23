@@ -5076,6 +5076,90 @@ STOP_COVERAGE_ALERT_TOLERANCE_PCT = 0.02   # a gap this small (or a repeat gap t
                             # size for entirely benign reasons) without needing an exact match.
 
 
+# Manual-trading tilt alerts (2026-10-23, user chose "alerts only" after the
+# ZEC 10/21 replay: -$310 in one day from manual shorts into a rally -- re-
+# shorted 47s after a stop, scaled to $6.9k, flipped long $8.2k at the top).
+# Alerts only: never places, cancels, resizes or closes anything (manual/
+# adopted positions are never force-closed -- see MEMORY).
+TILT_REENTRY_MINUTES = 30          # manual open on a coin this soon after its stop fired
+TILT_MAX_GROSS_X = 3.0             # account gross notional / equity (the bot's own cap is 3x,
+                                   # so only manual size can push past it)
+TILT_DAILY_LOSS_PCTS = (0.05, 0.10)   # realized (closedPnl - fees) since 00:00 UTC, % of equity
+TILT_ORDER_CACHE_S = 300
+_tilt_seen = set()
+_tilt_order_cache = {"ts": 0.0, "kinds": {}}
+
+
+def _order_kinds(broker):
+    """oid -> orderType/tif from historicalOrders, cached TILT_ORDER_CACHE_S.
+    userFills carries no order type; this is how a fill is told apart as
+    the user's web-UI market order ("Market"/"FrontendMarket") or a stop."""
+    if time.time() - _tilt_order_cache["ts"] > TILT_ORDER_CACHE_S:
+        hist = broker.info.historical_orders(broker.account_address)
+        _tilt_order_cache["kinds"] = {h["order"]["oid"]: (str(h["order"].get("orderType")), str(h["order"].get("tif")))
+                                      for h in hist}
+        _tilt_order_cache["ts"] = time.time()
+    return _tilt_order_cache["kinds"]
+
+
+def check_manual_tilt(broker, open_positions, live=True, now_ms=None):
+    """Prints (and Telegrams when live) once per event: a manual re-entry
+    within TILT_REENTRY_MINUTES of that coin's stop firing, account gross
+    above TILT_MAX_GROSS_X x equity, and each TILT_DAILY_LOSS_PCTS step of
+    realized loss since 00:00 UTC. Never raises."""
+    def say(key, msg):
+        if key in _tilt_seen:
+            return
+        _tilt_seen.add(key)
+        print(f"  [tilt] {msg}")
+        if live:
+            send_alert(f"[tilt] {msg}")
+
+    try:
+        now_ms = now_ms or int(time.time() * 1000)
+        equity = broker.get_equity()
+        if not equity or equity <= 0:
+            return
+        gross = sum(abs(p.get("position_value") or 0.0) for p in open_positions.values())
+        if gross > TILT_MAX_GROSS_X * equity:
+            top = sorted(open_positions.items(), key=lambda kv: -abs(kv[1].get("position_value") or 0.0))[:3]
+            say(("gross", now_ms // 3_600_000),
+                f"open size ${gross:,.0f} = {gross / equity:.1f}x equity (${equity:,.0f}); bot's own cap is "
+                f"{TILT_MAX_GROSS_X:.0f}x. Largest: " + ", ".join(f"{c} ${abs(p['position_value']):,.0f}" for c, p in top))
+
+        day_start = now_ms - now_ms % 86_400_000
+        start = min(day_start, now_ms - (TILT_REENTRY_MINUTES + 5) * 60_000)
+        fills = broker.info.user_fills_by_time(broker.account_address, start, now_ms) or []
+        kinds = _order_kinds(broker)
+
+        realized = sum(float(f.get("closedPnl") or 0) - float(f.get("fee") or 0)
+                       for f in fills if f["time"] >= day_start)
+        for pct in TILT_DAILY_LOSS_PCTS:
+            if realized <= -pct * equity:
+                say(("daily", day_start, pct),
+                    f"realized ${realized:,.2f} today (UTC) = {realized / equity:.1%} of equity -- past the "
+                    f"{pct:.0%} line. Consider stopping manual trades for the day.")
+
+        window = TILT_REENTRY_MINUTES * 60_000
+        stops = [f for f in fills if f["dir"].startswith("Close")
+                 and "Stop" in kinds.get(f["oid"], ("", ""))[0]]
+        for s in stops:
+            later = [f for f in fills if f["coin"] == s["coin"] and f["dir"].startswith("Open")
+                     and s["time"] < f["time"] <= s["time"] + window
+                     and kinds.get(f["oid"]) == ("Market", "FrontendMarket")]
+            if not later:
+                continue
+            first = min(later, key=lambda f: f["time"])
+            notional = sum(float(f["sz"]) * float(f["px"]) for f in later)
+            secs = (first["time"] - s["time"]) / 1000
+            when = f"{secs:.0f}s" if secs < 120 else f"{secs / 60:.0f} min"
+            say(("reentry", s["coin"], first["oid"]),   # one stop often fills in pieces -- key on the re-entry
+                f"{s['coin']}: manual re-entry {when} after its stop fired at {float(s['px']):,.6g} "
+                f"(${notional:,.0f} so far). On 10/21 this pattern cost -$310 on ZEC.")
+    except Exception as e:
+        print(f"  [tilt] check skipped (non-fatal, nothing touched): {e}")
+
+
 def check_stop_coverage_gaps(open_positions, open_orders, live=True, broker=None):
     """
     Alerts (send_alert -> Telegram, if configured) the moment a live
@@ -7769,6 +7853,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
     except Exception:
         frontend_orders = []
     check_stop_coverage_gaps(open_positions, frontend_orders, live=args.live, broker=broker)
+    check_manual_tilt(broker, open_positions, live=args.live)
 
     # Alt-strategy packages (2026-10-20): managed on EVERY pass, before any
     # early return below, so exits/leg-integrity run even when new entries
