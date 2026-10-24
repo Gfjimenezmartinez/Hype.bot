@@ -157,7 +157,7 @@ def solve_lqr(A, B, Q, R):
 
 def lqr_position(x_state, K, max_pos=2.0):
     """Compute optimal position change from LQR gain."""
-    u = float(-K @ x_state)
+    u = (-K @ x_state).item()
     return np.clip(u, -max_pos, max_pos)
 
 

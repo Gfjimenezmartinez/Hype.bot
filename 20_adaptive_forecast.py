@@ -171,10 +171,10 @@ def luenberger_observer(y, A, C, L, x0=None):
 
     for k in range(T - 1):
         innov = y[k] - C @ x_hat[k]
-        innovations[k] = float(innov)
+        innovations[k] = innov.item()   # .item(): float() on a 1-element array warns every call (2026-10-23: ~53k lines/cycle)
         x_hat[k + 1] = A @ x_hat[k] + (L @ innov.reshape(-1)).flatten()
 
-    innovations[-1] = float(y[-1] - C @ x_hat[-1])
+    innovations[-1] = (y[-1] - C @ x_hat[-1]).item()
     return x_hat, innovations
 
 
@@ -206,7 +206,7 @@ def kalman_observer(y, A, C, Q, R, init_vol=None, x0=None):
         S = C @ P_pred @ C.T + R
         K = P_pred @ C.T @ np.linalg.inv(S)
         innov = y[k + 1] - C @ x_pred
-        innovations[k + 1] = float(innov)
+        innovations[k + 1] = innov.item()
 
         x_hat[k + 1] = x_pred + (K @ innov.reshape(-1)).flatten()
         P = (np.eye(n) - K @ C) @ P_pred
