@@ -123,7 +123,8 @@ ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY", "")
 # below) -- this directly explains a real, measured $7.85/day cost spike
 # that traced back to every call, regardless of kind, running on Opus-5.
 # Separate env vars (not one) so either tier can be overridden independently.
-QUICK_MODEL = os.environ.get("LLM_ADVISOR_QUICK_MODEL", "claude-haiku-4-5-20251001")
+QUICK_MODEL = os.environ.get("LLM_ADVISOR_QUICK_MODEL", "claude-haiku-5-5")   # 2026-10-23: was the dated
+                                    # Haiku 4.5 ID; current Haiku is 10x cheaper ($0.10/$0.50 per 1M)
 DEEP_MODEL = os.environ.get("LLM_ADVISOR_MODEL", "claude-opus-5")   # env var name kept from before this split, for backward compat
 MODEL_BY_CALL_KIND = {
     "conviction": QUICK_MODEL,
@@ -216,6 +217,7 @@ PRICING = {
     # future/different invocation convention uses it.
     "claude-haiku-4-5-20251001": {"in": 1.00, "out": 5.00, "cache_write": 1.25, "cache_read": 0.10},
     "claude-haiku-4-5": {"in": 1.00, "out": 5.00, "cache_write": 1.25, "cache_read": 0.10},
+    "claude-haiku-5-5": {"in": 0.10, "out": 0.50, "cache_write": 0.125, "cache_read": 0.01},   # <=100K-token prompts
 }
 
 # Same live-ness bar as news_feed.py/whale_wallets.py's own caches -- a
@@ -487,17 +489,51 @@ def _call_llm(ticker: str, direction: str, context: dict, kind: str, tool_name: 
     model = MODEL_BY_CALL_KIND.get(kind, DEEP_MODEL)
     resp = client.messages.create(
         model=model,
-        max_tokens=300,
+        # 2026-10-23: thinking is on by default on current models and can't be combined
+        # with a forced tool_choice, so auto + the task line naming the tool (tools are
+        # strict:true, so a call that does happen is schema-valid). Room for thinking.
+        max_tokens=2000,
+        output_config={"effort": "high" if kind == "autonomous" else "low"},
         system=[{"type": "text", "text": SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}],
         tools=ALL_TOOLS,
-        tool_choice={"type": "tool", "name": tool_name},
+        tool_choice={"type": "auto"},
         messages=[{"role": "user", "content": _build_user_message(ticker, direction, context, task_line)}],
     )
-    tool_use = next((b for b in resp.content if getattr(b, "type", None) == "tool_use"), None)
+    if resp.stop_reason == "refusal":
+        _log_usage(ticker, direction, kind, model, resp.usage, "refusal", "")
+        return None
+    tool_use = next((b for b in resp.content if getattr(b, "type", None) == "tool_use"
+                     and b.name == tool_name), None)
     data = tool_use.input if tool_use is not None else None
     verdict, reasoning = _extract_verdict(kind, data)
     _log_usage(ticker, direction, kind, model, resp.usage, verdict, reasoning)
     return data
+
+
+# 2026-10-23: the API key went invalid ~9/15 and every call failed open (x1.0)
+# silently for 5+ weeks. Still fails open, but now says so: printed + sent to
+# FAILURE_ALERT (the executor sets it to send_alert) once per error type per
+# FAILURE_ALERT_REPEAT_H.
+FAILURE_ALERT = None
+FAILURE_ALERT_REPEAT_H = 6.0
+_failure_last = {}
+
+
+def _report_failure(e):
+    kind = f"{type(e).__name__}:{getattr(e, 'status_code', '')}"
+    now = datetime.now(timezone.utc)
+    last = _failure_last.get(kind)
+    if last and (now - last).total_seconds() < FAILURE_ALERT_REPEAT_H * 3600:
+        return
+    _failure_last[kind] = now
+    msg = (f"[llm_advisor] calls are FAILING ({type(e).__name__}: {str(e)[:160]}) -- advisor is "
+           f"running as a no-op (x1.0) until fixed")
+    print(f"  {msg}")
+    if FAILURE_ALERT is not None:
+        try:
+            FAILURE_ALERT(msg)
+        except Exception:
+            pass
 
 
 def get_llm_conviction_adjustment(ticker: str, direction: str, context: dict) -> dict:
@@ -537,6 +573,7 @@ def get_llm_conviction_adjustment(ticker: str, direction: str, context: dict) ->
                 mult = 1.0 - confidence * (1.0 - MIN_MULT)
                 result = {"active": True, "conviction_mult": mult, "reasoning": reasoning}
     except Exception as e:
+        _report_failure(e)
         result = {**no_op, "reasoning": f"LLM advisor call failed ({e}) -- no-op"}
 
     _cache[key] = (now + timedelta(minutes=CACHE_TTL_MINUTES), result)
@@ -601,6 +638,7 @@ def get_llm_bear_case_check(ticker: str, direction: str, context: dict) -> dict:
             else:   # "strong"
                 result = {"active": True, "conviction_mult": BEAR_CASE_STRONG_MULT, "reasoning": summary}
     except Exception as e:
+        _report_failure(e)
         result = {**no_op, "reasoning": f"LLM bear-case check failed ({e}) -- no-op"}
 
     _cache[key] = (now + timedelta(minutes=CACHE_TTL_MINUTES), result)
@@ -656,6 +694,7 @@ def get_llm_autonomous_headline_read(ticker: str, headline_title: str, context: 
             result = {"active": True, "direction": data["direction"],
                       "confidence": confidence, "reasoning": str(data["reasoning"])[:300]}
     except Exception as e:
+        _report_failure(e)
         result = {**no_op, "reasoning": f"LLM autonomous check failed ({e}) -- no-op"}
 
     _cache[key] = (now + timedelta(minutes=CACHE_TTL_MINUTES), result)

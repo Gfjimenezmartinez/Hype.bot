@@ -55,14 +55,19 @@ class _FakeUsage:
 
 class _FakeToolUseBlock:
     type = "tool_use"
-    def __init__(self, data):
+    def __init__(self, data, name=None):
         self.input = data
+        self.name = name
 
 
 class _FakeResponse:
-    def __init__(self, data):
+    # Shaped like the real API: stop_reason, and a tool_use block carrying the
+    # tool's name (tool_choice is "auto" since 2026-10-23, so _call_llm only
+    # accepts a block naming the tool it asked for).
+    def __init__(self, data, name=None, stop_reason="tool_use"):
         self.usage = _FakeUsage()
-        self.content = [_FakeToolUseBlock(data)]
+        self.stop_reason = stop_reason
+        self.content = [_FakeToolUseBlock(data, name)]
 
 
 class _FakeMessages:
@@ -72,7 +77,9 @@ class _FakeMessages:
 
     def create(self, **kwargs):
         self.calls.append(kwargs)
-        return _FakeResponse(self._data)
+        import re
+        m = re.search(r"use the (\w+) tool", kwargs["messages"][-1]["content"])
+        return _FakeResponse(self._data, m.group(1) if m else None)
 
 
 class _FakeAnthropicClient:
@@ -116,13 +123,15 @@ def test_call_llm_conviction_uses_quick_model(fake_anthropic):
 
 
 def test_call_llm_bear_case_uses_quick_model(fake_anthropic):
-    llm_advisor._call_llm("BTC", "LONG", {}, "bear_case", "bear_case_assessment", "TASK 2")
+    llm_advisor._call_llm("BTC", "LONG", {}, "bear_case", "bear_case_assessment",
+                          "TASK 2: use the bear_case_assessment tool.")
     kwargs = fake_anthropic["client"].messages.calls[0]
     assert kwargs["model"] == llm_advisor.QUICK_MODEL
 
 
 def test_call_llm_autonomous_uses_deep_model(fake_anthropic):
-    llm_advisor._call_llm("BTC", "LONG", {}, "autonomous", "autonomous_trade_decision", "TASK 3")
+    llm_advisor._call_llm("BTC", "LONG", {}, "autonomous", "autonomous_trade_decision",
+                          "TASK 3: use the autonomous_trade_decision tool.")
     kwargs = fake_anthropic["client"].messages.calls[0]
     assert kwargs["model"] == llm_advisor.DEEP_MODEL
 
@@ -155,7 +164,8 @@ def test_call_llm_conviction_and_bear_case_share_one_cache_lineage(fake_anthropi
     # the two highest-volume kinds on different models (which would each
     # then need its own separate cache warm-up).
     llm_advisor._call_llm("BTC", "LONG", {}, "conviction", "conviction_assessment", "TASK 1")
-    llm_advisor._call_llm("ETH", "SHORT", {}, "bear_case", "bear_case_assessment", "TASK 2")
+    llm_advisor._call_llm("ETH", "SHORT", {}, "bear_case", "bear_case_assessment",
+                          "TASK 2: use the bear_case_assessment tool.")
     models_used = {c["model"] for c in fake_anthropic["client"].messages.calls}
     assert models_used == {llm_advisor.QUICK_MODEL}
 
@@ -246,7 +256,8 @@ def _fake_anthropic_returning(monkeypatch, data):
 
 def test_call_llm_logs_bear_case_verdict_end_to_end(monkeypatch):
     _fake_anthropic_returning(monkeypatch, {"bear_case_strength": "strong", "bear_case_summary": "thin book"})
-    llm_advisor._call_llm("SOL", "LONG", {}, "bear_case", "bear_case_assessment", "TASK 2")
+    llm_advisor._call_llm("SOL", "LONG", {}, "bear_case", "bear_case_assessment",
+                          "TASK 2: use the bear_case_assessment tool.")
     import csv
     with open(llm_advisor.USAGE_LOG_PATH) as f:
         rows = list(csv.DictReader(f))
@@ -257,7 +268,8 @@ def test_call_llm_logs_bear_case_verdict_end_to_end(monkeypatch):
 def test_call_llm_logs_autonomous_verdict_end_to_end(monkeypatch):
     _fake_anthropic_returning(monkeypatch, {"should_trade": True, "direction": "SHORT",
                                             "confidence": 0.7, "reasoning": "whale dump headline"})
-    llm_advisor._call_llm("ETH", "(none)", {}, "autonomous", "autonomous_trade_decision", "TASK 3")
+    llm_advisor._call_llm("ETH", "(none)", {}, "autonomous", "autonomous_trade_decision",
+                          "TASK 3: use the autonomous_trade_decision tool.")
     import csv
     with open(llm_advisor.USAGE_LOG_PATH) as f:
         rows = list(csv.DictReader(f))
@@ -426,3 +438,50 @@ def test_budget_of_zero_disables_the_check_entirely(fake_anthropic, monkeypatch)
                         "999999.000000", "support", "x"]])
     llm_advisor._call_llm("ETH", "LONG", {}, "conviction", "conviction_assessment", "TASK 1")
     assert len(fake_anthropic["client"].messages.calls) == 1   # unlimited when disabled
+
+
+# ============================================================
+# 2026-10-23 revival: request shape on current models, refusal, wrong tool,
+# and failures that announce themselves instead of going silent
+# ============================================================
+
+def test_request_uses_auto_tool_choice_and_room_for_thinking(monkeypatch):
+    holder = _fake_anthropic_returning(monkeypatch, {"assessment": "neutral", "confidence": 0.5, "reasoning": "x"})
+    llm_advisor._call_llm("SOL", "LONG", {}, "conviction", "conviction_assessment",
+                          "TASK 1: use the conviction_assessment tool.")
+    call = holder["client"].messages.calls[0]
+    assert call["tool_choice"] == {"type": "auto"}          # forced choice can't combine with thinking
+    assert call["max_tokens"] >= 1000
+    assert call["output_config"] == {"effort": "low"}
+    assert call["model"] == "claude-haiku-5-5"
+
+
+def test_refusal_and_wrong_tool_are_no_ops(monkeypatch):
+    import anthropic
+    monkeypatch.setattr(llm_advisor, "ANTHROPIC_API_KEY", "fake-key-for-tests")
+    fake = _FakeMessages({"assessment": "support", "confidence": 1.0, "reasoning": "x"})
+    fake.create = lambda **kw: _FakeResponse({"assessment": "support"}, "conviction_assessment", stop_reason="refusal")
+    monkeypatch.setattr(anthropic, "Anthropic", lambda api_key=None: type("C", (), {"messages": fake})())
+    assert llm_advisor._call_llm("SOL", "LONG", {}, "conviction", "conviction_assessment",
+                                 "TASK 1: use the conviction_assessment tool.") is None
+    fake.create = lambda **kw: _FakeResponse({"bear_case_strength": "strong"}, "bear_case_assessment")
+    assert llm_advisor._call_llm("SOL", "LONG", {}, "conviction", "conviction_assessment",
+                                 "TASK 1: use the conviction_assessment tool.") is None
+
+
+def test_failure_alerts_once_then_stays_quiet(monkeypatch, capsys):
+    import anthropic
+    monkeypatch.setattr(llm_advisor, "ANTHROPIC_API_KEY", "dead-key")
+    monkeypatch.setattr(llm_advisor, "_cache", {})
+    monkeypatch.setattr(llm_advisor, "_failure_last", {})
+    sent = []
+    monkeypatch.setattr(llm_advisor, "FAILURE_ALERT", sent.append)
+
+    def boom(**kw):
+        raise RuntimeError("invalid x-api-key")
+    monkeypatch.setattr(anthropic, "Anthropic", lambda api_key=None: type("C", (), {"messages": type("M", (), {"create": staticmethod(boom)})()})())
+    r1 = llm_advisor.get_llm_conviction_adjustment("SOL", "LONG", {})
+    r2 = llm_advisor.get_llm_bear_case_check("ETH", "SHORT", {})
+    assert r1["conviction_mult"] == 1.0 and r2["conviction_mult"] == 1.0   # still fails open
+    assert len(sent) == 1 and "FAILING" in sent[0] and "invalid x-api-key" in sent[0]
+    assert "FAILING" in capsys.readouterr().out

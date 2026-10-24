@@ -5102,6 +5102,27 @@ def _order_kinds(broker):
     return _tilt_order_cache["kinds"]
 
 
+# 2026-10-23: LLM advisor revived SHADOW-ONLY. It never had a grading period
+# (it sized trades x0.6-1.3 from day one), and its key had silently died ~9/15.
+# The verdict is logged (lt_llm_mult = what it WOULD have applied, plus
+# llm_advisor_usage_log.csv); size is untouched until it's graded. Flip to
+# False only after a review shows its verdicts separate winners from losers.
+LLM_ADVISOR_SHADOW = True
+
+
+def _llm_size_mult(llm_result, ticker, coin, base_row):
+    """Size multiplier to actually apply from the advisor's combined verdict:
+    1.0 in shadow mode, the advisor's own multiplier otherwise."""
+    mult = llm_result["conviction_mult"]
+    base_row["lt_llm_mult"] = mult
+    base_row["lt_llm_applied"] = not LLM_ADVISOR_SHADOW
+    if llm_result["active"]:
+        tag = "[shadow-llm] WOULD apply" if LLM_ADVISOR_SHADOW else "LLM advisor"
+        print(f"  {ticker} ({coin}): {tag} x{mult:.2f} -- {llm_result['reasoning']}"
+              + (" (logged only, size unchanged)" if LLM_ADVISOR_SHADOW else ""))
+    return 1.0 if LLM_ADVISOR_SHADOW else mult
+
+
 def check_manual_tilt(broker, open_positions, live=True, now_ms=None):
     """Prints (and Telegrams when live) once per event: a manual re-entry
     within TILT_REENTRY_MINUTES of that coin's stop firing, account gross
@@ -5482,13 +5503,9 @@ def _process_ticker(plan, broker, dl, mode, args, open_positions, resting_coins,
         llm_ctx["live_news_or_whale_signal"] = news_sig["reason"]
     llm_conviction = llm_advisor.get_llm_conviction_adjustment(ticker, plan["direction"], llm_ctx)
     llm_bear_case = llm_advisor.get_llm_bear_case_check(ticker, plan["direction"], llm_ctx)
-    llm_result = llm_advisor.combine_lenses(llm_conviction, llm_bear_case)
-    base_row["lt_llm_mult"] = llm_result["conviction_mult"]
-    if llm_result["active"]:
-        print(f"  {ticker} ({coin}): LLM advisor x{llm_result['conviction_mult']:.2f} "
-              f"-- {llm_result['reasoning']}")
+    llm_mult = _llm_size_mult(llm_advisor.combine_lenses(llm_conviction, llm_bear_case), ticker, coin, base_row)
 
-    sz = broker.round_size(coin, plan["shares"] * kelly_mult * llm_result["conviction_mult"])
+    sz = broker.round_size(coin, plan["shares"] * kelly_mult * llm_mult)
     if sz <= 0:
         print(f"  {ticker} ({coin}): computed size rounds to 0 — skipping.")
         return {**base_row, "size": 0, "status": "SKIPPED", "detail": "size rounds to 0"}
@@ -6215,13 +6232,9 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
         llm_ctx["live_news_or_whale_signal"] = news_sig["reason"]
     llm_conviction = llm_advisor.get_llm_conviction_adjustment(ticker, plan["direction"], llm_ctx)
     llm_bear_case = llm_advisor.get_llm_bear_case_check(ticker, plan["direction"], llm_ctx)
-    llm_result = llm_advisor.combine_lenses(llm_conviction, llm_bear_case)
-    base_row["lt_llm_mult"] = llm_result["conviction_mult"]
-    if llm_result["active"]:
-        print(f"  {ticker} ({coin}): LLM advisor x{llm_result['conviction_mult']:.2f} "
-              f"-- {llm_result['reasoning']}")
+    llm_mult = _llm_size_mult(llm_advisor.combine_lenses(llm_conviction, llm_bear_case), ticker, coin, base_row)
 
-    sz = broker.round_size(coin, shares * kelly_mult * llm_result["conviction_mult"])
+    sz = broker.round_size(coin, shares * kelly_mult * llm_mult)
     if sz <= 0:
         return {**base_row, "size": 0, "status": "SKIPPED", "detail": "size rounds to 0"}
 
@@ -6552,13 +6565,9 @@ def _process_news_ticker(plan, broker, mode, args, open_positions, resting_coins
         llm_ctx["live_news_or_whale_signal"] = news_sig["reason"]
     llm_conviction = llm_advisor.get_llm_conviction_adjustment(ticker, plan["direction"], llm_ctx)
     llm_bear_case = llm_advisor.get_llm_bear_case_check(ticker, plan["direction"], llm_ctx)
-    llm_result = llm_advisor.combine_lenses(llm_conviction, llm_bear_case)
-    base_row["lt_llm_mult"] = llm_result["conviction_mult"]
-    if llm_result["active"]:
-        print(f"  {ticker} ({coin}): LLM advisor x{llm_result['conviction_mult']:.2f} "
-              f"-- {llm_result['reasoning']}")
+    llm_mult = _llm_size_mult(llm_advisor.combine_lenses(llm_conviction, llm_bear_case), ticker, coin, base_row)
 
-    sz = broker.round_size(coin, shares * kelly_mult * llm_result["conviction_mult"])
+    sz = broker.round_size(coin, shares * kelly_mult * llm_mult)
     if sz <= 0:
         return {**base_row, "size": 0, "status": "SKIPPED", "detail": "size rounds to 0"}
 
@@ -8588,6 +8597,11 @@ def main():
     # connection or setup, so a refused run does nothing at all.
     if args.live and not _acquire_process_lock(args.profile):
         return
+
+    if args.live:
+        llm_advisor.FAILURE_ALERT = send_alert
+    print(f"[30] LLM advisor: {'SHADOW (logs only, size unchanged)' if LLM_ADVISOR_SHADOW else 'LIVE (adjusts size)'}"
+          + ("" if llm_advisor.ANTHROPIC_API_KEY else " -- no ANTHROPIC_API_KEY set, so it's off entirely"))
 
     if args.macro_dampener_strength is not None:
         macro_events.set_dampener_strength(args.macro_dampener_strength)
