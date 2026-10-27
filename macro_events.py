@@ -88,8 +88,17 @@ EVENT_CALENDAR = [
     {"date": "2026-09-16", "end_date": None, "label": "FOMC meeting (day 2 -- rate decision + SEP)",
      "kind": "fomc", "scope": "ALL", "window_days_before": 0,
      "event_time_et": "14:00"},
-    {"date": "2026-10-27", "end_date": "2026-10-28", "label": "FOMC meeting", "kind": "fomc", "scope": "ALL", "window_days_before": 1},
-    {"date": "2026-12-08", "end_date": "2026-12-09", "label": "FOMC meeting", "kind": "fomc", "scope": "ALL", "window_days_before": 1},
+    # 10/27-28 and 12/8-9 split the same way as 09-15/16 above (2026-10-26:
+    # found while prepping for 10/28 -- the single 2-day entries carried no
+    # event_time_et, so the tight window never covered the 2:00 PM ET decision).
+    {"date": "2026-10-27", "end_date": None, "label": "FOMC meeting (day 1 of 2, no decision yet)",
+     "kind": "fomc", "scope": "ALL", "window_days_before": 1},
+    {"date": "2026-10-28", "end_date": None, "label": "FOMC meeting (day 2 -- rate decision + press conference)",
+     "kind": "fomc", "scope": "ALL", "window_days_before": 0, "event_time_et": "14:00"},
+    {"date": "2026-12-08", "end_date": None, "label": "FOMC meeting (day 1 of 2, no decision yet)",
+     "kind": "fomc", "scope": "ALL", "window_days_before": 1},
+    {"date": "2026-12-09", "end_date": None, "label": "FOMC meeting (day 2 -- rate decision + SEP)",
+     "kind": "fomc", "scope": "ALL", "window_days_before": 0, "event_time_et": "14:00"},
 
     # --- Crypto policy (as they become known) ---
     {"date": "2026-08-19", "end_date": None, "label": "White House crypto summit (CLARITY Act, strategic BTC reserve EO)",
