@@ -1314,6 +1314,8 @@ ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH = os.path.join(SUITE_DIR, "orderbook_imbal
                                   # via mode="a" writes them positionally, past a header that was never
                                   # rewritten -- silently misaligned/malformed rows, not a clean schema
                                   # migration. A new file with its own header sidesteps that entirely.
+OI_SNAPSHOT_LOG_PATH = os.path.join(SUITE_DIR, "oi_snapshot_log.csv")   # see _log_oi_snapshot();
+OI_SNAPSHOT_INTERVAL_MINUTES = 15                                          # market-wide, not per-profile
 BOOK_PRESSURE_LOG_PATH = os.path.join(SUITE_DIR, "book_pressure_log.csv")   # remapped per-profile in main()
                                   # -- see _log_book_pressure()'s own comment
 
@@ -6028,6 +6030,33 @@ def _log_orderbook_imbalance(ticker, coin, direction, ob, vetoed):
         print(f"  [orderbook-imbalance-weighted] logging failed for {ticker} (non-fatal, no order affected): {e}")
 
 
+def _log_oi_snapshot(broker, now=None):
+    """Open-interest history for the short-squeeze study (2026-10-27):
+    Hyperliquid's public API only exposes CURRENT OI, so the only way to
+    test "OI rising while shorts are crowded" later is to record it now.
+    One metaAndAssetCtxs call covers every perp; throttled to one snapshot
+    per OI_SNAPSHOT_INTERVAL_MINUTES. Logging-only: never raises."""
+    try:
+        now = now or _utc_now_naive()
+        if os.path.exists(OI_SNAPSHOT_LOG_PATH):
+            age_min = (time.time() - os.path.getmtime(OI_SNAPSHOT_LOG_PATH)) / 60
+            if age_min < OI_SNAPSHOT_INTERVAL_MINUTES:
+                return
+        meta, ctxs = broker.info.meta_and_asset_ctxs()
+        rows = []
+        for asset, ctx in zip(meta["universe"], ctxs):
+            if asset.get("isDelisted"):
+                continue
+            rows.append({"timestamp": now.isoformat(), "coin": asset["name"],
+                         "open_interest": ctx.get("openInterest"), "funding": ctx.get("funding"),
+                         "mark_px": ctx.get("markPx"), "day_ntl_vlm": ctx.get("dayNtlVlm")})
+        if rows:
+            pd.DataFrame(rows).to_csv(OI_SNAPSHOT_LOG_PATH, mode="a", index=False,
+                                      header=not os.path.exists(OI_SNAPSHOT_LOG_PATH))
+    except Exception as e:
+        print(f"  (OI snapshot log failed: {e} -- logging only, cycle unaffected)")
+
+
 def _log_book_pressure(ticker, coin, direction, bp, anchor_px):
     """Ongoing monitoring log for broker.get_book_pressure() -- 2026-09-29.
     micro_price went LIVE 2026-09-30 (tightens tolerant_entry_px at all
@@ -7936,6 +7965,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         frontend_orders = []
     check_stop_coverage_gaps(open_positions, frontend_orders, live=args.live, broker=broker)
     check_manual_tilt(broker, open_positions, live=args.live)
+    _log_oi_snapshot(broker)
 
     # Alt-strategy packages (2026-10-20): managed on EVERY pass, before any
     # early return below, so exits/leg-integrity run even when new entries
