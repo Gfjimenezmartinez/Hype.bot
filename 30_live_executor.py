@@ -428,6 +428,11 @@ MAX_SAME_DIRECTION_NEW_ENTRIES_PER_CYCLE = 2   # 2026-09-30, added after tracing
                                     # not swept -- same honesty as PAIR_BUDGET_FRAC's own
                                     # comment in portfolio_allocator.py.
 
+MEANREVERT_COUNTER_BREAKOUT_SWING_MIN = 80.0   # 2026-10-27, after kPEPE (see
+MEANREVERT_COUNTER_BREAKOUT_DAY_MIN = 65.0     # _apply_meanrevert_counter_breakout_veto).
+MEANREVERT_COUNTER_BREAKOUT_VOLZ_MIN = 3.0     # Picked from that one incident, NOT swept
+                                    # on history -- grade the logged vetoes before tuning.
+
 MEANREVERT_MAX_STOP_PCT = 0.10   # was 0.05 -- raised 2026-10-01, explicit user request
                                     # ("maybe our bot is too strict", after an hour with only
                                     # XMR able to clear this cap). Checked live: 14 real
@@ -1867,11 +1872,21 @@ def generate_momentum_signals():
     common = swing.index.intersection(day.index)
     plans = []
     squeeze_pctile_by_ticker = {}
+    global _last_momentum_strength_by_ticker
+    _last_momentum_strength_by_ticker = {}
     macro_reason_groups = {}   # see the deferred, grouped print after this loop
     for name in common:
         sw, dy = swing.loc[name], day.loc[name]
         price, cv = float(dy["price"]), float(dy["cv"])
         squeeze_pctile_by_ticker[name] = float(dy.get("funding_fuel_pctile", 0.0))
+        # Every scanned coin's scores, for meanrevert's counter-breakout veto.
+        _last_momentum_strength_by_ticker[name] = {
+            "sw_explosion": float(sw.get("explosion_score", np.nan)),
+            "dy_explosion": float(dy.get("explosion_score", np.nan)),
+            "sw_exhaustion": float(sw.get("exhaustion_score", np.nan)),
+            "dy_exhaustion": float(dy.get("exhaustion_score", np.nan)),
+            "dy_vol_z": float(dy.get("vol_z", np.nan)),
+        }
 
         # Trend veto (2026-07-28, widened to multi-timeframe 2026-08-06):
         # don't chase an EXPLOSIVE breakout LONG against a bearish trend, and
@@ -6721,6 +6736,11 @@ _cached_plan_direction_by_coin_momentum = {}
 # to off-tick cycles the same way the other momentum caches above do,
 # instead of paying for a second full-universe scan.
 _cached_squeeze_pctile_by_coin = {}
+# Per-coin momentum scores from the last scan (generate_momentum_signals()
+# fills the ticker-keyed one; run_once() resolves it to coins and caches it
+# for off-tick cycles) -- feeds _apply_meanrevert_counter_breakout_veto().
+_last_momentum_strength_by_ticker = {}
+_cached_momentum_strength_by_coin = {}
 
 
 def compute_track_record_breakdown(log_df):
@@ -6971,6 +6991,50 @@ def _apply_meanrevert_max_stop_veto(plans, max_stop_pct=MEANREVERT_MAX_STOP_PCT)
             print(f"  {pl['ticker']}: meanrevert {pl.get('direction')} vetoed -- implied stop "
                   f"{stop_pct:.1%} exceeds the {max_stop_pct:.1%} cap (wide-stop meanrevert "
                   f"trades are this bot's second-biggest loss driver -- see MEANREVERT_MAX_STOP_PCT).")
+            continue
+        kept.append(pl)
+    return kept
+
+
+def _counter_breakout_reason(direction, strength):
+    """Why a meanrevert entry in `direction` fights the momentum screener's
+    read of this coin, or None if it doesn't. A SHORT fights a strong
+    EXPLOSIVE breakout; a LONG fights a strong EXHAUSTION top. "Strong" =
+    the 4h score alone clears MEANREVERT_COUNTER_BREAKOUT_SWING_MIN, or the
+    15m score clears _DAY_MIN on a real volume surge (_VOLZ_MIN)."""
+    key = {"SHORT": "explosion", "LONG": "exhaustion"}.get(direction)
+    if key is None or not strength:
+        return None
+    sw = strength.get(f"sw_{key}")
+    dy = strength.get(f"dy_{key}")
+    vz = strength.get("dy_vol_z")
+    label = "EXPLOSIVE breakout" if key == "explosion" else "EXHAUSTION top"
+    if sw is not None and sw >= MEANREVERT_COUNTER_BREAKOUT_SWING_MIN:
+        return f"4h {label} score {sw:.0f} >= {MEANREVERT_COUNTER_BREAKOUT_SWING_MIN:.0f}"
+    if (dy is not None and vz is not None and dy >= MEANREVERT_COUNTER_BREAKOUT_DAY_MIN
+            and vz >= MEANREVERT_COUNTER_BREAKOUT_VOLZ_MIN):
+        return (f"15m {label} score {dy:.0f} on a {vz:+.1f}σ volume surge "
+                f"(>= {MEANREVERT_COUNTER_BREAKOUT_DAY_MIN:.0f} / {MEANREVERT_COUNTER_BREAKOUT_VOLZ_MIN:.0f}σ)")
+    return None
+
+
+def _apply_meanrevert_counter_breakout_veto(plans, strength_by_coin, resolve_coin):
+    """Drops meanrevert candidates that bet against a strong momentum read on
+    the same coin (2026-10-27, kPEPE: meanrevert shorted at conviction 0.19
+    while the screener ranked it a top EXPLOSIVE breakout -- 4h 87.0, 15m
+    70.3 on a +3.5σ volume surge -- and it ran +4% into the stop). Returns a
+    NEW list. Fails open when the momentum scan has no data for a coin
+    (momentum disabled, scan failed, coin outside its universe)."""
+    kept = []
+    for pl in plans:
+        try:
+            coin = resolve_coin(pl["ticker"])
+        except KeyError:
+            coin = None
+        reason = _counter_breakout_reason(pl.get("direction"), strength_by_coin.get(coin))
+        if reason:
+            print(f"  {pl['ticker']}: meanrevert {pl['direction']} vetoed -- fights the momentum "
+                  f"screener's {reason} on this coin (kPEPE 2026-10-27 pattern).")
             continue
         kept.append(pl)
     return kept
@@ -7381,7 +7445,7 @@ def _load_shadow_allocator_log():
 def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
     global _cached_plans_meanrevert, _cached_plan_by_coin_meanrevert, _cached_plan_direction_by_coin_meanrevert
     global _cached_plan_by_coin_momentum, _cached_plan_direction_by_coin_momentum
-    global _cached_squeeze_pctile_by_coin
+    global _cached_squeeze_pctile_by_coin, _cached_momentum_strength_by_coin
     _r17.refresh_signal_weights()   # pick up any predictions Script 29 has graded since this process started
     print("=" * 70)
     print(f"  SCRIPT 30 — LIVE ORDER EXECUTION  [{mode}]")
@@ -7736,12 +7800,20 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                 continue
             squeeze_pctile_by_coin[coin] = pctile
         _cached_squeeze_pctile_by_coin = squeeze_pctile_by_coin
+        momentum_strength_by_coin = {}
+        for ticker, strength in _last_momentum_strength_by_ticker.items():
+            try:
+                momentum_strength_by_coin[broker.resolve_native_coin(ticker)] = strength
+            except KeyError:
+                continue
+        _cached_momentum_strength_by_coin = momentum_strength_by_coin
     elif args.enable_momentum:
         # Off-tick for momentum -- reuse its last scan the same way meanrevert
         # reuses its own cache on momentum-only ticks.
         plan_by_coin_momentum = _cached_plan_by_coin_momentum
         plan_direction_by_coin_momentum = _cached_plan_direction_by_coin_momentum
         squeeze_pctile_by_coin = _cached_squeeze_pctile_by_coin
+        momentum_strength_by_coin = _cached_momentum_strength_by_coin
     else:
         # Momentum disabled entirely for this run -- empty dicts mean every
         # momentum-branch lookup below naturally no-ops, and behavior is
@@ -7749,6 +7821,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         plan_by_coin_momentum = {}
         plan_direction_by_coin_momentum = {}
         squeeze_pctile_by_coin = {}
+        momentum_strength_by_coin = {}
 
     # Cross-strategy direction conflict resolution (2026-07-29). Meanrevert
     # and momentum scan the same wallet's universe independently, with no
@@ -8022,6 +8095,8 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         # among candidates that DO deserve to compete.
         trades = _apply_pre_allocator_conviction_filter(trades)
         trades = _apply_meanrevert_max_stop_veto(trades)
+        trades = _apply_meanrevert_counter_breakout_veto(
+            trades, momentum_strength_by_coin, broker.resolve_native_coin)
         # Same squeeze-guard consistency veto as generate_momentum_signals()'s
         # tail (2026-10-20): XMR meanrevert shorts were opened then squeeze-
         # closed minutes later on 10/13. Needs momentum's funding map -- empty
@@ -8550,7 +8625,12 @@ def main():
                          "process visiting it sequentially on its own timer, which is exactly what "
                          "momentum already proved out here. Uses this profile's own log "
                          "({profile}_listing_bets_log.csv) and wallet -- no separate config.scout.json "
-                         "needed. Off by default -- explicit opt-in.")
+                         "needed. ON by default since 2026-10-27 (missed XTEN running the usual "
+                         "command without it) -- this flag is now a no-op kept for old commands; "
+                         "use --no-scout to turn it off.")
+    p.add_argument("--no-scout", action="store_true",
+                    help="Turn OFF Scout (new-listing sniper), which otherwise runs every "
+                         "--scout-interval minutes in this process by default.")
     p.add_argument("--scout-interval", type=int, default=5, metavar="MINUTES",
                     help="Minutes between Scout checks when --enable-scout and --loop are both set "
                          "(default 5, matching new_listing_sniper.py's own standalone default -- a "
@@ -8635,6 +8715,7 @@ def main():
     broker = HyperliquidBroker(profile=args.profile)
     import data_loader as dl
 
+    args.enable_scout = not args.no_scout
     if args.enable_scout:
         # Matches new_listing_sniper.py's own main() override exactly (its
         # own comment: "'main'/... remain selectable... without needing a

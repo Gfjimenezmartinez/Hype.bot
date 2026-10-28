@@ -73,6 +73,13 @@ BUCKET_CAP_USD = 50.0        # max total notional across ALL concurrent speculat
                                 # known upfront regardless of how many listings appear.
 
 # ── Detection / observation ─────────────────────────────────
+MAX_ENTRY_AGE_HOURS = 2.0    # only bet within this long of a listing's first
+                                # candle (2026-10-27: a dry run would have bought XTEN
+                                # ~20h and +72% after launch -- chasing, not sniping).
+                                # Older listings are logged SKIPPED_TOO_OLD, never retried.
+STALE_SNAPSHOT_HOURS = 6     # known-listings file older than this = Scout wasn't
+                                # running; re-baseline instead of diffing (see
+                                # detect_new_listings()).
 YOUNG_LISTING_MAX_DAYS = 7   # a symbol with fewer than this many daily bars is
                                 # treated as effectively new EVEN IF it was already
                                 # present at cold-start (see _find_young_already_known)
@@ -229,6 +236,13 @@ def _save_known_listings(known: set):
         json.dump(sorted(known), f)
 
 
+def _known_listings_age_hours():
+    try:
+        return (time.time() - os.path.getmtime(KNOWN_LISTINGS_PATH)) / 3600
+    except OSError:
+        return None
+
+
 def _load_log() -> pd.DataFrame:
     if os.path.exists(LOG_PATH):
         return pd.read_csv(LOG_PATH)
@@ -305,6 +319,16 @@ def detect_new_listings() -> list:
     Every genuinely new symbol also gets its available history archived
     immediately (archive_listing_history()) -- see LISTING_ARCHIVE_DIR."""
     ex = dl._get_exchange()
+    # Force a fresh market list (2026-10-27, missed XTEN): the shared client
+    # only runs load_markets() once, at process start, so inside a --loop
+    # run every listing that appears AFTER startup was invisible here --
+    # XTEN listed 06:00 UTC into a run started 04:51 and was never seen.
+    # A failed reload leaves ccxt's previous markets in place, so falling
+    # back to the stale list is no worse than the old behavior.
+    try:
+        ex.load_markets(reload=True)
+    except Exception as e:
+        print(f"[sniper] market-list refresh failed ({e}) -- using the cached list this check.")
     current = {s for s, m in ex.markets.items() if m.get("swap") and m.get("active")}
     known = _load_known_listings()
 
@@ -314,14 +338,31 @@ def detect_new_listings() -> list:
               f"nothing flagged as new this run.")
         return []
 
+    # Stale-snapshot re-baseline (2026-10-27): the snapshot only means "seen
+    # since the last check" if a check actually ran recently. Scout was off
+    # from 2026-09-18 to 10-27, so diffing against that file would have
+    # flagged a month of old listings as "new" and spent the bucket on them.
+    # Anything listed in the last YOUNG_LISTING_MAX_DAYS is still caught by
+    # the young-listing sweep below.
+    age_h = _known_listings_age_hours()
+    if age_h is not None and age_h > STALE_SNAPSHOT_HOURS:
+        print(f"[sniper] Known-listings snapshot is {age_h:.0f}h old (> {STALE_SNAPSHOT_HOURS}h) -- "
+              f"re-baselining instead of treating everything since then as new.")
+        _save_known_listings(known | current)
+        young = _find_young_already_known(current)
+        for symbol in young:
+            archive_listing_history(symbol)
+        return sorted(set(young))
+
     delisted_symbols = sorted(known - current)
     if delisted_symbols:
         _append_delisting_log(delisted_symbols)
         print(f"[sniper] DELISTED (no longer on Hyperliquid's active market list): {delisted_symbols}")
 
     new_symbols = sorted(current - known)
-    if new_symbols:
-        _save_known_listings(known | current)
+    # Saved every check (not only when something is new) so the file's
+    # mtime marks the last check -- the stale-snapshot test above relies on it.
+    _save_known_listings(known | current)
 
     new_symbols += _find_young_already_known(current & known)
     new_symbols = sorted(set(new_symbols))
@@ -676,6 +717,20 @@ def try_enter(broker, symbol, last_price, args, log_df):
             return {**base_row, "status": "SKIPPED_ALREADY_BET",
                     "detail": f"already has a {existing.iloc[-1]['status']} bet logged, not re-entering"}
 
+    # Already-held guard (2026-10-27): Scout runs on the shared main wallet,
+    # so a coin the account already holds -- usually a manual position, like
+    # the user's own XTEN that day -- would get a $25 bet stacked on top of
+    # it, mixing a bot lot into a manual position. A failed lookup leaves the
+    # symbol WATCHING (retried next check) rather than entering blind.
+    try:
+        held = broker.get_open_positions()
+    except Exception as e:
+        return {**base_row, "status": "WATCHING", "detail": f"position check failed ({e}), retrying"}
+    if coin in held:
+        print(f"  {symbol} ({coin}): account already holds a position -- not stacking a Scout bet on it.")
+        return {**base_row, "status": "SKIPPED_ALREADY_HELD",
+                "detail": "account already holds this coin (manual or other bot lot)"}
+
     bucket_used = _bucket_used_usd(log_df)
     if bucket_used + BET_SIZE_USD > BUCKET_CAP_USD:
         print(f"  {symbol}: bucket full (${bucket_used:,.2f} + ${BET_SIZE_USD:,.2f} > "
@@ -739,6 +794,32 @@ def try_enter(broker, symbol, last_price, args, log_df):
             "peak_price": entry_price, "current_stop_px": initial_stop}
 
 
+def _listing_age_hours(symbol: str) -> float:
+    """Hours since the symbol's first hourly candle. Without `since`, ccxt
+    asks for the last `limit` bars, so for anything younger than that the
+    first bar returned IS the listing hour. No bars yet = just listed (0h)."""
+    raw = dl._get_exchange().fetch_ohlcv(symbol, timeframe="1h", limit=200)
+    if not raw:
+        return 0.0
+    return (time.time() * 1000 - raw[0][0]) / 3_600_000
+
+
+def _entry_age_gate(symbol: str):
+    """None if the listing is still young enough to enter, else the log row
+    fields explaining why not. A failed age check waits (WATCHING) rather
+    than entering blind."""
+    try:
+        age = _listing_age_hours(symbol)
+    except Exception as e:
+        return {"status": "WATCHING", "detail": f"listing-age check failed ({e}), retrying"}
+    if age > MAX_ENTRY_AGE_HOURS:
+        print(f"  {symbol}: listed ~{age:.1f}h ago (> {MAX_ENTRY_AGE_HOURS:g}h) -- missed the "
+              f"launch window, not chasing it.")
+        return {"status": "SKIPPED_TOO_OLD",
+                "detail": f"listed ~{age:.1f}h ago, past the {MAX_ENTRY_AGE_HOURS:g}h entry window"}
+    return None
+
+
 # ============================================================
 # Main
 # ============================================================
@@ -759,6 +840,11 @@ def run_once(broker, args):
         new_rows = []
         for symbol in new_symbols:
             print(f"  DETECTED: {symbol}")
+            gate = _entry_age_gate(symbol)
+            if gate:
+                new_rows.append({"symbol": symbol, "detected_at": datetime.now(timezone.utc).isoformat(),
+                                  **gate})
+                continue
             last_price = get_live_price(symbol)
             if last_price is None:
                 # No ticker snapshot yet for a brand-new symbol -- leave it
@@ -777,6 +863,11 @@ def run_once(broker, args):
     watching_mask = log_df["status"] == "WATCHING" if not log_df.empty else pd.Series(dtype=bool)
     for idx in log_df[watching_mask].index if not log_df.empty else []:
         row = log_df.loc[idx]
+        gate = _entry_age_gate(row["symbol"])
+        if gate:
+            log_df.loc[idx, "status"] = gate["status"]
+            log_df.loc[idx, "detail"] = gate["detail"]
+            continue
         last_price = get_live_price(row["symbol"])
         if last_price is None:
             continue   # still no ticker snapshot -- keep watching

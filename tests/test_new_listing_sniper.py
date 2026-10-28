@@ -86,6 +86,11 @@ def test_resolve_coin_unknown_symbol_returns_none_not_raises():
 class _FakeExchange:
     def __init__(self, markets):
         self.markets = markets
+        self.reloads = 0
+
+    def load_markets(self, reload=False):
+        self.reloads += int(reload)
+        return self.markets
 
 
 def _mkt(active=True, swap=True):
@@ -160,6 +165,70 @@ def test_detect_relisting_after_delisting_not_reflagged_as_new(redirected_listin
                         lambda: _FakeExchange({"BTC/USDC:USDC": _mkt(), "FLAP/USDC:USDC": _mkt()}))
     new = scout.detect_new_listings()   # FLAP relisted
     assert new == []   # known-set only ever grows -- not re-flagged "new"
+
+
+class _ListingMidRunExchange(_FakeExchange):
+    """One long-lived client (like dl._get_exchange()'s cached one) whose
+    .markets only picks up a new listing when load_markets(reload=True) runs."""
+    def __init__(self, markets, upstream):
+        super().__init__(markets)
+        self.upstream = upstream
+
+    def load_markets(self, reload=False):
+        if reload:
+            self.reloads += 1
+            self.markets = dict(self.upstream)
+        return self.markets
+
+
+def test_detect_sees_listing_that_appears_after_process_start(redirected_listing_paths, monkeypatch):
+    # XTEN 2026-10-27: listed at 06:00 UTC into a --loop run started 04:51.
+    upstream = {"BTC/USDC:USDC": _mkt()}
+    ex = _ListingMidRunExchange(dict(upstream), upstream)
+    monkeypatch.setattr(scout.dl, "_get_exchange", lambda: ex)
+    assert scout.detect_new_listings() == []   # cold start
+
+    upstream["XTEN/USDC:USDC"] = _mkt()        # listed on the exchange mid-run
+    assert scout.detect_new_listings() == ["XTEN/USDC:USDC"]
+    assert ex.reloads == 2
+
+
+def test_detect_stale_snapshot_rebaselines_instead_of_flagging_backlog(redirected_listing_paths, monkeypatch):
+    # Scout off 9/18 -> 10/27: a month of listings must not all count as "new".
+    import os, time
+    monkeypatch.setattr(scout.dl, "_get_exchange", lambda: _FakeExchange({"BTC/USDC:USDC": _mkt()}))
+    scout.detect_new_listings()   # cold start
+    old = time.time() - (scout.STALE_SNAPSHOT_HOURS + 1) * 3600
+    os.utime(scout.KNOWN_LISTINGS_PATH, (old, old))
+
+    monkeypatch.setattr(scout.dl, "_get_exchange",
+                        lambda: _FakeExchange({"BTC/USDC:USDC": _mkt(), "OLDNEW/USDC:USDC": _mkt()}))
+    assert scout.detect_new_listings() == []
+    assert "OLDNEW/USDC:USDC" in scout._load_known_listings()
+
+
+def test_detect_stale_snapshot_still_returns_young_listings(redirected_listing_paths, monkeypatch):
+    import os, time
+    monkeypatch.setattr(scout.dl, "_get_exchange", lambda: _FakeExchange({"BTC/USDC:USDC": _mkt()}))
+    scout.detect_new_listings()
+    old = time.time() - (scout.STALE_SNAPSHOT_HOURS + 1) * 3600
+    os.utime(scout.KNOWN_LISTINGS_PATH, (old, old))
+
+    monkeypatch.setattr(scout, "_find_young_already_known",
+                        lambda candidates: ["XTEN/USDC:USDC"] if "XTEN/USDC:USDC" in candidates else [])
+    monkeypatch.setattr(scout.dl, "_get_exchange",
+                        lambda: _FakeExchange({"BTC/USDC:USDC": _mkt(), "XTEN/USDC:USDC": _mkt()}))
+    assert scout.detect_new_listings() == ["XTEN/USDC:USDC"]
+
+
+def test_detect_falls_back_to_cached_markets_when_refresh_fails(redirected_listing_paths, monkeypatch):
+    class _BoomReload(_FakeExchange):
+        def load_markets(self, reload=False):
+            raise RuntimeError("network down")
+
+    monkeypatch.setattr(scout.dl, "_get_exchange", lambda: _BoomReload({"BTC/USDC:USDC": _mkt()}))
+    assert scout.detect_new_listings() == []   # cold start still works off the cached list
+    assert scout._load_known_listings() == {"BTC/USDC:USDC"}
 
 
 def test_detect_archives_history_for_each_new_symbol(redirected_listing_paths, monkeypatch):
@@ -385,15 +454,21 @@ def test_reconcile_not_yet_stale_never_filled_entry_stays_open(redirected_log):
 # ============================================================
 
 class _FakeBrokerEntry:
-    def __init__(self, mapping=None, bid_ask=(1.9, 1.95), size_ok=True, entry_resp=None):
+    def __init__(self, mapping=None, bid_ask=(1.9, 1.95), size_ok=True, entry_resp=None, held=None):
         self.mapping = mapping or {"NEW": "NEW"}
         self.bid_ask = bid_ask
         self.size_ok = size_ok
         self.entry_resp = entry_resp
+        self.held = held or {}
         self.bracket_calls = []
 
     def resolve_native_coin(self, naive_coin):
         return self.mapping[naive_coin]
+
+    def get_open_positions(self):
+        if self.held == "boom":
+            raise RuntimeError("api down")
+        return self.held
 
     def round_size(self, coin, qty):
         return qty if self.size_ok else 0.0
@@ -418,6 +493,21 @@ def test_try_enter_dedup_skips_when_already_open():
     log_df = pd.DataFrame([{"symbol": "NEW/USDC:USDC", "status": "OPEN", "closed": False}])
     result = scout.try_enter(broker, "NEW/USDC:USDC", 2.0, _live_args(live=False), log_df)
     assert result["status"] == "SKIPPED_ALREADY_BET"
+
+
+def test_try_enter_skips_coin_account_already_holds():
+    # XTEN 2026-10-27: the user's manual position must not get a Scout lot stacked on it.
+    broker = _FakeBrokerEntry(held={"NEW": {"szi": 71.0}})
+    result = scout.try_enter(broker, "NEW/USDC:USDC", 2.0, _live_args(live=True), pd.DataFrame())
+    assert result["status"] == "SKIPPED_ALREADY_HELD"
+    assert broker.bracket_calls == []
+
+
+def test_try_enter_position_lookup_failure_waits_instead_of_entering():
+    broker = _FakeBrokerEntry(held="boom")
+    result = scout.try_enter(broker, "NEW/USDC:USDC", 2.0, _live_args(live=True), pd.DataFrame())
+    assert result["status"] == "WATCHING"
+    assert broker.bracket_calls == []
 
 
 def test_try_enter_dedup_check_with_missing_closed_column(redirected_log):
@@ -485,3 +575,43 @@ def test_try_enter_live_status_level_error_is_error_not_open():
     result = scout.try_enter(broker, "NEW/USDC:USDC", 2.0, _live_args(live=True), pd.DataFrame())
     assert result["status"] == "ERROR"
     assert "insufficient margin" in result["detail"]
+
+
+# ============================================================
+# Entry age gate (2026-10-27: don't buy XTEN ~20h / +72% after launch)
+# ============================================================
+
+class _CandleExchange:
+    def __init__(self, first_bar_hours_ago=None, boom=False):
+        self.first_bar_hours_ago = first_bar_hours_ago
+        self.boom = boom
+
+    def fetch_ohlcv(self, symbol, timeframe="1h", limit=200):
+        if self.boom:
+            raise RuntimeError("api down")
+        if self.first_bar_hours_ago is None:
+            return []
+        import time
+        t0 = int((time.time() - self.first_bar_hours_ago * 3600) * 1000)
+        return [[t0, 1, 1, 1, 1, 1]]
+
+
+def test_age_gate_allows_fresh_listing(monkeypatch):
+    monkeypatch.setattr(scout.dl, "_get_exchange", lambda: _CandleExchange(first_bar_hours_ago=0.5))
+    assert scout._entry_age_gate("NEW/USDC:USDC") is None
+
+
+def test_age_gate_allows_listing_with_no_candles_yet(monkeypatch):
+    monkeypatch.setattr(scout.dl, "_get_exchange", lambda: _CandleExchange(first_bar_hours_ago=None))
+    assert scout._entry_age_gate("NEW/USDC:USDC") is None
+
+
+def test_age_gate_skips_listing_past_entry_window(monkeypatch):
+    monkeypatch.setattr(scout.dl, "_get_exchange", lambda: _CandleExchange(first_bar_hours_ago=20))
+    gate = scout._entry_age_gate("XTEN/USDC:USDC")
+    assert gate["status"] == "SKIPPED_TOO_OLD"
+
+
+def test_age_gate_failure_waits_instead_of_entering(monkeypatch):
+    monkeypatch.setattr(scout.dl, "_get_exchange", lambda: _CandleExchange(boom=True))
+    assert scout._entry_age_gate("NEW/USDC:USDC")["status"] == "WATCHING"
