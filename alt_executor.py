@@ -46,7 +46,9 @@ import alt_strategy_data as data
 
 SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-LIVE_ENABLED = {"vol_breakout": True, "pairs": True, "funding_carry": True, "lst_arb": True}
+LIVE_ENABLED = {"vol_breakout": True, "pairs": True, "funding_carry": True, "lst_arb": True,
+                "short_squeeze": True}
+BREAKOUT_STRATEGIES = ("vol_breakout", "short_squeeze")   # resting stop entry(s) -> ARMED/FILLED lifecycle
 RISK_PCT = 0.005
 PACKAGE_MAX_GROSS_PCT = 0.50
 TOTAL_MAX_GROSS_PCT = 1.00
@@ -113,6 +115,15 @@ def plan_package(sig, equity, spot_usdc, mids):
                  "sl": mid, "tp": sig["tp_long"]},
                 {"market": sig["key"], "kind": "perp", "is_buy": False, "notional": n, "trigger": lo,
                  "sl": mid, "tp": sig["tp_short"]}]
+    elif s == "short_squeeze":
+        # One resting buy-stop at the box high; same sizing as the VBO long side.
+        hi, mid = sig["box_hi"], sig["sl"]
+        px = mids.get(sig["key"])
+        if px is None or not (mid < px < hi):
+            return None, "price already above the box high or below its stop"
+        n = min(risk / ((hi - mid) / hi), cap)
+        legs = [{"market": sig["key"], "kind": "perp", "is_buy": True, "notional": n, "trigger": hi,
+                 "sl": mid, "tp": sig["tp_long"]}]
     elif s == "pairs":
         a, b = sig["legs"]
         if st == "relative_move":
@@ -265,8 +276,8 @@ def open_from_signals(broker, signals, live, busy_coins, profile="main", alert=p
         pkg = {"id": uuid.uuid4().hex[:10], "strategy": s, "signal_type": sig.get("signal_type"),
                "key": sig["key"], "direction": sig["direction"], "opened_at": time.time(),
                "params": {k: v for k, v in sig.items() if k != "legs"}}
-        if s == "vol_breakout":
-            pkg["legs"], pkg["status"] = _arm_breakout(broker, legs, mids, alert), "ARMED"
+        if s in BREAKOUT_STRATEGIES:
+            pkg["legs"], pkg["status"] = _arm_breakout(broker, legs, mids, alert, s), "ARMED"
             if not pkg["legs"]:
                 continue
         else:
@@ -284,7 +295,7 @@ def open_from_signals(broker, signals, live, busy_coins, profile="main", alert=p
     return opened
 
 
-def _arm_breakout(broker, legs, mids, alert):
+def _arm_breakout(broker, legs, mids, alert, strategy="vol_breakout"):
     coin = legs[0]["market"]
     broker.set_leverage(coin, min(LEVERAGE, int(broker.get_max_leverage(coin))))
     armed = []
@@ -296,7 +307,7 @@ def _arm_breakout(broker, legs, mids, alert):
         errs = [x["error"] for x in statuses if isinstance(x, dict) and "error" in x]
         if errs or not isinstance(resp, dict) or resp.get("status") != "ok":
             _cancel_coin_orders(broker, coin)
-            alert(f"[alt-book] vol_breakout {coin}: stop-entry rejected ({errs or resp}) -- nothing left armed")
+            alert(f"[alt-book] {strategy} {coin}: stop-entry rejected ({errs or resp}) -- nothing left armed")
             return []
         armed.append({"market": coin, "kind": "perp", "is_buy": leg["is_buy"], "size": sz,
                       "entry_px": leg["trigger"], "sl": leg["sl"], "tp": leg["tp"]})
@@ -372,7 +383,7 @@ def manage(broker, live, profile="main", alert=print):
     spot = None
     for p in active:
         tag = f"{p['strategy']} {p['key']}"
-        if p["strategy"] == "vol_breakout":
+        if p["strategy"] in BREAKOUT_STRATEGIES:
             _manage_breakout(broker, p, positions, mids, now, live, alert)
             continue
         reason = "retrying failed close" if p["status"] == "BROKEN" else None
@@ -408,7 +419,7 @@ def _protect_breakout(broker, p, pos, alert):
     """Reduce-only SL + TP for a filled breakout, sized to the actual
     position. Each order is placed once (its oid is kept); p['protected']
     flips True only when both rest. Never raises."""
-    coin = p["key"]
+    coin, name = p["key"], p["strategy"]
     leg = next((l for l in p["legs"] if l["is_buy"] == (p["fill_side"] == "LONG")), None)
     if leg is None:
         return
@@ -421,16 +432,16 @@ def _protect_breakout(broker, p, pos, alert):
             p[key] = _resting_oid(place(coin, closing_is_buy, sz, px))
         except Exception as e:
             p[key] = None
-            print(f"  [alt] vol_breakout {coin}: {key[:2].upper()} placement raised: {e}")
+            print(f"  [alt] {name} {coin}: {key[:2].upper()} placement raised: {e}")
     p["protected"] = bool(p.get("sl_oid") and p.get("tp_oid"))
     if not p["protected"]:
         missing = [k[:2].upper() for k in ("sl_oid", "tp_oid") if not p.get(k)]
-        alert(f"[alt-book] vol_breakout {coin}: {p['fill_side']} position has NO {'/'.join(missing)} on the "
+        alert(f"[alt-book] {name} {coin}: {p['fill_side']} position has NO {'/'.join(missing)} on the "
               f"exchange yet -- retrying every pass")
 
 
 def _manage_breakout(broker, p, positions, mids, now, live, alert):
-    coin = p["key"]
+    coin, name = p["key"], p["strategy"]
     pos = positions.get(coin)
     prm = p["params"]
     if p["status"] == "ARMED":
@@ -445,7 +456,7 @@ def _manage_breakout(broker, p, positions, mids, now, live, alert):
                             broker.cancel_order(coin, int(o["oid"]))
                         except Exception:
                             pass
-            alert(f"[alt-book] vol_breakout {coin}: {p['fill_side']} breakout filled")
+            alert(f"[alt-book] {name} {coin}: {p['fill_side']} breakout filled")
             if live:
                 _protect_breakout(broker, p, pos, alert)
         elif (now - p["opened_at"]) / 3600 >= prm.get("entry_valid_h", 24):
@@ -458,18 +469,18 @@ def _manage_breakout(broker, p, positions, mids, now, live, alert):
             if live:
                 _cancel_coin_orders(broker, coin)
             p["status"], p["closed_at"], p["close_reason"] = "CLOSED", now, "SL/TP hit"
-            alert(f"[alt-book] vol_breakout {coin}: closed by its SL/TP")
+            alert(f"[alt-book] {name} {coin}: closed by its SL/TP")
             return
         if live and not p.get("protected"):
             _protect_breakout(broker, p, pos, alert)   # retried every pass until both are on
         if (now - p["filled_at"]) / 3600 >= prm.get("hold_h", 48):
             if not live:
-                print(f"  [alt][DRY RUN] vol_breakout {coin}: would time-stop")
+                print(f"  [alt][DRY RUN] {name} {coin}: would time-stop")
                 return
             try:
                 broker.market_close(coin)
                 _cancel_coin_orders(broker, coin)
-                p["status"], p["closed_at"], p["close_reason"] = "CLOSED", now, "48h time stop"
-                alert(f"[alt-book] vol_breakout {coin}: 48h time stop")
+                p["status"], p["closed_at"], p["close_reason"] = "CLOSED", now, f"{prm.get('hold_h', 48)}h time stop"
+                alert(f"[alt-book] {name} {coin}: {prm.get('hold_h', 48)}h time stop")
             except Exception as e:
-                alert(f"[alt-book] vol_breakout {coin}: time-stop close failed ({e}), retrying")
+                alert(f"[alt-book] {name} {coin}: time-stop close failed ({e}), retrying")

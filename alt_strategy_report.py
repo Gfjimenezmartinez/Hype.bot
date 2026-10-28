@@ -116,8 +116,41 @@ def grade_lst_arb(sig, d):
     return (rel - 2 * (FILL + SPOT_FILL)) / 2 * 100, "time"
 
 
+def grade_short_squeeze(sig, d):
+    """Long-only buy-stop at box_hi (68_short_squeeze), funding accrued while
+    held (crowded shorts PAY the long, which is part of the thesis)."""
+    c = data.candles(sig["key"], "1h", 1000)
+    w = _after(c, pd.Timestamp(sig["bar_time"]), d["entry_valid_h"] + d["hold_h"])
+    hi, mid, tp = d["box_hi"], d["sl"], d["tp_long"]
+    for j in range(min(d["entry_valid_h"], len(w))):
+        if w.h.iloc[j] < hi:
+            continue
+        entry = max(hi, w.o.iloc[j])
+        end, ret, outcome = None, None, None
+        for k in range(j, min(j + 1 + d["hold_h"], len(w))):
+            if w.l.iloc[k] <= mid:
+                end, ret, outcome = k, mid / entry - 1, "SL"
+                break
+            if k > j and w.h.iloc[k] >= tp:
+                end, ret, outcome = k, tp / entry - 1, "TP"
+                break
+        if end is None:
+            if len(w) < j + 1 + d["hold_h"]:
+                return None, "open"
+            end = j + d["hold_h"]
+            ret, outcome = w.c.iloc[end] / entry - 1, "time"
+        try:
+            f = data.funding_history(sig["key"], hours=24 * 40)
+            ret -= float(f[(f.index >= w.index[j]) & (f.index <= w.index[end])].sum())
+        except Exception:
+            pass
+        return ret * 100 - 2 * FILL * 100, outcome
+    return (None, "open") if len(w) < d["entry_valid_h"] else (0.0, "never_triggered")
+
+
 GRADERS = {"vol_breakout": grade_vol_breakout, "pairs": grade_pairs,
-           "funding_carry": grade_funding_carry, "lst_arb": grade_lst_arb}
+           "funding_carry": grade_funding_carry, "lst_arb": grade_lst_arb,
+           "short_squeeze": grade_short_squeeze}
 
 
 def grade(log):

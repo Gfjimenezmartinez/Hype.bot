@@ -8,6 +8,7 @@ book and routes each by the regime it needs:
     Correlated   (30d hourly-return corr >= 0.75)    -> 64 pairs / stat-arb
     High Funding (funding >= 15% APY, not Crisis)    -> 63 funding carry
     LST discount (ratio <= own 5th pctile)           -> 66 LST arb
+    Crowded shorts (funding top-15% most negative)   -> 68 short squeeze (added 10/27)
 
 Each scanner applies its own regime gate (they need different data);
 funding carry also gets 15_regime_detection's per-coin regime so a Crisis
@@ -36,9 +37,11 @@ SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 LOG_PATH = os.path.join(SUITE_DIR, "shadow_alt_strategies_log.csv")
 STATE_PATH = os.path.join(SUITE_DIR, "shadow_alt_strategies_state.json")
 MIN_INTERVAL_S = 55 * 60
-COOLDOWN_H = {"vol_breakout": 24, "pairs": 12, "funding_carry": 24, "lst_arb": 24}
+COOLDOWN_H = {"vol_breakout": 24, "pairs": 12, "funding_carry": 24, "lst_arb": 24,
+              "short_squeeze": 6}   # = 68's ENTRY_VALID_H: re-arm once the last arm expired
 SCANNERS = (("vol_breakout", "65_vol_breakout"), ("pairs", "64_pairs_stat_arb"),
-            ("funding_carry", "63_funding_carry"), ("lst_arb", "66_lst_arb"))
+            ("funding_carry", "63_funding_carry"), ("lst_arb", "66_lst_arb"),
+            ("short_squeeze", "68_short_squeeze"))
 BASE_COLS = ["timestamp", "strategy", "signal_type", "key", "direction", "entry", "sl", "bar_time"]
 
 
