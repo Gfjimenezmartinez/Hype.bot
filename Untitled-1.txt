@@ -1,8 +1,26 @@
 data_loader.py (Hyperliquid/ccxt OHLCV)
+   ├─ ccxt.hyperliquid(enableRateLimit=True) + HTTPAdapter(pool_connections=32, pool_maxsize=32)
+   │  (2026-09-10: fixed a live 429 storm from unpaced concurrent threads, then a
+   │   "connection pool full" warning at 20 concurrent workers)
+   ├─ cache-TTL timezone bug (2026-09-10): pd.Timestamp.now().timestamp() -- treats local
+   │  wall-clock as UTC -- replaced with time.time() everywhere (get_or_refresh_cache,
+   │  _cache_valid, OHLCV/funding `since` cursors); was silently extending cache TTLs by
+   │  the local UTC offset (~7h), making stale files look fresh
+   └─ log_universe_snapshot() -- new point-in-time tradeable-universe log (Hyperliquid has
+      no historical listing API), to kill survivorship bias in future backtests
         │
         ▼
 17_trade_planner.py :: generate_plan()   ← THE decision core, called live
-   ├─ regime gate ........... 15_regime_detection (HMM)
+   ├─ regime gate ........... 15_regime_detection (HMM), now per-ticker: detect_regime(df,
+   │                          ticker=...) consults 57_regime_method_selector's cached
+   │                          per-ticker KMeans-vs-HMM choice instead of always defaulting
+   │                          to HMM (wired 2026-07-30; that module's own docstring/print
+   │                          still falsely claimed "standalone, not wired in" -- fixed)
+   ├─ per-ticker strategy override  62_strategy_selector.py cache (NEW, see below) --
+   │                          _get_strategy_override() can swap the default TradePlanner
+   │                          engine for a walk-forward-validated alternative per ticker;
+   │                          conviction now scales linearly (0.6-0.85) by fraction of
+   │                          validation windows won, replacing a flat value
    ├─ volatility ............ GARCH (arch) or rolling std
    ├─ forecast .............. 26 walk-forward-selected model → 20 Kalman/MRAC → ARIMA → hist-mean
    │                          (2026-07-28: ranked by directional HitRate, not RMSE; kept only if
@@ -10,7 +28,9 @@ data_loader.py (Hyperliquid/ccxt OHLCV)
    │                           runner-up" -- a magnitude-close/direction-wrong model no longer wins
    │                           over a direction-right/magnitude-off one)
    ├─ quantile levels ....... own scipy.stats fit (t/laplace/logistic/norm, or Script 1's richer
-   │                          8-distribution AIC/BIC fit when they agree) for SL/TP/support-resistance
+   │                          8-distribution AIC/BIC fit when they agree) for SL/TP/support-resistance;
+   │                          extreme_pct now parameterized (was hardcoded q10/q90, default 0.90)
+   │                          so higher-leverage profiles can require rarer moves
    ├─ quantile-extreme signal  quantile_extreme_signal() -- mean-reversion regime (regime_id==1)
    │                          direction call: THIS bar's realized return vs. the return-distribution's
    │                          10th/90th percentile (fixed 2026-07-28: was comparing price against a
@@ -20,17 +40,32 @@ data_loader.py (Hyperliquid/ccxt OHLCV)
    │                          get_cached_quantile_timeframe, 24h-cached walk-forward Sharpe sweep) --
    │                          cold-start sweeps budget-capped at 3 NEW tickers/cycle so a cache-cold
    │                          universe can't block a live --loop cycle for 15-20+ minutes.
-   ├─ trend confirmation .... 10/30-bar Butterworth low-pass crossover (own detect_trend())
+   │                          Optional bigger_picture_confirm_fn (NEW) gates LONG/SHORT branches on
+   │                          a higher-timeframe (weekly) confirmation; only 30_live_executor supplies
+   │                          it (weekly-fade check), backtesters unaffected.
+   ├─ trend confirmation .... 10/30-bar Butterworth low-pass crossover (own detect_trend()), now with
+   │                          a min_strength=0.03 floor (2026-07-30: TRUMP was shorted live at
+   │                          strength 0.0204 -- pure crossover noise -- below floor forces NEUTRAL)
+   │                          and computed off df["close"].iloc[:-1] (excludes today's still-forming
+   │                          bar, after an APT long kept re-firing intraday on its own noise)
    ├─ Monte Carlo + EVT ..... 10,000-path Gaussian-GBM SL2 bound, now ALSO combined (2026-07-28) with
    │                          an EVT/GPD Peaks-Over-Threshold fit (2_extreme_value_analysis.py) on
    │                          rolling 21-bar cumulative returns -- Gaussian GBM alone understates
    │                          crypto's fat left tail; sl2 = most-defensible-of-{MC, GPD, ATR-multiple}.
    │                          NOTE: sl2 is diagnostic/display only, doesn't drive the real order (sl1 does).
+   ├─ barrier hit probability  barrier_hit_probability() (NEW, 2026-09-14) -- closed-form two-absorbing-
+   │                          barrier hitting probability (gambler's-ruin / driftless Brownian motion --
+   │                          "mu is unknowable, sigma is knowable"), computed post-SL/TP; rejects plans
+   │                          below HIT_PROBABILITY_FLOOR=0.30 and scales risk_scale (±15%/-30%) in sizing
    ├─ ML confirmation ....... 25_ml_forecast_signal: logistic vs MLP vs HistGradientBoostingClassifier
    │                          (2026-07-28, 3-way now -- tree-based candidate, held-out accuracy picks
    │                          winner per-ticker, own timeframe auto-selected + budget-capped same as
    │                          quantile above), bounded conviction modulator
    ├─ Bayesian confirmation . 43_bayesian_detection_chernoff, bounded conviction modulator
+   ├─ macro/policy dampener . macro_events.py (NEW, see below) -- multiplies conviction by
+   │                          get_event_risk(ticker)["conviction_mult"]; bidirectional dampener,
+   │                          never a hard veto. Closes the gap where meanrevert (what `main` runs)
+   │                          had zero FOMC/policy awareness while momentum already did.
    ├─ leverage .............. regime/vol/conviction heuristic × 21_optimal_control tanh-modulator
    │                          (LQR/RSLQR/H-inf walk-forward Sharpe-selected per regime per ticker,
    │                          own timeframe budget-capped same as above;
@@ -38,36 +73,222 @@ data_loader.py (Hyperliquid/ccxt OHLCV)
    │                          "projective" controller built + verified, excluded from live selection -- inert for this plant)
    └─ portfolio risk ........ 18_copula_risk: empirical tail-dependence blended w/ t-copula (less noisy) +
                               amplified if current returns look like a historical correlation-breakdown/crisis day
-                              → gross-exposure/concentration cut
+                              → gross-exposure/concentration cut (MAX_POSITION_PCT raised 50→100% on
+                              2026-07-30 -- a single position can now use the whole book; the joint
+                              portfolio_allocator, see below, is the real backstop now, not this cap alone)
         │
         ▼
 27_momentum_screener.py :: explosion/exhaustion scores   ← SEPARATE signal path, own strategy
    ├─ percentile-ranked composite: volume-surge, price-accel, squeeze-breakout, funding-fuel (LONG)
    │                              / band-extension, RSI, deceleration, crowded-funding, fading-vol (SHORT)
    ├─ dual-timeframe confirm (15m day + 4h swing, both must clear score≥65)
-   └─ trend veto (2026-07-28): LONG requires trend≠BEARISH, SHORT requires trend≠BULLISH -- same
-                              incident class/fix as the quantile-extreme trend veto above (caught
-                              live: KAITO/LIT/AAVE/BNB were all shorted as "exhausted" while still
-                              genuinely bullish-trending)
+   ├─ trend veto (2026-07-28): LONG requires trend≠BEARISH, SHORT requires trend≠BULLISH -- same
+   │                          incident class/fix as the quantile-extreme trend veto above (caught
+   │                          live: KAITO/LIT/AAVE/BNB were all shorted as "exhausted" while still
+   │                          genuinely bullish-trending). Trend classifier itself swapped 2026-07-30
+   │                          from this script's own crude roc_slow threshold to 17_trade_planner's
+   │                          validated detect_trend() -- two independently-tuned classifiers disagreed.
+   ├─ funding_fuel_pctile / crowded_long_pctile (NEW) -- exposes funding-crowding percentile
+   │                          separately from the composite score so 30_live_executor can veto FRESH
+   │                          entries into an already-crowded funding regime (SQUEEZE_CROWDING_VETO_
+   │                          PCTILE=0.85) -- direct response to the 2026-08-19 SOL/XRP/UNI/ETH squeeze loss
+   └─ breakout_zscore (NEW) -- self-referential z-score confirmation, now sharing factor_library.py's
+                              rolling_zscore_last()/zscore() helpers with majors_breakout.py (below)
+                              instead of three hand-rolled copies of the same formula
         │
         ▼
-30_live_executor.py :: run_once()   ← only script that can send real orders (--enable-momentum folds
-│                                      the momentum path above into the SAME wallet/book)
+majors_breakout.py   ← NEW (2026-09-10), BTC/ETH-only, feeds into 30_live_executor
+   ├─ built because 27's cross-sectional percentile ranks structurally under-rate majors
+   │  (confirmed live: BTC +3.3%/ETH +6.7% in 2h produced zero EXPLOSIVE rows there)
+   ├─ scan_majors_breakout() -- self-referential z-score of a coin's own 2h return vs. its own
+   │  200-bar trailing distribution, BREAKOUT_ZSCORE_MIN=2.5 + volume confirm, conviction base 0.55
+   ├─ scan_eth_cascade_continuation() -- ETH-only, 1h bars, FOLLOWS (not fades) a ≥3.0-zscore
+   │  outlier hourly bar (backtested n=74/6mo, 7% of bootstrap resamples net-losing); primary exit
+   │  is an unconditional 1h time-stop in manage_open_positions(), not the SL/TP bracket
+   └─ no trend/chase/macro veto of its own -- that's 30_live_executor's generate_momentum_signals() job
+        │
+        ▼
+30_live_executor.py :: run_once()   ← only script that can send real orders (--enable-momentum,
+│                                      --enable-scout fold their paths into the SAME wallet/book)
    ├─ imports generate_plan + apply_portfolio_risk_adjustments straight from 17
-   ├─ momentum plans get position_pct/shares/leverage stamped on BEFORE apply_portfolio_risk_adjustments
-   │  (2026-07-28 fix -- they never had these keys before, crashed with KeyError every cycle momentum
-   │   had an actionable candidate, silently blocking ALL new entries, meanrevert included)
+   ├─ 2026-07-30 live-money bug fixes from the first unattended overnight run:
+   │    - momentum-only cycles never set plan["shares"]/["leverage"] -- crashed utilization
+   │      bookkeeping (silently-swallowed KeyError) and skipped gross-exposure scaling entirely
+   │    - profit ratchet used to CANCEL TP1/TP2 on first activation, leaving winners uncapped for
+   │      hours -- now leaves the original TP resting alongside the trailing SL
+   │    - SL sizing now scaled by sqrt(expected hold in bars) for momentum/scalp-style holds --
+   │      single-bar vol estimates were tripping stops at 1.8-2.4% ROE on positions held for hours
+   ├─ portfolio_allocator.py (NEW, see below) -- one joint convex allocation across ALL candidates
+   │  (meanrevert + momentum together) each cycle, replacing 3 sequential heuristics
+   ├─ risk_guards.py (NEW, see below) -- cooldown / loss-streak / Kelly-sizing guards, extracted
+   │  to pure functions so guard_backtest.py can replay them against real history
+   ├─ llm_advisor.py (NEW, see below) -- 3 fail-open Claude advisory lenses on top of the
+   │  already-approved signal; never originates a trade except in --news-ai-autonomous mode
+   ├─ news/macro/whale position defense (NEW, see below) -- manage_open_positions() calls
+   │  news_feed.get_position_news_signal(); auto-closes on adverse news (adopted positions
+   │  permanently exempt, per standing policy), with an opt-in --allow-news-flip/
+   │  --confirm-news-flip two-step flow gated to severity=="extreme"
+   ├─ order-book imbalance veto/size-multiplier -- hyperliquid_broker.get_order_book_imbalance()
+   │  feeds _orderbook_imbalance_size_multiplier() (logged to orderbook_imbalance_log.csv)
+   ├─ momentum entry conviction -- _filter_by_signal_persistence() now requires the signal to
+   │  survive across multiple scans (a streak state file) rather than firing on a single
+   │  threshold-cross, addressing the LIT/AVAX/DOT/HYPE flip-flop pattern
+   ├─ --enable-scout -- new_listing_sniper.py ("Scout") now runs in-process as a third cadence
+   │  alongside --enable-momentum; wallet_profile routes to MAIN's credentials even when running
+   │  under its own `scout` config/strategy params (no separate funded wallet anymore)
+   ├─ adopt_unprotected_positions() generalized to _load_other_profile_owned_coins() -- checks
+   │  Scout's AND (formerly) scalp's own logs before sweeping a position into its own tracking,
+   │  so it can't double-count another profile's P&L or overwrite that profile's stop
+   ├─ concurrency/exposure additions -- _acquire_entry_lock/_release_entry_lock (cross-thread
+   │  race guard), _check_coin_concentration_cap, reconcile_pending_entries/reconcile_tranches
+   │  (tranche-averaging reconciliation), _withdrawal_adjusted_peak (hyperliquid_broker.
+   │  get_total_withdrawals so a bridge-out withdrawal is never misread as drawdown -- this had
+   │  false-triggered a 47.5%-drawdown kill-switch live)
    ├─ sizes against REAL Hyperliquid equity (broker.get_equity())
    ├─ entry price anchored to a fresh live mid (broker.get_live_mids(), 1 bulk call/cycle) + tightened
    │  toward the real order book (broker.get_best_bid_ask()) when better than the flat tolerance band
    ├─ sends GTC bracket (entry + reduce-only SL) atomically, attaches TP1/TP2 once filled
    └─ logs to live_orders_log.csv; reconciles fills every --loop cycle
+        │
+        ▼
+dashboard/app.py :: rewritten into a "Risk Desk" page (2026-09-10) -- portfolio VaR95/99
+                    (additive EVT/GPD), gross/net exposure, realized Sharpe, correlation matrix,
+                    distance-to-liquidation, BTC-beta hedge recommendation (compute_portfolio_
+                    beta_hedge), reusing generate_plan()/GPD/59_beta_hedge.py directly instead of
+                    reimplementing. Open positions table still reads log columns via .get(), not
+                    [] (2026-07-28 fix). 2_Blotter.py: new news-strategy highlight panel
+                    (whale_actor/headline columns) + strategy filter column.
 
-54_scalp_trader.py   ← NEW (2026-07-28), standalone bot/wallet/log, own $20/scalp $100-cap bucket
-   ├─ same quantile_extreme_signal() as above, on fast bars (default 5m), trend-vetoed
-   ├─ deliberately skips the Crisis-regime HMM gate (unaudited at 5m resolution)
-   └─ bounded max-hold (default 20min) -- force-closes a filled scalp that hasn't resolved via SL/TP,
-      a mechanism no other bot in this suite has
+────────────────────────────────────────────────────────────────────────────
+NEW SUBSYSTEMS (since 2026-07-28)
+────────────────────────────────────────────────────────────────────────────
 
-dashboard/app.py :: Open positions table -- now reads log columns via .get(), not [] (2026-07-28 fix;
-                    a profile's log predating a schema change used to crash this page outright)
+news/macro/whale defense layer -- three modules merged by "most conservative wins":
+   ├─ macro_events.py -- static EVENT_CALENDAR (FOMC 2026 dates, CLARITY Act votes, HYPE
+   │  unlock, PPI/CPI/BOJ/BoE/PCE) merged with news_feed.py's live RSS check via
+   │  get_event_risk(); TIGHT_WINDOW_MINUTES=90 stacks a stronger dampener near the exact
+   │  scheduled announcement (event_time_et, DST-aware via zoneinfo); set_dampener_strength()
+   │  is an opt-in per-run override (--macro-dampener-strength). 2026-09-14: fixed a
+   │  datetime.now() timezone bug (was off by the local ~7h offset, same class of bug as
+   │  data_loader's).
+   ├─ news_feed.py -- RSS headline classifier (CoinDesk/CoinTelegraph, no API key, 10-min
+   │  cache), WHALE_ACTORS + buy/sell verb lists, get_position_news_signal() (direction-aware
+   │  close/flip signal for open positions). 2026-09-14: added MACRO_DATA_CONTEXT_KEYWORDS
+   │  (reacts to CPI/jobs prints beating/missing expectations), scan_headline_entry_candidates()
+   │  (whale-actor-only new-entry scanner), get_soft_headline_candidates() (broader unfiltered
+   │  feed for the LLM-autonomous mode).
+   └─ whale_wallets.py -- Etherscan v2 API watchlist (Hayes/Maelstrom, Vitalik, Justin Sun,
+      WLF), Ethereum-only, fails open on missing ETHERSCAN_API_KEY. 2026-09-14: removed the
+      0.25s inter-request sleep after confirming real HTTP round-trip latency already exceeds
+      the rate limit's natural spacing.
+
+llm_advisor.py -- Claude-based advisory layer, 3 lenses, ALL fail-open (missing key/error/
+malformed response → no-op multiplier, never blocks or places an order):
+   ├─ get_llm_conviction_adjustment() -- reviews an already-approved entry, conviction_mult 0.6-1.3
+   ├─ get_llm_bear_case_check() -- deliberately adversarial second opinion, one-sided
+   │  (can only dampen, 0.6-1.0, never boost)
+   ├─ get_llm_autonomous_headline_read() -- the only lens that can ORIGINATE a trade from a raw
+   │  headline with no prior screen (--news-ai-autonomous); still bounded by a fixed BET_SIZE_USD
+   │  and an atomic SL set by the caller
+   ├─ combine_lenses() merges lens 1+2 via min() (most conservative wins)
+   └─ model-tier split (2026-09-14): conviction/bear_case run on Haiku 4.5, autonomous on
+      Opus 5 -- driven by real usage data (2,786 calls in <4 days) and a measured $7.85/day
+      cost spike when everything ran on Opus 5. Forced tool-calling w/ strict:true JSON
+      schemas (not regex parsing); DAILY_COST_BUDGET_USD guardrail (default $10, checked
+      pre-call). Logs every call to llm_advisor_usage_log.csv.
+
+62_strategy_selector.py -- per-ticker validated selector choosing among 16_backtesting.py's
+strategies (MA_Cross, RegimeCond, MLForecast, TradePlanner, TradePlannerFade, ...) to override
+the meanrevert default (momentum out of scope). Same methodology as 57_regime_method_selector:
+candidate must beat default in ≥75% of 4 sequential walk-forward windows before its pooled edge
+is bootstrap-tested at 90% CI; winner = highest CI LOWER BOUND, not highest point estimate;
+default wins ties/insufficient data. Cache read by 17_trade_planner (7-day TTL, nothing
+auto-refreshed it -- see refresh_selector_caches.ps1 below). Also dumps a matplotlib dashboard
+PNG per ticker to strategy_gallery/.
+
+portfolio_allocator.py -- one joint convex program per cycle across ALL candidates (both
+strategies), replacing the old gross-exposure clip + copula concentration cut + greedy
+order-dependent utilization fit. allocate_capital() maximizes sum(conviction_i *
+sqrt(notional_i * s_i)) -- concave, not linear -- subject to margin/exposure/pair-tail-
+dependence constraints (cvxpy/ECOS/Clarabel). Linear objective was tried first and put 100%
+into the single highest-conviction candidate on real data, zeroing 5 others -- hence sqrt.
+Sub-floor candidates are zeroed and re-solved one at a time (was a whole-batch bug). Pure
+function, no I/O; falls back to conviction-weighted proportional share if cvxpy fails. Wired
+into 30_live_executor only -- 17_trade_planner's manual-sheet path still uses the old
+apply_portfolio_risk_adjustments().
+
+risk_guards.py -- extracted from 30_live_executor (first step of separating signal/risk/
+execution), pure functions requiring an injected log_df + as_of (so guard_backtest.py can
+replay them against real history):
+   ├─ _check_cooldown_guard -- 1h cooldown on same coin+strategy after any exit
+   ├─ _check_loss_streak_guard -- blocks new entries on a coin after ≥2 losses in 24h, for 12h
+   └─ _kelly_size_multiplier -- fractional-Kelly (0.25) w/ hierarchical shrinkage toward
+      pooled strategy stats, bounded 0.5x-1.5x -- CURRENTLY DISABLED
+      (KELLY_SHRINKAGE_DISABLED=True): guard_backtest.py showed it hurt real PnL 3/3 runs.
+   Also fixed a UTC/local-time bug in both guards' as_of defaults (was stretching a 1h
+   cooldown into ~8 real hours).
+
+guard_backtest.py -- standalone, replays the three risk_guards functions above (imported
+directly, not reimplemented) against real historical bot_entry trades in live_orders_log.csv,
+strict chronological/lookahead-safe order. Reports counterfactual PnL saved/forgone per guard.
+Not wired into the live pipeline -- run manually. Directly produced the Kelly-disable decision
+above. Out of scope: spread filter, news/whale/macro dampeners (no historical bid/ask or
+headline archive to replay against).
+
+daily_structure.py -- check_breakout_confirmation() now requires the last FULLY CLOSED daily
+candle to confirm a level break (guards against intraday bull/bear traps). New density-
+compression module (get_density_zones, _time_weighted_density, _find_density_peaks) -- finds
+where price spent the most TIME, not just swing pivots; flags `compressed` when price sits
+within 70% of the densest historical zone. Built after ETH/BTC broke violently out of the
+densest 90-day zone on 2026-08-19 while live trades shorted it as resistance. Supports
+daily/weekly/monthly. (The density_*.csv / quantile_*.csv files in the repo root are one-off
+research/validation dumps from building this + the quantile-tranche shadow logging below --
+ad hoc, no persisted generating script.)
+
+monte_carlo_robustness.py -- trade_order_shuffle_test() (sequence-dependency via reshuffled
+equity curves) + bootstrap_edge_significance() (resample-w/-replacement p-value), plus (NEW,
+2026-09-14) walk_forward_windows()/report_walk_forward() (shared by 62_strategy_selector and
+57_regime_method_selector for their expanding-window splits) and multiple_testing_correction()
+(Benjamini-Hochberg FDR -- a pairs scan had 308 "significant" pairs at raw p<0.05, only 13
+survived correction).
+
+factor_library.py -- zscore()/rolling_zscore_last(), extracted because the same rolling
+z-score formula was hand-duplicated 3x (27_momentum_screener's vol_z, majors_breakout's
+breakout_zscore/cascade_zscore) with slightly different NaN/zero-std guards each time.
+
+hyperliquid_broker.py -- get_total_withdrawals() (reads ledger `send` entries to the bridge-
+out sink address, fixes the false 47.5%-drawdown trigger above); get_open_positions() now
+returns liquidation_px; get_order_book_imbalance() (new signal); nudge_stop_away_from_round_
+number() (pushes SL off round psychological levels, never tightens). momentum/scalp profile
+entries removed from _CONFIG_PATHS/_API_URLS; fade/restart added.
+
+────────────────────────────────────────────────────────────────────────────
+RETIRED (2026-09-14)
+────────────────────────────────────────────────────────────────────────────
+48_momentum_executor.py -- never traded on a funded wallet ($0.0005 equity, no positions);
+its logic had already been ported into 30_live_executor.py (--enable-momentum). Deleted along
+with dashboard/pages/6_Scalp.py, tests/test_scalp_coexistence.py, config.momentum.json.example.
+
+54_scalp_trader.py -- decommissioned outright, no replacement; config.scalp.json.example
+never existed for it to run against. Deleted along with config.scalp.json.example.
+
+Remaining mentions of either filename elsewhere are historical/attribution comments only --
+no live imports remain.
+
+────────────────────────────────────────────────────────────────────────────
+OPS
+────────────────────────────────────────────────────────────────────────────
+refresh_selector_caches.ps1 + register_selector_cache_refresh_task.ps1 -- runs
+57_regime_method_selector.py then 62_strategy_selector.py sequentially (~45-65min+), registers
+as a weekly Windows Scheduled Task (Sundays 3am). Built after finding 57's cache had silently
+gone 46 days stale past its 7-day TTL with nothing refreshing it -- forced HMM-only fallback
+for a month unnoticed. Read-only backtests, no broker/order risk.
+
+run_all_bots.py / start_bots.ps1 -- Scout now launches in-process on the `main` wallet instead
+of a dedicated funded wallet. `aggressive` dropped from the default profile list (shares
+main's credentials -- real losses, retired for good); `conservative` also excluded (config
+never created, would crash-loop). scalp/momentum-executor entries removed from the SCRIPTS dict.
+
+close_small_positions.py / dead_mans_switch.py -- --profile choices were stale (still offered
+dead momentum/scalp, missing live fade/restart) -- fixed to match hyperliquid_broker's real
+profile set.

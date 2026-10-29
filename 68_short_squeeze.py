@@ -19,6 +19,18 @@ Rules (same as the study, so live and backtest grade the same thing):
   - SL = box midpoint, TP = 2R, 48h time stop, entry valid ENTRY_VALID_H.
   - Skips coins under the main book's $3M/day liquidity floor.
 
+2026-10-28 (BCH): BCH ran +10% (275 -> 304, 10/26-10/28) and was never
+flagged. Checked whether crowding was hidden: HL funding = (premium +
+clamp(0.01% - premium, +-0.05%)) / 8 pins at the 0.00125%/h baseline for
+premiums between -0.04% and +0.06% (BCH: 62% of hours), so funding IS a
+censored gauge. But ranking on the raw premium didn't help: BCH's -0.036%
+was near the universe median (-0.030%, 62nd pct -- most HL perps sit a bit
+under oracle), OKX funding was positive too, and the premium-ranked study
+(short_squeeze_study.py --crowding premium) was -0.018R, n=541, vs +0.019R
+plain breakouts. BCH was an ordinary 24h breakout (+1.92R in the study's
+baseline group), not a crowded-short squeeze. So the gate stays on funding;
+premium is logged on every signal for later grading.
+
 "Perfect the technique": every signal carries the features we may later
 want to gate on -- funding now/24h/72h, its percentile, open-interest
 change over 1h/4h/24h (from oi_snapshot_log.csv, the 10/27 logger; None
@@ -39,6 +51,7 @@ UNIVERSE = ['AAVE', 'ADA', 'APT', 'ATOM', 'AVAX', 'BNB', 'BTC', 'CRV', 'DOGE', '
             'INJ', 'JUP', 'LINK', 'NEAR', 'ONDO', 'SOL', 'SUI', 'TRX', 'UNI', 'WLD', 'XPL', 'XRP',
             'HYPE', 'ZEC', 'FARTCOIN', 'PUMP', 'ENA', 'TAO', 'kPEPE', 'GRASS', 'PENGU', 'BCH']
 CROWDED_PCTILE = 0.85
+CROWDING_SOURCE = "funding"   # "premium" tested no better 10/28 (see note above)
 BOX_BARS, TP_R, ENTRY_VALID_H, HOLD_H = 24, 2.0, 6, 48
 MIN_DAY_VLM = 3_000_000
 
@@ -75,9 +88,11 @@ def _read_oi_log():
     return df
 
 
-def evaluate(coin, df, f24, pctile, ctx=None, oi=None, f72=None):
-    """Pure logic. df: closed 1h bars (h/l/c). Returns a signal or None."""
-    if f24 is None or not (f24 < 0) or pctile < CROWDED_PCTILE or len(df) < BOX_BARS:
+def evaluate(coin, df, c24, pctile, ctx=None, oi=None, f72=None, f24=None, p24=None):
+    """Pure logic. df: closed 1h bars (h/l/c). c24: the 24h mean of whichever
+    series CROWDING_SOURCE ranks (funding or premium); pctile its cross-
+    sectional rank. f24/p24 are logged features. Returns a signal or None."""
+    if c24 is None or not (c24 < 0) or pctile < CROWDED_PCTILE or len(df) < BOX_BARS:
         return None
     ctx = ctx or {}
     vlm = float(ctx.get("dayNtlVlm") or 0.0)
@@ -93,7 +108,10 @@ def evaluate(coin, df, f24, pctile, ctx=None, oi=None, f72=None):
             "legs": [{"market": coin, "side": "BUY_STOP", "px": hi}],
             "entry": last, "box_hi": hi, "box_lo": lo, "sl": mid, "tp_long": hi + TP_R * (hi - mid),
             "box_width_pct": (hi / lo - 1) * 100, "dist_to_trigger_pct": (hi / last - 1) * 100,
-            "funding_24h": float(f24), "funding_72h": None if f72 is None else float(f72),
+            "crowding_source": CROWDING_SOURCE, "crowd_24h": float(c24),
+            "funding_24h": None if f24 is None else float(f24),
+            "premium_24h": None if p24 is None else float(p24),
+            "funding_72h": None if f72 is None else float(f72),
             "funding_now": float(ctx["funding"]) if ctx.get("funding") is not None else None,
             "crowd_pctile": float(pctile), "day_ntl_vlm": vlm,
             "open_interest": float(ctx["openInterest"]) if ctx.get("openInterest") is not None else None,
@@ -102,17 +120,21 @@ def evaluate(coin, df, f24, pctile, ctx=None, oi=None, f72=None):
 
 
 def scan(universe=UNIVERSE):
-    f24, f72 = {}, {}
+    f24, f72, p24 = {}, {}, {}
     for coin in universe:
         try:
             f = data.funding_history(coin, hours=72)
             if len(f) >= 24:
                 f24[coin] = float(np.mean(f.values[-24:]))
                 f72[coin] = float(np.mean(f.values))
+            p = data.funding_history(coin, hours=72, field="premium")
+            if len(p) >= 24:
+                p24[coin] = float(np.mean(p.values[-24:]))
         except Exception:
             continue
-    pct = crowding(f24)
-    crowded = [c for c in f24 if f24[c] < 0 and pct.get(c, 0) >= CROWDED_PCTILE]
+    c24 = p24 if CROWDING_SOURCE == "premium" else f24
+    pct = crowding(c24)
+    crowded = [c for c in c24 if c24[c] < 0 and pct.get(c, 0) >= CROWDED_PCTILE]
     if not crowded:
         return []
     try:
@@ -129,8 +151,9 @@ def scan(universe=UNIVERSE):
             df = data.candles(coin, "1h", BOX_BARS + 2)
         except Exception:
             continue
-        sig = evaluate(coin, df, f24[coin], pct[coin], ctx=ctxs.get(coin),
-                       oi=oi_changes(coin, oi_log) if oi_log is not None else None, f72=f72.get(coin))
+        sig = evaluate(coin, df, c24[coin], pct[coin], ctx=ctxs.get(coin),
+                       oi=oi_changes(coin, oi_log) if oi_log is not None else None,
+                       f72=f72.get(coin), f24=f24.get(coin), p24=p24.get(coin))
         if sig:
             signals.append(sig)
     return signals

@@ -97,11 +97,16 @@ def spot_markets(ttl_s=5 * 60):
     return _cached("spot_markets", ttl_s, fetch)
 
 
-def funding_history(coin, hours=72, ttl_s=55 * 60):
-    """Hourly funding rates (per hour, as a fraction) for the last `hours`."""
+def funding_history(coin, hours=72, ttl_s=55 * 60, field="fundingRate"):
+    """Hourly funding rates (per hour, as a fraction) for the last `hours`.
+    field="premium" returns the raw perp-vs-oracle premium instead: funding
+    clamps it to the baseline rate whenever it sits inside +-0.05%, so a
+    perp can trade persistently under spot while funding reads a flat
+    +0.00125%/h (BCH 10/26-10/28)."""
     def fetch():
         start = int((time.time() - hours * 3600) * 1000)
         raw = info({"type": "fundingHistory", "coin": coin, "startTime": start})
-        s = pd.Series({pd.Timestamp(r["time"], unit="ms"): float(r["fundingRate"]) for r in raw})
+        s = pd.Series({pd.Timestamp(r["time"], unit="ms"): float(r[field]) for r in raw})
         return s.sort_index()
-    return _cached(f"funding_{coin}_{hours}", ttl_s, fetch)
+    key = f"funding_{coin}_{hours}" if field == "fundingRate" else f"{field}_{coin}_{hours}"
+    return _cached(key, ttl_s, fetch)

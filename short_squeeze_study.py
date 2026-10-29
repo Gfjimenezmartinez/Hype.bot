@@ -69,8 +69,9 @@ def load_candles(coin, cache_dir):
     return _cached(os.path.join(cache_dir, f"sq_{coin}_1h.pkl"), fetch)
 
 
-def load_funding(coin, cache_dir):
-    """Hourly funding rate, paginated forward (500 rows per call)."""
+def load_funding(coin, cache_dir, field="fundingRate"):
+    """Hourly funding rate (or the raw premium, field="premium"), paginated
+    forward (500 rows per call)."""
     def fetch():
         end = int(time.time() * 1000)
         start = end - HISTORY_HOURS * 3600_000
@@ -84,10 +85,11 @@ def load_funding(coin, cache_dir):
             if nxt <= start or len(page) < 2:
                 break
             start = nxt
-        s = pd.Series({pd.to_datetime(r["time"], unit="ms").floor("h"): float(r["fundingRate"])
+        s = pd.Series({pd.to_datetime(r["time"], unit="ms").floor("h"): float(r[field])
                        for r in rows}, name=coin).sort_index()
         return s
-    return _cached(os.path.join(cache_dir, f"sq_{coin}_funding.pkl"), fetch)
+    name = "funding" if field == "fundingRate" else field
+    return _cached(os.path.join(cache_dir, f"sq_{coin}_{name}.pkl"), fetch)
 
 
 def simulate(df, funding, i):
@@ -140,21 +142,27 @@ def run_events(df, funding, mask, label):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache-dir", default=os.path.join(SUITE_DIR, "cache"))
+    ap.add_argument("--crowding", choices=("funding", "premium"), default="funding",
+                    help="rank crowding on fundingRate (clamped to the baseline in calm "
+                         "markets) or on the raw premium (2026-10-28, BCH)")
     args = ap.parse_args()
     os.makedirs(args.cache_dir, exist_ok=True)
 
-    candles, funding = {}, {}
+    candles, funding, crowd_src = {}, {}, {}
     for coin in UNIVERSE:
         try:
             candles[coin] = load_candles(coin, args.cache_dir)
             funding[coin] = load_funding(coin, args.cache_dir)
+            crowd_src[coin] = (funding[coin] if args.crowding == "funding"
+                               else load_funding(coin, args.cache_dir, "premium"))
             print(f"  {coin}: {len(candles[coin])} bars, {len(funding[coin])} funding rows")
         except Exception as e:
             print(f"  {coin}: fetch failed ({e})")
 
-    # Cross-sectional crowding percentile per hour: 1.0 = most-negative funding.
+    # Cross-sectional crowding percentile per hour: 1.0 = most-negative funding
+    # (or premium). Funding paid/received over the hold is always the real rate.
     f24 = pd.DataFrame({c: s.rolling(FUNDING_MEAN_BARS, min_periods=FUNDING_MEAN_BARS).mean()
-                        for c, s in funding.items()})
+                        for c, s in crowd_src.items()})
     crowd_pctile = (-f24).rank(axis=1, pct=True)
 
     all_rows = []
@@ -170,7 +178,8 @@ def main():
                 all_rows.append(row)
 
     ev = pd.DataFrame(all_rows)
-    ev.to_csv(os.path.join(SUITE_DIR, "short_squeeze_study_events.csv"), index=False)
+    suffix = "" if args.crowding == "funding" else f"_{args.crowding}"
+    ev.to_csv(os.path.join(SUITE_DIR, f"short_squeeze_study_events{suffix}.csv"), index=False)
     mid_t = ev.t.min() + (ev.t.max() - ev.t.min()) / 2
     print(f"\n{ev.t.min():%Y-%m-%d} -> {ev.t.max():%Y-%m-%d}, split at {mid_t:%Y-%m-%d}\n")
     for g, e in ev.groupby("group"):

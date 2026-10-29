@@ -52,6 +52,31 @@ def test_no_signal(f24, pct, ctx, last):
     assert sq.evaluate("SOL", _bars(last=last), f24, pct, ctx=ctx) is None
 
 
+def test_crowding_source_switch_ranks_the_chosen_series(monkeypatch):
+    """Funding pins at the +0.00125%/h baseline for small premiums, so the
+    two sources can disagree; CROWDING_SOURCE picks which one is ranked and
+    both are logged either way (10/28 BCH check)."""
+    coins = ["BCH", "BTC", "ETH", "SOL", "XRP", "DOGE"]       # 2nd place = 5/6 < 0.85
+    fund = {"BCH": 1.25e-5, "BTC": 1.25e-5, "ETH": 1.25e-5, "SOL": -3e-5, "XRP": 1.25e-5, "DOGE": 1.25e-5}
+    prem = {"BCH": -9e-4, "BTC": -1e-4, "ETH": -1.2e-4, "SOL": -2e-4, "XRP": -1.5e-4, "DOGE": -2e-4}
+    idx = pd.date_range("2026-10-25", periods=72, freq="h")
+
+    def hist(coin, hours=72, field="fundingRate", **k):
+        return pd.Series((prem if field == "premium" else fund)[coin], index=idx)
+    monkeypatch.setattr(sq.data, "funding_history", hist)
+    monkeypatch.setattr(sq.data, "perp_ctx", lambda: {c: LIQUID for c in coins})
+    monkeypatch.setattr(sq.data, "candles", lambda *a, **k: _bars())
+    monkeypatch.setattr(sq, "_read_oi_log", lambda: (_ for _ in ()).throw(OSError()))
+
+    monkeypatch.setattr(sq, "CROWDING_SOURCE", "funding")
+    (s,) = sq.scan(coins)
+    assert s["key"] == "SOL" and s["crowding_source"] == "funding"
+    assert s["premium_24h"] == pytest.approx(-2e-4)
+    monkeypatch.setattr(sq, "CROWDING_SOURCE", "premium")
+    (s,) = sq.scan(coins)
+    assert s["key"] == "BCH" and s["funding_24h"] == pytest.approx(1.25e-5)
+
+
 def test_oi_changes_from_snapshot_log():
     t = pd.Timestamp("2026-10-27 12:00")
     log = pd.DataFrame({"timestamp": [t - pd.Timedelta(hours=4), t - pd.Timedelta(hours=1), t],
