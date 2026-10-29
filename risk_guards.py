@@ -31,6 +31,16 @@ one; fixed as a side effect of this extraction, not its main point).
 
 import pandas as pd
 
+
+def net_pnl(df: pd.DataFrame) -> pd.Series:
+    """realized_pnl net of fees_paid (2026-10-28). realized_pnl is the
+    exchange's closedPnl, which excludes fees; rows from before fees_paid
+    existed (not yet backfilled) count gross."""
+    pnl = df["realized_pnl"].astype(float)
+    if "fees_paid" in df.columns:
+        pnl = pnl - pd.to_numeric(df["fees_paid"], errors="coerce").fillna(0.0)
+    return pnl
+
 COOLDOWN_GUARD_HOURS = 2.0   # 2026-10-05: was 1.0 -- see COOLDOWN_GUARD_ANY_STRATEGY below.
                                # After ANY exit (win OR loss) on a coin+strategy, no new entry on that
                                # SAME coin+strategy for this long -- Freqtrade's "CooldownPeriod"
@@ -175,7 +185,7 @@ def _check_loss_streak_guard(coin: str, strategy: str, log_df: pd.DataFrame, as_
         df["exit_time"] = pd.to_datetime(df["exit_time"], errors="coerce", utc=True).dt.tz_localize(None)
         df = df[df["exit_time"].notna()]
         cutoff = now - pd.Timedelta(hours=LOSS_STREAK_GUARD_LOOKBACK_HOURS)
-        recent_losses = df[(df["exit_time"] >= cutoff) & (df["realized_pnl"].astype(float) < 0)]
+        recent_losses = df[(df["exit_time"] >= cutoff) & (net_pnl(df) < 0)]
         if len(recent_losses) < LOSS_STREAK_GUARD_MAX_LOSSES:
             return False, ""
         last_loss_exit = recent_losses["exit_time"].max()
@@ -281,7 +291,8 @@ def _kelly_size_multiplier(coin: str, strategy: str, log_df: pd.DataFrame) -> fl
         strategy_df = log_df[(strat_col == strategy) & (origin_col == "bot_entry") & closed_col]
         if strategy_df.empty or "realized_pnl" not in strategy_df.columns:
             return 1.0
-        pool_pnls = strategy_df["realized_pnl"].dropna().astype(float)
+        strategy_df = strategy_df[strategy_df["realized_pnl"].notna()]
+        pool_pnls = net_pnl(strategy_df)
         if len(pool_pnls) < KELLY_MIN_TRADES:
             return 1.0   # not even enough STRATEGY-wide history yet to trust a prior -- true no-op case
 
@@ -296,7 +307,7 @@ def _kelly_size_multiplier(coin: str, strategy: str, log_df: pd.DataFrame) -> fl
             return 1.0   # strategy-wide sample is all-win or all-loss -- no stable prior to shrink toward
         pool_win_rate, pool_avg_win, pool_avg_loss = pool_stats
 
-        coin_pnls = strategy_df[strategy_df["coin"] == coin]["realized_pnl"].dropna().astype(float)
+        coin_pnls = net_pnl(strategy_df[strategy_df["coin"] == coin])
         n_coin = len(coin_pnls)
         coin_stats = _win_rate_avg_win_loss(coin_pnls)
 

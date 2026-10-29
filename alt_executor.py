@@ -110,10 +110,14 @@ def plan_package(sig, equity, spot_usdc, mids):
         px = mids.get(sig["key"])
         if px is None or not (lo < px < hi):
             return None, "price already outside the box"
-        n = min(risk / ((hi - mid) / hi), cap)
-        legs = [{"market": sig["key"], "kind": "perp", "is_buy": True, "notional": n, "trigger": hi,
+        # Each leg sized off its OWN stop distance (2026-10-28): the short's
+        # (mid-lo)/lo is wider than the long's (hi-mid)/hi, so one shared
+        # notional made the short leg risk ~box_width% more than RISK_PCT.
+        n_long = min(risk / ((hi - mid) / hi), cap)
+        n_short = min(risk / ((mid - lo) / lo), cap)
+        legs = [{"market": sig["key"], "kind": "perp", "is_buy": True, "notional": n_long, "trigger": hi,
                  "sl": mid, "tp": sig["tp_long"]},
-                {"market": sig["key"], "kind": "perp", "is_buy": False, "notional": n, "trigger": lo,
+                {"market": sig["key"], "kind": "perp", "is_buy": False, "notional": n_short, "trigger": lo,
                  "sl": mid, "tp": sig["tp_short"]}]
     elif s == "short_squeeze":
         # One resting buy-stop at the box high; same sizing as the VBO long side.

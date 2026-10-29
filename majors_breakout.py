@@ -207,7 +207,7 @@ def _compute_breakout(name: str, df: pd.DataFrame):
     if z is None:
         return None
 
-    _vz = factor_library.rolling_zscore_last(vol, 20)
+    _vz = factor_library.rolling_zscore_last(vol.iloc[:-1], 20)   # last CLOSED bar -- the forming one's volume is partial
     vol_z = _vz if _vz is not None else 0.0
 
     if abs(z) < BREAKOUT_ZSCORE_MIN or vol_z < BREAKOUT_VOLZ_MIN:

@@ -111,10 +111,11 @@ def fit_t_copula(U, max_nu=30):
         Z = stats.t.ppf(np.clip(U, 1e-6, 1 - 1e-6), df=nu)
         corr = np.corrcoef(Z.T)
         try:
-            ll = 0
-            for t in range(len(U)):
-                ll += stats.multivariate_t.logpdf(Z[t], loc=np.zeros(N),
-                                                   shape=corr, df=nu)
+            # Copula log-density = joint t log-density MINUS the marginal t
+            # log-densities (2026-10-28: the marginals were missing, so nu was
+            # chosen by the wrong likelihood and lambda_tail came out skewed).
+            ll = float(np.sum(stats.multivariate_t.logpdf(Z, loc=np.zeros(N), shape=corr, df=nu))
+                       - np.sum(stats.t.logpdf(Z, df=nu)))
             if ll > best_ll:
                 best_ll, best_nu = ll, nu
         except Exception:
@@ -157,11 +158,17 @@ def correlation_breakdown(returns_matrix, names, window=60, crisis_q=0.10):
 # ============================================================
 # Concentration Risk Score
 # ============================================================
-def concentration_score(positions, lower_td, names):
+def concentration_score(positions, lower_td, names, upper_td=None):
     """
     Given a list of (ticker, direction, weight) positions,
     compute how much hidden tail risk exists from correlated bets.
     Returns a risk multiplier: 1.0 = no concentration, >1 = danger.
+
+    Direction-aware (2026-10-28): two LONGs lose together in a joint crash
+    (lower tail); two SHORTs lose together in a joint rally (upper tail, if
+    upper_td is given). Opposite-direction pairs are a hedge -- they still
+    reduce the multiplier but are not reported in pair_risks, which
+    portfolio_allocator turns into per-pair notional limits.
     """
     if len(positions) <= 1:
         return 1.0, {}
@@ -182,7 +189,8 @@ def concentration_score(positions, lower_td, names):
             if i >= j:
                 continue
             ii, jj = idx_map[t1], idx_map[t2]
-            td = lower_td[ii, jj]
+            both_short = d1 == d2 == "SHORT"
+            td = upper_td[ii, jj] if (both_short and upper_td is not None) else lower_td[ii, jj]
             n_pairs += 1
 
             # Weights as fractions of total allocation
@@ -195,7 +203,7 @@ def concentration_score(positions, lower_td, names):
                 overlap = -td * (wf1 + wf2) / 4
 
             total_tail_overlap += max(overlap, 0)
-            if td > 0.15:
+            if d1 == d2 and td > 0.15:
                 pair_risks[f"{t1}/{t2}"] = round(td, 3)
 
     risk_mult = 1.0 + total_tail_overlap
@@ -290,11 +298,12 @@ def get_concentration_adjustment(assets_data, positions):
     ])
     mat = mat[np.isfinite(mat).all(axis=1)]
 
-    lower_td, _, U = tail_dependence_matrix(mat, names)
+    lower_td, upper_td, U = tail_dependence_matrix(mat, names)
 
     try:
         _, _, t_lambda = fit_t_copula(U)
-        lower_td = (lower_td + t_lambda) / 2
+        lower_td = (lower_td + t_lambda) / 2   # t-copula tail dependence is symmetric --
+        upper_td = (upper_td + t_lambda) / 2   # same smoothing for both tails
     except Exception:
         pass
 
@@ -310,7 +319,7 @@ def get_concentration_adjustment(assets_data, positions):
     except Exception:
         pass
 
-    risk_mult, pair_risks = concentration_score(positions, lower_td, names)
+    risk_mult, pair_risks = concentration_score(positions, lower_td, names, upper_td)
     risk_mult = round(min(risk_mult * crisis_amplification, 3.0), 2)
     return risk_mult, pair_risks
 

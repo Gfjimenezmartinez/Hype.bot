@@ -34,10 +34,12 @@ def info(body, attempts=8):
     raise RuntimeError(f"info API rate-limited: {body.get('type')}")
 
 
-def _cached(key, ttl_s, fn):
+def _cached(key, ttl_s, fn, not_before=None):
+    """not_before (epoch s): also treat a cache written before this as stale."""
     os.makedirs(CACHE_DIR, exist_ok=True)
     path = os.path.join(CACHE_DIR, f"{key}.pkl")
-    if os.path.exists(path) and time.time() - os.path.getmtime(path) < ttl_s:
+    if (os.path.exists(path) and time.time() - os.path.getmtime(path) < ttl_s
+            and (not_before is None or os.path.getmtime(path) >= not_before)):
         try:
             with open(path, "rb") as f:
                 return pickle.load(f)
@@ -65,7 +67,12 @@ def candles(coin, interval="1h", bars=1000, ttl_s=55 * 60):
         df["t"] = pd.to_datetime(df["t"], unit="ms")
         df = df.set_index("t")[["o", "h", "l", "c", "v"]].astype(float)
         return df.iloc[:-1]
-    return _cached(f"candles_{coin.replace('@', 'spot')}_{interval}_{bars}", ttl_s, fetch)
+    # Refetch once a new bar has closed (2026-10-28): a TTL alone let a cache
+    # written at 12:58 serve bars through 11:00 until 13:53, so the VBO/squeeze
+    # box could miss the latest closed hour or two.
+    last_close_s = (int(time.time() * 1000) // step) * step / 1000
+    return _cached(f"candles_{coin.replace('@', 'spot')}_{interval}_{bars}", ttl_s, fetch,
+                   not_before=last_close_s)
 
 
 def perp_ctx(ttl_s=5 * 60):

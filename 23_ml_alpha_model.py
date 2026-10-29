@@ -241,7 +241,13 @@ def add_causal_ensemble_features(df, min_history=ENSEMBLE_MIN_HISTORY,
         # which is itself a lookahead leak even though no future data VALUES
         # are read. An absolute cadence makes every bar's value depend only on
         # data up to and including that bar, regardless of what comes after.
-        if (i - min_history) % refit_every == 0 and checkpoints_done < max_refits:
+        # The final bar always refits too (2026-10-28): it's the row
+        # 25_ml_forecast_signal predicts from live, and once max_refits ran out
+        # (bar min_history + 5*40 = 320 of a 364-day history) it was carrying
+        # ~7-week-old regime/bayes/adaptive values. Still causal -- window ends
+        # at bar i -- and training never sees this row (its target is NaN).
+        is_last = i == n - 1
+        if is_last or ((i - min_history) % refit_every == 0 and checkpoints_done < max_refits):
             checkpoints_done += 1
             window = df.iloc[:i + 1]   # growing window through bar i only -- no lookahead
 
@@ -284,7 +290,8 @@ def _rsi(price: pd.Series, period=14) -> pd.Series:
     gain  = delta.clip(lower=0).rolling(period).mean()
     loss  = (-delta.clip(upper=0)).rolling(period).mean()
     rs    = gain / loss.replace(0, np.nan)
-    return 100 - (100 / (1 + rs))
+    rsi   = 100 - (100 / (1 + rs))
+    return rsi.where(loss != 0, np.where(gain > 0, 100.0, 50.0))   # no down bars = 100, not NaN
 
 
 # ============================================================

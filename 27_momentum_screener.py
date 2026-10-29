@@ -129,7 +129,10 @@ def compute_rsi(close: pd.Series, period: int = RSI_WINDOW) -> pd.Series:
     avg_gain = gain.rolling(period).mean()
     avg_loss = loss.rolling(period).mean()
     rs = avg_gain / avg_loss.replace(0, np.nan)
-    return 100 - (100 / (1 + rs))
+    rsi = 100 - (100 / (1 + rs))
+    # No down bars in the window: RSI is 100 (50 if flat), not NaN -- the NaN
+    # used to fall back to a neutral 50 on exactly the most overbought coins.
+    return rsi.where(avg_loss != 0, np.where(avg_gain > 0, 100.0, 50.0))
 
 
 def compute_features(name: str, df: pd.DataFrame, ticker: dict) -> dict:
@@ -141,7 +144,11 @@ def compute_features(name: str, df: pd.DataFrame, ticker: dict) -> dict:
     # Shared with majors_breakout.py's two z-score signals via
     # factor_library.py (2026-09-11) -- same formula, was hand-written
     # separately in three places before.
-    _vz = factor_library.rolling_zscore_last(vol, VOL_WINDOW)
+    # vol.iloc[:-1] (2026-10-28): the last bar is still forming, so its volume
+    # is partial -- 76 min into a 4h bar it read ~1/3 of normal and almost every
+    # coin printed a negative VolZ. Judge the last CLOSED bar, same as
+    # majors_breakout's daily vol_z.
+    _vz = factor_library.rolling_zscore_last(vol.iloc[:-1], VOL_WINDOW)
     vol_z = _vz if _vz is not None else 0.0
 
     roc_fast = float(close.pct_change(3).iloc[-1])

@@ -60,8 +60,9 @@ except Exception:
 
 PLOT_STYLE = "seaborn-v0_8-darkgrid"
 
-COMMISSION  = 0.001
-SLIPPAGE    = 0.0005
+COMMISSION  = 0.00045   # Hyperliquid base taker (2026-10-28; was 0.001, ~2x real, which biased
+SLIPPAGE    = 0.0002    # the strategy selector against higher-turnover strategies). Slippage
+                        # matches the research studies' COST_PER_SIDE = 0.00045 + 0.0002.
 INITIAL_CAP = 100_000
 
 # The ML strategy calibrates on its OWN bars rather than the daily `df` every
@@ -561,6 +562,7 @@ def backtest(df, signals, initial_cap=INITIAL_CAP,
     equity   = np.zeros(n)
     trades   = []
     entry_price_rec = 0.0
+    entry_cost_rec = 0.0
 
     for i in range(n):
         port_val = cash + position * close[i]
@@ -577,7 +579,7 @@ def backtest(df, signals, initial_cap=INITIAL_CAP,
                 sell_price = close[i] * (1 - slippage * np.sign(position))
                 proceeds   = position * sell_price
                 cost       = abs(proceeds) * commission
-                pnl        = proceeds - cost - position * entry_price_rec
+                pnl        = proceeds - cost - position * entry_price_rec - entry_cost_rec   # both sides' fees
                 cash      += proceeds - cost
                 position   = 0.0
                 trades.append({"pnl": pnl})
@@ -590,12 +592,16 @@ def backtest(df, signals, initial_cap=INITIAL_CAP,
                 cash       -= shares * entry_price + cost
                 position    = shares
                 entry_price_rec = entry_price
+                entry_cost_rec  = cost
 
         equity[i] = cash + position * close[i]
 
     # Close final position
     if position != 0:
-        cash += position * close[-1] * (1 - slippage * np.sign(position))
+        proceeds = position * close[-1] * (1 - slippage * np.sign(position))
+        cost = abs(proceeds) * commission   # the forced final close pays fees too
+        trades.append({"pnl": proceeds - cost - position * entry_price_rec - entry_cost_rec})
+        cash += proceeds - cost
         position = 0
     equity[-1] = cash
 
@@ -614,7 +620,7 @@ def calc_metrics(equity, df, periods_per_year=365):
     returns  = np.diff(equity) / equity[:-1]
     returns  = returns[np.isfinite(returns)]
     total_r  = (equity[-1] / equity[0] - 1) * 100
-    ann_r    = ((equity[-1] / equity[0]) ** (periods_per_year / max(len(equity), 1)) - 1) * 100
+    ann_r    = ((equity[-1] / equity[0]) ** (periods_per_year / max(len(equity) - 1, 1)) - 1) * 100   # n-1 returns
     vol      = float(np.std(returns) * np.sqrt(periods_per_year) * 100) if len(returns) > 1 else 0
     sharpe   = float(np.mean(returns) / np.std(returns) * np.sqrt(periods_per_year)) if np.std(returns) > 0 else 0
 

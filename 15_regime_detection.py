@@ -94,8 +94,12 @@ def _fit_hmmlearn(features, n_states):
 def _fit_manual(features, n_states):
     """K-means + Viterbi-style classification when hmmlearn unavailable."""
     from sklearn.cluster import KMeans
+    from sklearn.preprocessing import StandardScaler
     km     = KMeans(n_clusters=n_states, random_state=42, n_init=10)
-    states = km.fit_predict(features)
+    # Standardized first (2026-10-28): raw ret_10 (~1e-3), vol_20 (~3e-2) and
+    # autocorr (~1e-1) let autocorrelation dominate the Euclidean distance, so
+    # clusters split on autocorr and the vol relabel below mislabeled Crisis.
+    states = km.fit_predict(StandardScaler().fit_transform(features))
     states = _relabel_by_volatility(states, features, n_states)
 
     transmat = np.zeros((n_states, n_states))

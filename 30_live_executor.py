@@ -125,7 +125,7 @@ import ma_cross_screener
 # own _r30._check_loss_streak_guard-style access to these three
 # functions keeps working unchanged -- they're still real attributes of
 # this module, just defined elsewhere now.
-from risk_guards import _check_cooldown_guard, _check_loss_streak_guard, _kelly_size_multiplier
+from risk_guards import _check_cooldown_guard, _check_loss_streak_guard, _kelly_size_multiplier, net_pnl
 
 # Portfolio allocator (2026-09-13) -- LIVE, sizes every new entry this file
 # places. Ran in shadow/observe-only mode first (against real momentum
@@ -1175,6 +1175,10 @@ MOMENTUM_MAX_STOP_PCT = 0.03   # 2026-09-30, real finding bucketing all 111 clos
                                  # DOES clear the cap with its stop completely untouched. Same
                                  # "decline the trade" philosophy as the spread-too-wide
                                  # (MAX_SPREAD_PCT) and chase-RSI vetoes already use.
+STOP_CAP_FLOAT_TOLERANCE = 1e-9   # 2026-10-28: a stop built AT the cap (p*(1-0.05)) reads back as
+                                   # 0.05000000000000004 > 0.05 for ~77% of prices, so the cap
+                                   # vetoed exactly the trades its own formula is designed to emit
+                                   # (INIT daily_breakout, "5.0% exceeds the 5.0% cap").
 MOMENTUM_BREAKOUT_MAX_STOP_PCT = 0.05   # 2026-10-01, real finding: the flat 3% cap above was
                                  # miscalibrated for daily_breakout/majors_breakout
                                  # specifically. Those two signal_types' OWN stop formula
@@ -1764,7 +1768,7 @@ def _apply_momentum_max_stop_veto(plans, max_stop_pct=MOMENTUM_MAX_STOP_PCT):
             continue
         cap = MOMENTUM_STOP_CAP_BY_SIGNAL_TYPE.get(sig_type, max_stop_pct)
         stop_pct = abs(entry - sl1) / entry
-        if stop_pct > cap:
+        if stop_pct > cap + STOP_CAP_FLOAT_TOLERANCE:
             print(f"  {pl['ticker']}: {sig_type or 'momentum'} {pl.get('direction')} vetoed -- implied stop "
                   f"{stop_pct:.1%} exceeds the {cap:.1%} cap (wide-stop momentum trades "
                   f"are this bot's single biggest loss driver so far -- see MOMENTUM_MAX_STOP_PCT).")
@@ -2820,6 +2824,27 @@ def _close_fills_for_this_trade(fills):
     return closes
 
 
+def _fees_for_this_trade(fills, closes):
+    """Total exchange fees (open + add + close fills) for the trade that
+    `closes` (from _close_fills_for_this_trade) ends -- every fill from the
+    row's entry up to its last close. 2026-10-28: realized_pnl is the
+    exchange's closedPnl, which is GROSS of fees, so the track record, win
+    rate, loss-streak guard and Kelly all overstated results (a trade that
+    lost money after fees still counted as a win). Stored separately in
+    fees_paid; risk_guards.net_pnl() is the net figure."""
+    if not closes:
+        return None
+    t_end = max(f["time"] for f in closes)
+    return sum(float(f.get("fee") or 0.0) for f in fills if f.get("time", 0) <= t_end)
+
+
+FEE_BACKFILL_ROWS_PER_CYCLE = 15   # closed rows from before fees_paid existed, filled in a few
+                                   # per cycle (one read-only fills call each) so the clean-epoch
+                                   # record becomes net of fees without a burst of API calls.
+_FEE_BACKFILL_TRIED = set()        # (timestamp, coin) already attempted this process -- an
+                                   # unmatchable row must not eat the budget every cycle.
+
+
 def reconcile_live_orders(broker):
     """
     live_orders_log.csv only records intent at entry time -- this fills in
@@ -2848,7 +2873,7 @@ def reconcile_live_orders(broker):
     if log_df.empty:
         return log_df, []
 
-    for col in ("exit_price", "realized_pnl", "exit_time", "mfe_pct", "mae_pct"):
+    for col in ("exit_price", "realized_pnl", "exit_time", "mfe_pct", "mae_pct", "fees_paid"):
         if col not in log_df.columns:
             log_df[col] = np.nan
     if "closed" not in log_df.columns:
@@ -2892,6 +2917,7 @@ def reconcile_live_orders(broker):
 
         log_df.loc[idx, "exit_price"]   = exit_px
         log_df.loc[idx, "realized_pnl"] = total_pnl
+        log_df.loc[idx, "fees_paid"]    = _fees_for_this_trade(fills, closes)
         log_df.loc[idx, "exit_time"]    = exit_time
         log_df.loc[idx, "closed"]       = True
 
@@ -2924,10 +2950,41 @@ def reconcile_live_orders(broker):
         except Exception:
             pass   # best-effort -- MFE/MAE unavailable must never block P&L reconciliation itself
 
-        newly_closed.append({"ticker": row["ticker"], "coin": coin, "pnl": total_pnl, "exit_px": exit_px})
+        fees = log_df.loc[idx, "fees_paid"]
+        newly_closed.append({"ticker": row["ticker"], "coin": coin, "exit_px": exit_px,
+                             "pnl": total_pnl - (float(fees) if pd.notna(fees) else 0.0)})   # net of fees
 
+    _backfill_fees(broker, log_df)
     _save_log(log_df)
     return log_df, newly_closed
+
+
+def _backfill_fees(broker, log_df):
+    """fees_paid for clean-epoch rows closed before that column existed --
+    FEE_BACKFILL_ROWS_PER_CYCLE per call, newest first. A row whose close
+    fills can't be found stays NaN (counted gross) and is retried next cycle."""
+    try:
+        ts = pd.to_datetime(log_df["timestamp"], format="mixed", errors="coerce")
+        todo = log_df[(log_df["mode"] == "LIVE") & log_df["closed"].fillna(False).astype(bool)
+                      & log_df["realized_pnl"].notna() & log_df["fees_paid"].isna()
+                      & (ts >= pd.Timestamp(CLEAN_DATA_START))]
+    except Exception:
+        return
+    todo = [i for i in todo.index[::-1] if (todo.at[i, "timestamp"], todo.at[i, "coin"]) not in _FEE_BACKFILL_TRIED]
+    for idx in todo[:FEE_BACKFILL_ROWS_PER_CYCLE]:
+        _FEE_BACKFILL_TRIED.add((log_df.at[idx, "timestamp"], log_df.at[idx, "coin"]))   # once per process
+        try:
+            row = log_df.loc[idx]
+            entry_ts_ms = int(pd.Timestamp(row["timestamp"], tz="UTC").timestamp() * 1000)
+            fills = broker.get_fills_since(row["coin"], entry_ts_ms)
+            closes = _close_fills_for_this_trade(fills)
+            # Only trust the match if it reproduces the logged P&L -- a fills
+            # window truncated by the API would otherwise pin a LATER trade's fees.
+            if not closes or abs(sum(float(f["closedPnl"]) for f in closes) - float(row["realized_pnl"])) > 0.01:
+                continue
+            log_df.loc[idx, "fees_paid"] = _fees_for_this_trade(fills, closes)
+        except Exception:
+            continue   # best-effort -- the gross figure is still there; retried next cycle
 
 
 def reconcile_pending_entries(broker, open_positions=None, resting_coins=None, live=True):
@@ -3255,7 +3312,12 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None, live=True)
             tp1_orig = float(row["tp1"])
             tp2_orig = float(row["tp2"])
             trigger_px = float(row["tranche2_trigger_px"])
-            avg_price = (entry_orig + trigger_px) / 2
+            # The exchange's own average entry (2026-10-28) -- (entry + trigger)/2
+            # assumed equal tranche sizes AND a fill exactly at the trigger; a
+            # stop-market add slips, so stops/TPs were anchored to a price the
+            # position never actually had. Midpoint kept only as a fallback.
+            exch_avg = open_positions[coin].get("entry_px")
+            avg_price = float(exch_avg) if exch_avg else (entry_orig + trigger_px) / 2
             final_stop = avg_price + (sl1_orig - entry_orig)
 
             # 2026-10-01, real finding: preserving the ORIGINAL absolute dollar-
@@ -3473,12 +3535,13 @@ def _finalize_forced_close(log_df, idx, broker, coin, reason=None):
         if not closes:
             return log_df   # not reported yet -- reconcile_live_orders() will catch it next cycle
         total_sz = sum(float(f["sz"]) for f in closes)
-        for col in ("exit_price", "realized_pnl", "exit_time"):
+        for col in ("exit_price", "realized_pnl", "exit_time", "fees_paid"):
             if col not in log_df.columns:
                 log_df[col] = np.nan
         log_df.loc[idx, "exit_price"] = (sum(float(f["px"]) * float(f["sz"]) for f in closes) / total_sz
                                           if total_sz else None)
         log_df.loc[idx, "realized_pnl"] = sum(float(f["closedPnl"]) for f in closes)
+        log_df.loc[idx, "fees_paid"] = _fees_for_this_trade(fills, closes)
         log_df.loc[idx, "exit_time"] = pd.Timestamp(max(f["time"] for f in closes), unit="ms").isoformat()
         log_df.loc[idx, "closed"] = True
     except Exception:
@@ -6804,7 +6867,7 @@ def compute_track_record_breakdown(log_df):
         return None
 
     def _stats(df):
-        pnl = df["realized_pnl"].astype(float)
+        pnl = net_pnl(df)   # net of fees where fees_paid is known (2026-10-28)
         wins = pnl > 0
         return {"n_trades": len(df), "n_wins": int(wins.sum()),
                 "win_rate": float(wins.mean()), "total_pnl": float(pnl.sum())}
@@ -7016,7 +7079,7 @@ def _apply_meanrevert_max_stop_veto(plans, max_stop_pct=MEANREVERT_MAX_STOP_PCT)
             kept.append(pl)   # fail-open -- never block a candidate on malformed/missing data
             continue
         stop_pct = abs(entry - sl1) / entry
-        if stop_pct > max_stop_pct:
+        if stop_pct > max_stop_pct + STOP_CAP_FLOAT_TOLERANCE:
             print(f"  {pl['ticker']}: meanrevert {pl.get('direction')} vetoed -- implied stop "
                   f"{stop_pct:.1%} exceeds the {max_stop_pct:.1%} cap (wide-stop meanrevert "
                   f"trades are this bot's second-biggest loss driver -- see MEANREVERT_MAX_STOP_PCT).")
@@ -7527,7 +7590,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         combined = breakdown["combined"]
         print(f"  Live track record (combined): {combined['win_rate']:.1%} win rate  "
               f"({combined['n_wins']}/{combined['n_trades']} closed trades)  "
-              f"total pnl=${combined['total_pnl']:+,.2f}")
+              f"total pnl=${combined['total_pnl']:+,.2f} (net of fees)")
         for label, stats in breakdown["by_origin"].items():
             print(f"    {label}: {stats['win_rate']:.1%} win rate  "
                   f"({stats['n_wins']}/{stats['n_trades']} closed trades)  "
@@ -7540,9 +7603,12 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         if clean_bd is None:
             print(f"  Clean record (since {CLEAN_DATA_START[:10]}): no closed trades yet.")
         else:
-            c = clean_bd["combined"]
-            print(f"  Clean record (since {CLEAN_DATA_START[:10]}, bot only): {c['win_rate']:.1%} win rate  "
-                  f"({c['n_wins']}/{c['n_trades']} closed trades)  total pnl=${c['total_pnl']:+,.2f}")
+            c = clean_bd["by_origin"].get("automated (this bot)")
+            if c is None:
+                print(f"  Clean record (since {CLEAN_DATA_START[:10]}, bot only): no closed bot trades yet.")
+            else:
+                print(f"  Clean record (since {CLEAN_DATA_START[:10]}, bot only): {c['win_rate']:.1%} win rate  "
+                      f"({c['n_wins']}/{c['n_trades']} closed trades)  total pnl=${c['total_pnl']:+,.2f}")
     except Exception as e:
         print(f"  Clean record unavailable ({e})")
 
