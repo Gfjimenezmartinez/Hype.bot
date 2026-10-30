@@ -30,6 +30,19 @@ def _after(df, ts, hours):
     return w.iloc[:hours]
 
 
+def _funding_paid(coin, entry_bar, exit_bar):
+    """Funding a $1 LONG paid while held (negative = received). Hourly
+    payments are stamped on the hour, so a position entered during bar
+    `entry_bar` and exited during `exit_bar` pays the ones in
+    (entry_bar, exit_bar] -- the stamp at the entry bar's open is before the
+    fill. A SHORT pays the negative of this."""
+    try:
+        f = data.funding_history(coin, hours=24 * 40)
+        return float(f[(f.index > entry_bar) & (f.index <= exit_bar)].sum())
+    except Exception:
+        return 0.0
+
+
 def grade_vol_breakout(sig, d):
     c = data.candles(sig["key"], "1h", 1000)
     w = _after(c, pd.Timestamp(sig["bar_time"]), d["entry_valid_h"] + d["hold_h"])
@@ -42,14 +55,19 @@ def grade_vol_breakout(sig, d):
             continue
         sign, entry = (1, max(hi, w.o.iloc[j])) if up else (-1, min(lo, w.o.iloc[j]))
         tp = d["tp_long"] if up else d["tp_short"]
+
+        def _ret(px, k):
+            fund = sign * _funding_paid(sig["key"], w.index[j], w.index[k])
+            return (sign * (px / entry - 1) - fund) * 100 - 2 * FILL * 100
+
         for k in range(j, min(j + 1 + d["hold_h"], len(w))):
             if (w.l.iloc[k] <= mid) if sign > 0 else (w.h.iloc[k] >= mid):
-                return sign * (mid / entry - 1) * 100 - 2 * FILL * 100, "SL"
+                return _ret(mid, k), "SL"
             if k > j and ((w.h.iloc[k] >= tp) if sign > 0 else (w.l.iloc[k] <= tp)):
-                return sign * (tp / entry - 1) * 100 - 2 * FILL * 100, "TP"
+                return _ret(tp, k), "TP"
         if len(w) < j + 1 + d["hold_h"]:
             return None, "open"
-        return sign * (w.c.iloc[j + d["hold_h"]] / entry - 1) * 100 - 2 * FILL * 100, "time"
+        return _ret(w.c.iloc[j + d["hold_h"]], j + d["hold_h"]), "time"
     return (None, "open") if len(w) < d["entry_valid_h"] else (0.0, "never_triggered")
 
 
@@ -64,31 +82,42 @@ def grade_pairs(sig, d):
     w = _pair_closes(sig)
     if w.empty:
         return None, "open"
+    a, b = sig["key"].split("/")
+    hour = pd.Timedelta(hours=1)
+
+    def _fund(sign_a, wt_b, k):
+        """Funding paid by sign_a x $1 of A and -sign_a x $wt_b of B, entered
+        at bar 0's close and exited at bar k's close."""
+        t0, t1 = w.index[0] + hour, w.index[k] + hour
+        return sign_a * (_funding_paid(a, t0, t1) - wt_b * _funding_paid(b, t0, t1))
+
     if d.get("signal_type") == "relative_move" or sig.get("signal_type") == "relative_move":
         hold = d["hold_h"]
         gap = (w.c_a - w.c_b) - (w.c_a.iloc[0] - w.c_b.iloc[0])
         sign = -np.sign(sig["entry"])
         widen = abs(d["sl"] - sig["entry"])
+        ret = lambda k: (sign * gap.iloc[k] - _fund(sign, 1.0, k)) / 2 * 100 - 4 * FILL * 100
         for k in range(min(hold, len(w))):
             if -sign * gap.iloc[k] >= widen:
-                return sign * gap.iloc[k] / 2 * 100 - 4 * FILL * 100, "SL"
+                return ret(k), "SL"
         if len(w) < hold:
             return None, "open"
-        return sign * gap.iloc[hold - 1] / 2 * 100 - 4 * FILL * 100, "time"
+        return ret(hold - 1), "time"
     beta = d["beta"]
     s = w.c_a - beta * w.c_b
     sign = 1 if sig["direction"] == "LONG_SPREAD" else -1
     entry, tp, sl = sig["entry"], d["tp"], sig["sl"]
     s0 = s.iloc[0]          # enter at the next bar's close
+    ret = lambda k: (sign * (s.iloc[k] - s0) - _fund(sign, beta, k)) / (1 + beta) * 100 - 4 * FILL * 100
     for k in range(min(PAIRS_MAX_HOLD_H, len(s))):
         v = s.iloc[k]
         if (v <= sl) if sign > 0 else (v >= sl):
-            return sign * (v - s0) / (1 + beta) * 100 - 4 * FILL * 100, "SL"
+            return ret(k), "SL"
         if (v >= tp) if sign > 0 else (v <= tp):
-            return sign * (v - s0) / (1 + beta) * 100 - 4 * FILL * 100, "TP"
+            return ret(k), "TP"
     if len(s) < PAIRS_MAX_HOLD_H:
         return None, "open"
-    return sign * (s.iloc[PAIRS_MAX_HOLD_H - 1] - s0) / (1 + beta) * 100 - 4 * FILL * 100, "time"
+    return ret(PAIRS_MAX_HOLD_H - 1), "time"
 
 
 def grade_funding_carry(sig, d, hold_h=168):   # matches 63's 1-week payback horizon
@@ -98,8 +127,8 @@ def grade_funding_carry(sig, d, hold_h=168):   # matches 63's 1-week payback hor
     spot = _after(data.candles(spot_id, "1h", 1000), ts, hold_h)
     if len(perp) < hold_h or len(spot) < hold_h:
         return None, "open"
-    f = data.funding_history(coin, hours=24 * 40)
-    funding = f[(f.index > ts) & (f.index <= perp.index[-1])].sum()
+    # held from the first bar's open to the last bar's close
+    funding = _funding_paid(coin, perp.index[0], perp.index[-1] + pd.Timedelta(hours=1))
     # long spot, short perp, $1 each: price legs net to the basis change
     price = (spot.c.iloc[-1] / spot.o.iloc[0] - 1) - (perp.c.iloc[-1] / perp.o.iloc[0] - 1)
     cost = 2 * (FILL + SPOT_FILL)
@@ -113,7 +142,8 @@ def grade_lst_arb(sig, d):
     if len(lst) < d["hold_h"] or len(hype) < d["hold_h"]:
         return None, "open"
     rel = (lst.c.iloc[-1] / lst.o.iloc[0] - 1) - (hype.c.iloc[-1] / hype.o.iloc[0] - 1)
-    return (rel - 2 * (FILL + SPOT_FILL)) / 2 * 100, "time"
+    funding = _funding_paid("HYPE", hype.index[0], hype.index[-1] + pd.Timedelta(hours=1))   # short leg receives it
+    return (rel + funding - 2 * (FILL + SPOT_FILL)) / 2 * 100, "time"
 
 
 def grade_short_squeeze(sig, d):
@@ -139,11 +169,7 @@ def grade_short_squeeze(sig, d):
                 return None, "open"
             end = j + d["hold_h"]
             ret, outcome = w.c.iloc[end] / entry - 1, "time"
-        try:
-            f = data.funding_history(sig["key"], hours=24 * 40)
-            ret -= float(f[(f.index >= w.index[j]) & (f.index <= w.index[end])].sum())
-        except Exception:
-            pass
+        ret -= _funding_paid(sig["key"], w.index[j], w.index[end])
         return ret * 100 - 2 * FILL * 100, outcome
     return (None, "open") if len(w) < d["entry_valid_h"] else (0.0, "never_triggered")
 

@@ -46,7 +46,9 @@ import alt_strategy_data as data
 
 SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-LIVE_ENABLED = {"vol_breakout": True, "pairs": True, "funding_carry": True, "lst_arb": True,
+# funding_carry / lst_arb off 2026-10-29 (user): they are the only strategies
+# that buy spot. Their signals still shadow-log via 67; flip back to re-enable.
+LIVE_ENABLED = {"vol_breakout": True, "pairs": True, "funding_carry": False, "lst_arb": False,
                 "short_squeeze": True}
 BREAKOUT_STRATEGIES = ("vol_breakout", "short_squeeze")   # resting stop entry(s) -> ARMED/FILLED lifecycle
 RISK_PCT = 0.005
@@ -91,10 +93,6 @@ def owned_coins(profile="main"):
 def _gross(p):
     legs = p["legs"][:1] if p["strategy"] == "vol_breakout" else p["legs"]   # only one OCO side can fill
     return sum(abs(leg["size"]) * leg["entry_px"] for leg in legs if leg.get("entry_px"))
-
-
-def _hours_since(ts):
-    return (time.time() - ts) / 3600
 
 
 # ── sizing ──────────────────────────────────────────────────────────────

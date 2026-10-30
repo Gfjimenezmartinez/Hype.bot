@@ -52,6 +52,7 @@ from datetime import datetime
 from importlib import import_module as _im
 
 import clock
+from risk_guards import net_pnl
 import warnings
 warnings.filterwarnings("ignore")
 
@@ -64,7 +65,6 @@ HORIZON_DAYS = _r17.HORIZON_DAYS
 try:
     _r28 = _im("28_pairs_trading")
     get_cached_live_pairs_signals = _r28.get_cached_live_pairs_signals
-    ENTRY_Z_PAIRS = _r28.ENTRY_Z
     EXIT_Z_PAIRS = _r28.EXIT_Z
     PAIRS_AVAILABLE = True
 except Exception:
@@ -486,7 +486,10 @@ def summarize_live_performance(live_log):
     # win_rate. Require a real realized_pnl value too.
     closed = live[live["closed"] & live["realized_pnl"].notna()].copy()
     if len(closed):
-        closed["realized_pnl"] = closed["realized_pnl"].astype(float)
+        # Net of fees where fees_paid is known (2026-10-28) -- same figure the
+        # executor's printed track record uses; this summary feeds the
+        # dashboard and this script's own report. The CSV itself stays gross.
+        closed["realized_pnl"] = net_pnl(closed)
     # TP_FAILED included: a real, SL-protected position with no profit target
     # attached is still an open position -- omitting it here would make it
     # invisible to this report even while it's live on Hyperliquid.

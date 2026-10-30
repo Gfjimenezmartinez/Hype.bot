@@ -129,7 +129,10 @@ def render():
             perps = broker.get_perps_equity()
             spot = broker.get_spot_usdc_balance()
             vaults = broker.get_vault_equity()
-            total = perps + spot + vaults
+            # The bot's own equity figure (spot + vaults, 2026-10-28): on this
+            # unified account spot USDC IS the perp collateral, so adding perps
+            # accountValue on top double-counted it (broker docstring: +$250).
+            total = broker.get_equity()
             positions = broker.get_open_positions()
             try:
                 open_orders = broker.get_open_orders()
@@ -142,17 +145,13 @@ def render():
 
         if total is not None:
             c1, c2, c3, c4 = st.columns(4)
-            c1.metric("Perps equity (margin)", f"${perps:,.2f}")
-            c2.metric("Spot USDC", f"${spot:,.2f}")
+            c1.metric("Perps account value", f"${perps:,.2f}")
+            c2.metric("Spot USDC (collateral)", f"${spot:,.2f}")
             c3.metric("Vault equity", f"${vaults:,.2f}")
-            c4.metric("Combined equity", f"${total:,.2f}")
-
-            if total > 0 and perps < total:
-                st.warning(
-                    f"Combined equity is ${total:,.2f}, but only ${perps:,.2f} is actually "
-                    "deposited as Perps margin. An order sized off the combined total may be "
-                    "rejected or under-collateralized — see `transfer_funds.py`."
-                )
+            c4.metric("Equity (bot sizes off this)", f"${total:,.2f}")
+            # The old "only $X deposited as Perps margin -- transfer funds" warning
+            # is gone: on a unified account perps accountValue reads ~$0 by design
+            # and spot USDC collateralizes perps directly, so it always fired.
 
     # ── Realized-performance series, computed once, feeds both the KPI strip
     # and the Performance section further down. ──

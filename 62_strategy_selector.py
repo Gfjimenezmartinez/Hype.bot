@@ -281,20 +281,6 @@ def best_strategy_for_ticker(ticker, df):
     return winners[0][0], significance
 
 
-def get_cached_strategy(ticker: str, df, ttl_hours: float = STRATEGY_CACHE_TTL_HOURS) -> str:
-    """Cached wrapper -- re-validated at most once per ttl_hours per
-    ticker. NOT called anywhere live yet; see module docstring. Returns
-    just the strategy name (unwraps the {"strategy", "windows_won_frac"}
-    dict main()'s own writes use -- see that function's own comment for
-    why the richer shape exists) for whichever caller eventually wants
-    the simple form."""
-    def _compute():
-        name, sig = best_strategy_for_ticker(ticker, df)
-        frac = sig.get("winner_windows_won_frac") if name != DEFAULT_STRATEGY else None
-        return {"strategy": name, "windows_won_frac": frac}
-    return get_or_refresh_cache(STRATEGY_CACHE_PATH, ttl_hours, _compute, key=ticker)["strategy"]
-
-
 def is_strategy_cached(ticker: str, ttl_hours: float = STRATEGY_CACHE_TTL_HOURS) -> bool:
     try:
         cache = load_json_cache(STRATEGY_CACHE_PATH)

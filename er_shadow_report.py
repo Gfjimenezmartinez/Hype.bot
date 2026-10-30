@@ -50,21 +50,61 @@ def _round_trips(address, start_ms):
             break
         t = batch[-1]["time"] + 1
     fills = sorted({f["tid"]: f for f in fills}.values(), key=lambda f: f["time"])
+    # historicalOrders only returns the latest 2000 orders (~7 days here,
+    # checked 10/29) and orderStatus answers unknownOid for older ones, so an
+    # opening fill past that window has no tif. Those trips are attributed by
+    # matching the bot's own entry log instead (_attribute_unknown).
     tif = {o["order"]["oid"]: o["order"].get("tif")
            for o in _post({"type": "historicalOrders", "user": address})}
     open_eps, done = {}, []
+
+    def _new(f):
+        return {"coin": f["coin"], "t0": f["time"], "manual": False, "tif_unknown": False,
+                "open_sz": 0.0, "net": 0.0}
+
     for f in fills:
         coin, start = f["coin"], float(f["startPosition"])
         signed = float(f["sz"]) * (1 if f["side"] == "B" else -1)
+        end = start + signed
         if coin not in open_eps or abs(start) < 1e-12:
-            open_eps[coin] = {"coin": coin, "t0": f["time"], "manual": False, "net": 0.0}
+            open_eps[coin] = _new(f)
         ep = open_eps[coin]
-        if "Open" in f["dir"] and tif.get(f["oid"]) == "FrontendMarket":
-            ep["manual"] = True
         ep["net"] += float(f["closedPnl"]) - float(f["fee"])
-        if abs(start + signed) < 1e-9:
+        if abs(end) > 1e-9 and abs(start) > 1e-12 and (end > 0) != (start > 0):
+            # One fill closed the position AND opened the other side
+            # ("Long > Short"): that's two trips, not one.
             done.append(open_eps.pop(coin))
-    return pd.DataFrame(done)
+            ep = open_eps[coin] = _new(f)
+        if "Open" in f["dir"] or ">" in f["dir"]:
+            ep["open_sz"] += abs(end) if ">" in f["dir"] else abs(signed)
+            if f["oid"] not in tif:
+                ep["tif_unknown"] = True
+            elif tif[f["oid"]] == "FrontendMarket":
+                ep["manual"] = True
+        if abs(end) < 1e-9:
+            done.append(open_eps.pop(coin))
+    return _attribute_unknown(pd.DataFrame(done))
+
+
+def _attribute_unknown(trips, size_tol=0.05, window_ms=600_000):
+    """For trips whose opening orders fell out of historicalOrders: bot-only
+    iff the bot logged an entry on that coin within 10 min whose size matches
+    the trip's total opened size within 5%. A manual add on top (the usual
+    pattern -- 3-17x the bot's size) breaks the match, so those trips and any
+    trip with no logged bot entry count as `manual` (excluded), never bot."""
+    if trips.empty or not trips["tif_unknown"].any():
+        return trips
+    try:
+        bot = pd.read_csv(os.path.join(SUITE_DIR, "live_orders_log.csv"), usecols=["timestamp", "coin", "size"])
+        bot = bot[bot["size"] > 0]
+        bot["ts_ms"] = pd.to_datetime(bot["timestamp"]).astype("int64") // 10**6
+    except Exception:
+        bot = pd.DataFrame(columns=["coin", "size", "ts_ms"])
+    for i, t in trips[trips["tif_unknown"] & ~trips["manual"]].iterrows():
+        m = bot[(bot["coin"] == t["coin"]) & ((bot["ts_ms"] - t["t0"]).abs() <= window_ms)]
+        if not ((m["size"] - t["open_sz"]).abs() <= size_tol * t["open_sz"]).any():
+            trips.at[i, "manual"] = True
+    return trips
 
 
 def main():

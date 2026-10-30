@@ -583,32 +583,6 @@ def get_best_ml_signal(symbol: str, ticker_df=None):
     return result
 
 
-def print_timeframe_sweep(symbols: dict):
-    """Standalone report: for every symbol, which bar interval is actually
-    viable on Hyperliquid's real history, and which one's held-out accuracy
-    is best. Run directly (see __main__ guard) since this is a diagnostic
-    tool, not part of the live get_ml_signal()/Script 17 path."""
-    print("\n" + "=" * 78)
-    print("TIMEFRAME SWEEP — 1h / 1d / 1w")
-    print("=" * 78)
-    rows = []
-    for name, symbol in symbols.items():
-        best, results = select_best_timeframe(symbol)
-        cell = {"Ticker": name, "Best": best or "none"}
-        for tf in TIMEFRAME_CANDIDATES:
-            r = results[tf]
-            if not r.get("available") or r.get("rows", 0) == 0:
-                cell[tf] = "no data"
-            elif r.get("reason") == "insufficient_rows":
-                cell[tf] = f"{r['feature_rows']}<{MIN_ROWS}rows"
-            elif r.get("reason") == "zero_test_coverage":
-                cell[tf] = f"{r['feature_rows']}rows/0%cov"
-            else:
-                cell[tf] = f"{r['test_acc']:.2f}@{r['coverage']*100:.0f}%cov"
-        rows.append(cell)
-    print(pd.DataFrame(rows).to_string(index=False))
-
-
 # ============================================================
 # Validation detail (main()/plotting only -- not part of the API
 # Script 17 uses, keeps get_ml_signal() cheap and single-purpose)

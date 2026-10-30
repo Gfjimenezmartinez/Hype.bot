@@ -141,17 +141,6 @@ def best_regime_method_for_ticker(ticker, df):
     return DEFAULT_METHOD, significance
 
 
-def get_cached_regime_method(ticker: str, df, ttl_hours: float = REGIME_METHOD_CACHE_TTL_HOURS) -> str:
-    """Cached wrapper -- re-validated at most once per ttl_hours per ticker.
-    NOT called anywhere live yet; exists so a future, EXPLICIT wiring step
-    (if/when a human decides to do it) doesn't have to also design the
-    caching layer under time pressure."""
-    def _compute():
-        method, _ = best_regime_method_for_ticker(ticker, df)
-        return method
-    return get_or_refresh_cache(REGIME_METHOD_CACHE_PATH, ttl_hours, _compute, key=ticker)
-
-
 def is_regime_method_cached(ticker: str, ttl_hours: float = REGIME_METHOD_CACHE_TTL_HOURS) -> bool:
     try:
         cache = load_json_cache(REGIME_METHOD_CACHE_PATH)

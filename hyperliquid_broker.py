@@ -112,9 +112,6 @@ _API_URLS = {
     "fade": MAINNET_API_URL,
     "restart": MAINNET_API_URL,
 }
-CONFIG_PATH = _CONFIG_PATHS["main"]   # kept for backward compatibility -- nothing outside this file reads it
-
-
 def _load_config(profile: str) -> dict:
     path = _CONFIG_PATHS[profile]
     if not os.path.exists(path):

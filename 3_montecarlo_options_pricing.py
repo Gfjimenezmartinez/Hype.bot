@@ -97,10 +97,6 @@ def heston_paths(S0, r, v0, kappa, theta, xi, rho, T, steps, n):
 def call_price(paths, K, r, T):
     return float(np.exp(-r*T) * np.maximum(paths[-1]-K, 0).mean())
 
-def put_price(paths, K, r, T):
-    return float(np.exp(-r*T) * np.maximum(K-paths[-1], 0).mean())
-
-
 def bs_greeks(S0, K, r, sigma, T):
     d1 = (np.log(S0/K) + (r + 0.5*sigma**2)*T) / (sigma*np.sqrt(T))
     d2 = d1 - sigma*np.sqrt(T)

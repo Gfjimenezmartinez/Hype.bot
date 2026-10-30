@@ -289,10 +289,18 @@ def test_gpd_var_levels_wider_on_genuinely_fat_tailed_data_than_normal():
 # ============================================================
 
 def test_barrier_hit_probability_symmetric_driftless_is_fifty_fifty():
-    # SL and TP equidistant from entry (in log-price terms) and mu=0 ->
-    # no reason to favor either barrier.
-    p = trade_planner.barrier_hit_probability(100.0, 90.0, 111.111, "LONG", sigma=0.02)
+    # SL and TP equidistant from entry in PRICE terms and mu=0 (a driftless
+    # price is a martingale) -> no reason to favor either barrier.
+    p = trade_planner.barrier_hit_probability(100.0, 90.0, 110.0, "LONG", sigma=0.02)
     assert p == pytest.approx(0.5, abs=1e-3)
+
+
+def test_barrier_hit_probability_driftless_equals_price_martingale_ratio():
+    # Optional stopping on a martingale price: P(TP first) = (entry-sl)/(tp-sl),
+    # for any sigma, both directions (2026-10-28 Ito-drift fix).
+    for sigma in (0.01, 0.05, 0.3):
+        assert trade_planner.barrier_hit_probability(100.0, 95.0, 110.0, "LONG", sigma=sigma) == pytest.approx(5 / 15)
+        assert trade_planner.barrier_hit_probability(100.0, 105.0, 90.0, "SHORT", sigma=sigma) == pytest.approx(5 / 15)
 
 
 def test_barrier_hit_probability_closer_tp_is_more_likely_long():
@@ -308,7 +316,7 @@ def test_barrier_hit_probability_closer_sl_is_less_likely_long():
 def test_barrier_hit_probability_short_direction_mirrors_long():
     # SHORT: sl above entry, tp below entry -- same symmetric-distance
     # setup as the driftless LONG case above should still give ~0.5.
-    p = trade_planner.barrier_hit_probability(100.0, 111.111, 90.0, "SHORT", sigma=0.02)
+    p = trade_planner.barrier_hit_probability(100.0, 110.0, 90.0, "SHORT", sigma=0.02)
     assert p == pytest.approx(0.5, abs=1e-3)
 
 
@@ -318,8 +326,8 @@ def test_barrier_hit_probability_short_closer_tp_is_more_likely():
 
 
 def test_barrier_hit_probability_is_pure_geometry_when_driftless_no_sigma_dependence():
-    # The whole point of the driftless (mu=0) limit: only the RATIO of
-    # log-distances matters, not sigma's absolute value.
+    # The whole point of the driftless (mu=0) limit: only the barrier
+    # geometry matters, not sigma's absolute value.
     p_low_vol  = trade_planner.barrier_hit_probability(100.0, 90.0, 105.0, "LONG", sigma=0.01)
     p_high_vol = trade_planner.barrier_hit_probability(100.0, 90.0, 105.0, "LONG", sigma=0.10)
     assert p_low_vol == pytest.approx(p_high_vol)

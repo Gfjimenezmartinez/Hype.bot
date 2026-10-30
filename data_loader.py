@@ -758,30 +758,11 @@ def fetch_intraday_full_history(symbol: str, interval: str = "1h", use_cache: bo
         return None
 
 
-def load_all_intraday(interval: str = "5m", symbols: dict = None,
-                      verbose: bool = True) -> dict:
-    """Fetch intraday data for all symbols."""
-    if symbols is None:
-        symbols = SYMBOLS
-    assets = {}
-    if verbose:
-        print(f"  Fetching intraday ({interval}) data ...")
-    for name, symbol in symbols.items():
-        df = fetch_intraday(symbol, interval)
-        if df is not None and len(df) >= 20:
-            assets[name] = df
-            if verbose:
-                print(f"    {name:<10} {len(df):>5} bars")
-    if verbose:
-        print(f"  Loaded {len(assets)} / {len(symbols)} intraday.\n")
-    return assets
-
-
 def fetch_intraday_parallel(symbols: dict, interval: str = "15m", limit: int = 200,
                              use_cache: bool = False, max_workers: int = 20,
                              verbose: bool = True) -> dict:
     """
-    Concurrent version of load_all_intraday for wide-universe scans (e.g.
+    Concurrent intraday fetch for wide-universe scans (e.g.
     a momentum screener pulling 100-300+ symbols at once). ccxt calls are
     blocking I/O, so a thread pool cuts wall-clock time roughly by
     max_workers vs fetching one symbol at a time.

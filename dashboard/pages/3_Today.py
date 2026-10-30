@@ -48,7 +48,7 @@ if st.button("Generate today's plan"):
     capital = None
     if broker is not None:
         try:
-            capital = broker.get_perps_equity()
+            capital = broker.get_equity()   # unified account: perps value reads ~$0 (2026-10-28)
         except Exception:
             capital = None
 

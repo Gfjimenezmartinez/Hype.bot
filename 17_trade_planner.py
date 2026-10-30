@@ -586,9 +586,10 @@ def barrier_hit_probability(entry, sl, tp, direction, sigma, mu=0.0):
     noisier estimator than its standard deviation at any data scale this
     system realistically has (daily/weekly bars, tens to low hundreds of
     observations) -- "mu is unknowable, sigma is knowable." With mu=0
-    this collapses to the textbook driftless limit, a/(a+b): a pure
-    risk:reward-geometry probability (how much closer is the target than
-    the stop, in log-price terms), with NO dependency on sigma at all.
+    (a driftless PRICE) this collapses to the optional-stopping result
+    (entry-sl)/(tp-sl): a pure risk:reward-geometry probability, with NO
+    dependency on sigma at all (log-space a/(a+b) until 2026-10-28, which
+    silently assumed a driftless LOG-price and overstated P(TP)).
     That's deliberate -- it means this function reads as an honest
     "is this a mathematically sane bet size" check on the SL/TP levels
     generate_plan() already built, not a second, circular directional
@@ -601,14 +602,20 @@ def barrier_hit_probability(entry, sl, tp, direction, sigma, mu=0.0):
     convention as this file's other fail-open helpers."""
     if entry <= 0 or sl <= 0 or tp <= 0 or sigma is None or sigma <= 0 or np.isnan(sigma):
         return 0.5
+    # mu is the PRICE drift (2026-10-28). A driftless price (a martingale) has
+    # log drift -sigma^2/2 (Ito), so log-price is NOT driftless -- the old
+    # a/(a+b) assumed it was and overstated P(TP) (0.35 vs the exact 0.333
+    # for -5%/+10%). With this term, mu=0 reduces exactly to the price-space
+    # ratio (entry-sl)/(tp-sl), still with no sigma dependence.
+    log_drift = mu - 0.5 * sigma ** 2
     if direction == "LONG":
         a = np.log(entry / sl)    # log-distance down to the stop
         b = np.log(tp / entry)    # log-distance up to the target
-        drift = mu
+        drift = log_drift
     elif direction == "SHORT":
         a = np.log(sl / entry)    # log-distance up to the stop
         b = np.log(entry / tp)    # log-distance down to the target
-        drift = -mu
+        drift = -log_drift
     else:
         return 0.5
     if a <= 0 or b <= 0:
@@ -755,21 +762,6 @@ def _butter_lowpass_causal(x, cutoff_period, order=TREND_FILTER_ORDER):
     zi = lfilter_zi(b, a) * x[0]
     y, _ = lfilter(b, a, x, zi=zi)
     return y
-
-
-def trend_filter_response(fast=10, slow=30, order=TREND_FILTER_ORDER, worN=512, fs=1.0):
-    """Bode-style diagnostic for the two trend filters: magnitude (dB),
-    phase, and group delay (bars) at each cutoff -- the fast/slow lag
-    tradeoff this filter makes is inspectable here rather than implicit
-    in an SMA window-length choice."""
-    out = {}
-    for label, period in [("fast", fast), ("slow", slow)]:
-        b, a = _butter_lowpass(period, order=order, fs=fs)
-        w, h = freqz(b, a, worN=worN, fs=fs)
-        _, gd = group_delay((b, a), w=worN, fs=fs)
-        out[label] = {"freq": w, "mag_db": 20 * np.log10(np.abs(h) + 1e-12),
-                      "phase": np.angle(h), "group_delay_bars": gd}
-    return out
 
 
 def detect_trend(close, fast=10, slow=30, min_strength=0.03):
@@ -1342,10 +1334,15 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     if CONTROL_FILTER_AVAILABLE:
         try:
             controller = ControlFilteredForecast()
-            recent_errors = returns.iloc[-30:].values - returns.iloc[-30:].mean()
+            # NOT out-of-sample forecast errors (2026-10-28 wiring audit): no
+            # graded per-ticker forecast history exists (predictions_log.csv was
+            # archived at the 10/9 reset), so e-mod's lambda = 1/(1+10*MAE) runs
+            # on de-meaned recent returns -- in practice a volatility damper
+            # (~0.76 at 4% daily vol). Swap in real errors once they exist.
+            recent_return_deviations = returns.iloc[-30:].values - returns.iloc[-30:].mean()
             control_result = controller.filter_forecast(
                 raw_forecast=fc_total, forecast_error_std=vol["daily_vol"],
-                recent_oos_errors=recent_errors)
+                recent_oos_errors=recent_return_deviations)
             control_weight = signal_modulator_weight("control_correct")
             layer_trace["control_weight"] = control_weight
             if control_result["should_trade"]:
@@ -1464,6 +1461,14 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     # entry/sl1/tp1 are final and before position sizing, so it can
     # actually influence that sizing below rather than being a purely
     # cosmetic number attached after the fact.
+    # TP1 is always the NEARER target (2026-10-28). tp2's cap above is a ONE-day
+    # return quantile (~1.3 daily vols) while tp1 is 1.5-3 vols out, so tp2
+    # landed inside tp1 on 99.4% of live meanrevert orders -- an inverted
+    # ladder, and "TP1 hit" logic (e.g. cancelling a resting tranche-2 add)
+    # fired on the wrong fill. Exit prices are unchanged, only their order.
+    if abs(tp2 - entry) < abs(tp1 - entry):
+        tp1, tp2 = tp2, tp1
+
     hit_probability = barrier_hit_probability(entry, sl1, tp1, direction, sigma=returns.std())
     if hit_probability < HIT_PROBABILITY_FLOOR:
         # Geometry alone says this is a bad bet (tp1 sits far more than
@@ -1509,7 +1514,7 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     # ── Risk:Reward ─────────────────────────────────────────
     risk   = abs(entry - sl1)
     reward = abs(tp1 - entry)
-    rr     = round(reward / risk, 2) if risk > 0.001 else 0.0
+    rr     = round(reward / risk, 2) if risk > 1e-9 * entry else 0.0   # relative, not a $0.001 floor -- was always 0 on cheap coins
 
     return {
         "ticker": ticker, "price": price, "direction": direction,

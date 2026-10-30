@@ -207,3 +207,54 @@ def test_backtest_trade_pnl_includes_both_sides_fees_and_final_close():
     notional = 10_000 * 0.95
     assert trades[0]["pnl"] == pytest.approx(-2 * 0.001 * notional, rel=1e-6)
     assert equity[-1] == pytest.approx(10_000 + trades[0]["pnl"])
+
+
+# ---- fourth pass: ma_cross gets its formula-matched stop cap ----
+def test_ma_cross_stop_inside_its_own_five_pct_formula_passes():
+    for stop in (0.035, 0.05):
+        pl = _plan_at_cap(0.3389, stop, "SHORT", signal_type="ma_cross")   # CRV-like
+        assert len(live_executor._apply_momentum_max_stop_veto([pl])) == 1, stop
+
+
+def test_plain_momentum_keeps_the_tighter_three_pct_cap():
+    pl = _plan_at_cap(0.3389, 0.035, "SHORT", signal_type="structure_fade")
+    assert live_executor._apply_momentum_max_stop_veto([pl]) == []
+
+
+# ---- fifth pass (10/29): shadow-report attribution + funding windows ----
+import er_shadow_report
+import alt_strategy_report
+
+
+def _hl_fill(t, oid, d, sz, start, side, pnl=0.0, fee=0.0):
+    return {"tid": t, "time": t, "oid": oid, "coin": "X", "dir": d, "sz": str(sz),
+            "startPosition": str(start), "side": side, "closedPnl": str(pnl), "fee": str(fee)}
+
+
+def test_round_trips_split_a_flip_and_attribute_old_orders(monkeypatch, tmp_path):
+    fills = [_hl_fill(1, 10, "Open Long", 5, 0, "B"),
+             _hl_fill(2, 11, "Long > Short", 8, 5, "A", pnl=1.0),   # closes 5 long, opens 3 short
+             _hl_fill(3, 12, "Close Short", 3, -3, "B", pnl=-0.5)]
+    hist = [{"order": {"oid": 11, "tif": "Gtc"}}, {"order": {"oid": 12, "tif": "Gtc"}}]   # oid 10 aged out
+
+    def post(body):
+        return fills if body["type"] == "userFillsByTime" else hist
+    monkeypatch.setattr(er_shadow_report, "_post", post)
+    monkeypatch.setattr(er_shadow_report, "SUITE_DIR", str(tmp_path))
+    pd.DataFrame({"timestamp": [pd.Timestamp(0, unit="ms").isoformat()], "coin": ["X"], "size": [5.0]}) \
+        .to_csv(tmp_path / "live_orders_log.csv", index=False)
+    t = er_shadow_report._round_trips("0x", 0)
+    assert len(t) == 2
+    assert list(t["net"]) == pytest.approx([1.0, -0.5])
+    assert list(t["open_sz"]) == pytest.approx([5.0, 3.0])
+    assert not t["manual"].iloc[0]          # unknown tif, but size matches the bot's logged entry
+
+    (tmp_path / "live_orders_log.csv").write_text("timestamp,coin,size\n")
+    assert er_shadow_report._round_trips("0x", 0)["manual"].iloc[0]   # no bot entry -> excluded, not bot
+
+
+def test_funding_window_excludes_the_stamp_before_entry(monkeypatch):
+    idx = pd.date_range("2026-10-01", periods=5, freq="h")
+    monkeypatch.setattr(alt_strategy_report.data, "funding_history",
+                        lambda coin, hours: pd.Series([1.0, 2.0, 4.0, 8.0, 16.0], index=idx))
+    assert alt_strategy_report._funding_paid("X", idx[0], idx[2]) == 6.0

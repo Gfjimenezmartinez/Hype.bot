@@ -68,9 +68,6 @@ except Exception:
 
 PLOT_STYLE = "seaborn-v0_8-darkgrid"
 CAPITAL    = 100_000
-RF_DAILY   = 0.05 / 365   # crypto trades 24/7
-
-
 # ============================================================
 # Portfolio State-Space (Ch 1-2)
 # ============================================================
@@ -659,69 +656,6 @@ def plant_gain_margin(A, B, K, k_range=(0.0, 20.0), n=4000):
 # THEORETICAL CEILING on robustness for this plant, before ever
 # synthesizing a controller to try to reach it.
 # ============================================================
-def coprime_factor_robustness_margin(A, B, C, D=None):
-    """
-    gamma_min for robust stabilization against normalized left-coprime-
-    factor uncertainty (Zhou/Doyle/Glover Ch 18.1 "Robust Stabilization
-    of Coprime Factors"), via the discrete-time bounded-real Riccati
-    equations (Ch 21.2-21.3 -- this plant is discrete-time, so the
-    book's own continuous-time Ch 18 formulas don't apply directly; this
-    is their discrete analog).
-
-    This is a DIAGNOSTIC, not a controller: it answers "what's the best
-    ANY controller could do here," so LQR/RSLQR/H-inf's own verified
-    margins (compute_gain_phase_margins, plant_gain_margin) can be
-    checked against a real ceiling instead of floating with nothing to
-    compare to. It does NOT replace RSLQR -- the actual McFarlane-Glover
-    synthesis produces a DYNAMIC controller (its own observer state,
-    evolving call to call), not a static gain like every controller this
-    module currently builds. Deliberately stopping here rather than
-    guessing my way through that synthesis from memory and risking a
-    subtly wrong controller sizing real leverage -- see conversation
-    notes on 2026-07-18 for the scoping decision. Next step if this
-    margin shows real headroom over what RSLQR/H-inf already achieve:
-    implement the actual observer-based K(z), which needs
-    PositionController to carry persistent state across calls (it
-    currently doesn't -- get_optimal_position() computes fresh each time).
-
-    Returns {"gamma_min": float, "epsilon_max": float, "X_posdef": bool,
-    "Z_posdef": bool} -- epsilon_max = 1/gamma_min is the maximum
-    normalized-coprime-factor perturbation size this plant can tolerate
-    under SOME controller; below ~0.25-0.3 generally signals a plant
-    that's fundamentally hard to robustly control regardless of design
-    (Ch 18.3's own rule of thumb).
-    """
-    n = A.shape[0]
-    p = C.shape[0]
-    m = B.shape[1]
-    if D is None:
-        D = np.zeros((p, m))
-
-    R = np.eye(m) + D.T @ D     # I + D'D
-    Rt = np.eye(p) + D @ D.T    # I + DD'
-
-    # Control Riccati (X): same discrete ARE machinery solve_lqr already
-    # uses, with state-cost Q = C'C (drive down what's OBSERVED) and
-    # control-cost R = I + D'D (unit control cost, D-corrected).
-    X = linalg.solve_discrete_are(A, B, C.T @ C, R)
-    # Filter/dual Riccati (Z): the SAME equation on the dual system
-    # (A', C', B', D') -- state-cost B*B' (drive down what's DISTURBED),
-    # control-cost Rt = I + DD'.
-    Z = linalg.solve_discrete_are(A.T, C.T, B @ B.T, Rt)
-
-    X_eigs = np.linalg.eigvalsh((X + X.T) / 2)
-    Z_eigs = np.linalg.eigvalsh((Z + Z.T) / 2)
-    X_posdef = bool(np.all(X_eigs > -1e-8))
-    Z_posdef = bool(np.all(Z_eigs > -1e-8))
-
-    rho_XZ = float(max(np.linalg.eigvals(X @ Z).real))
-    gamma_min = float(np.sqrt(1 + max(rho_XZ, 0.0)))
-    epsilon_max = 1.0 / gamma_min
-
-    return {"gamma_min": gamma_min, "epsilon_max": epsilon_max,
-            "X_posdef": X_posdef, "Z_posdef": Z_posdef}
-
-
 def verify_closed_loop_stability(A, B, K):
     """
     Verify closed-loop system x(k+1) = (A - B*K)*x(k) is stable.

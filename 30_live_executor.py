@@ -661,7 +661,10 @@ NEWS_LIVE_ENABLED = True   # was False -- flipped 2026-09-14 on EXPLICIT user in
                             # out live), but the SIGNAL ITSELF is genuinely unvalidated.
                             # Flip back to False if real cycles show it behaving badly.
 
-ENABLE_TRANCHE_AVERAGING = True   # bounded 2-tranche scale-in: splits a trade's
+# Tranche averaging is switched PER PROFILE: RISK_PROFILES[...]["enable_tranche_
+# averaging"]. (A module-level ENABLE_TRANCHE_AVERAGING = True used to sit here
+# that nothing read -- flipping it did nothing; removed 2026-10-28.) What it does:
+                            # bounded 2-tranche scale-in: splits a trade's
                             # already-computed risk-budgeted size into two equal
                             # entries -- the original planned entry, and one
                             # contingent "add" at a worse price if it fires before
@@ -670,8 +673,8 @@ ENABLE_TRANCHE_AVERAGING = True   # bounded 2-tranche scale-in: splits a trade's
                             # normal single-entry trade risks today (see
                             # reconcile_tranches()'s final-stop math) -- averaging in
                             # changes the entry price distribution, never the total
-                            # dollar risk. Flip to False to revert to today's exact
-                            # single-bracket behavior with no other code changes.
+                            # dollar risk. Set a profile's flag False for plain
+                            # single-bracket behavior.
 TRANCHE_ADD_FRACTION = 0.5   # tranche 2 triggers this fraction of the way from the
                             # original entry to the original SL1 (0.5 = halfway) --
                             # meaningfully adverse but with room left before the
@@ -1732,7 +1735,12 @@ def _filter_by_signal_persistence(plans, open_positions):
 
 
 MOMENTUM_STOP_CAP_BY_SIGNAL_TYPE = {"daily_breakout": MOMENTUM_BREAKOUT_MAX_STOP_PCT,
-                                    "major_breakout": MOMENTUM_BREAKOUT_MAX_STOP_PCT}
+                                    "major_breakout": MOMENTUM_BREAKOUT_MAX_STOP_PCT,
+                                    # 2026-10-28: ma_cross's own stop formula is clip(1.5*vol,
+                                    # 1%, 5%) -- under the generic 3% cap every alt with >2%
+                                    # daily vol was vetoed (798 of 1,145 signals in one log,
+                                    # CRV included). Formula-matched cap, same as the two above.
+                                    "ma_cross": MOMENTUM_BREAKOUT_MAX_STOP_PCT}
                                     # see MOMENTUM_BREAKOUT_MAX_STOP_PCT's own comment for why
                                     # these two signal_types use a wider, formula-matched cap
                                     # instead of the generic MOMENTUM_MAX_STOP_PCT every other

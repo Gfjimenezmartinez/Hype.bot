@@ -139,7 +139,7 @@ def render():
     utilization_pct = None
     if broker is not None:
         try:
-            equity = broker.get_perps_equity()
+            equity = broker.get_equity()   # unified account: perps value reads ~$0 (2026-10-28)
             open_positions = broker.get_open_positions()
             open_position_count = len(open_positions)
             existing_margin_used = sum(p.get("margin_used", 0.0) for p in open_positions.values())
