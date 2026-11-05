@@ -54,7 +54,7 @@ import news_feed
 #   date: "YYYY-MM-DD" (event start; multi-day meetings use the first day)
 #   end_date: "YYYY-MM-DD" or None (single-day events)
 #   label: human-readable, shows up in log lines
-#   kind: "fomc" | "crypto_policy" | "token_unlock" | "econ_data" | "central_bank"
+#   kind: "fomc" | "crypto_policy" | "token_unlock" | "econ_data" | "central_bank" | "election"
 #   scope: "ALL" or a list of tickers this specifically concerns
 #   window_days_before: how many days ahead of `date` the dampener starts
 # ============================================================
@@ -111,6 +111,13 @@ EVENT_CALENDAR = [
      # ONLY meaningful on `date` itself -- see _event_time_utc()'s own
      # comment for why this doesn't affect the lead-in days.
      "event_time_et": "14:15"},
+
+    # U.S. midterm election day is Nov 3 local time; keep the market-wide
+    # uncertainty window through Nov 4 UTC for overnight vote counting.
+    # Non-directional: uses the standard event dampener, not a long/short bias.
+    {"date": "2026-11-03", "end_date": "2026-11-04",
+     "label": "U.S. midterm election (results/uncertainty)",
+     "kind": "election", "scope": "ALL", "window_days_before": 0},
 
     # --- Token unlocks (ticker-specific, supply-side pressure, bearish bias) ---
     {"date": "2026-09-06", "end_date": None, "label": "HYPE ~$589M token unlock cliff (HyperLabs)",

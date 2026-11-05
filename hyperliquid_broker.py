@@ -645,13 +645,46 @@ class HyperliquidBroker:
         ccxt-derived name raises KeyError even though the asset exists.
         Exact match first (cheap, the common case), case-insensitive
         fallback second."""
+        native = self._lookup_native_coin(coin)
+        if native is None and self._refresh_perp_meta():
+            native = self._lookup_native_coin(coin)
+        if native is None:
+            raise KeyError(f"'{coin}' not found in Hyperliquid's asset map (checked case-insensitively too)")
+        return native
+
+    def _lookup_native_coin(self, coin: str):
         if coin in self.info.coin_to_asset:
             return coin
         lowered = coin.lower()
         for native in self.info.coin_to_asset:
             if native.lower() == lowered:
                 return native
-        raise KeyError(f"'{coin}' not found in Hyperliquid's asset map (checked case-insensitively too)")
+        return None
+
+    PERP_META_REFRESH_MIN_SECONDS = 60
+    _last_perp_meta_refresh = 0.0
+
+    def _refresh_perp_meta(self) -> bool:
+        """Re-read the perp universe into both Info objects (2026-10-30). The
+        SDK loads coin_to_asset/szDecimals once, at construction, so in a
+        --loop run every coin listed after startup raised KeyError here --
+        Scout could see a new listing (its ccxt market list reloads) but not
+        size or place it, and a manual position on one couldn't be protected.
+        Throttled so a genuinely unknown name doesn't fetch meta every call.
+        Returns True if a refresh ran."""
+        now = time.time()
+        if now - self._last_perp_meta_refresh < self.PERP_META_REFRESH_MIN_SECONDS:
+            return False
+        self._last_perp_meta_refresh = now
+        try:
+            meta = _with_retry(lambda: self.info.meta())
+        except Exception:
+            return False
+        infos = [self.info] + ([self._exchange.info] if self._exchange is not None else [])
+        for inf in infos:
+            inf.set_perp_meta(meta, 0)
+        self._max_leverage_cache = None
+        return True
 
     # ── Rounding (Hyperliquid requires exact tick/lot sizes) ──
     def _sz_decimals(self, coin: str) -> int:
@@ -672,10 +705,11 @@ class HyperliquidBroker:
         same fail-loud contract as _sz_decimals -- a caller sizing a REAL
         leveraged order must never silently fall back to a wrong number
         here."""
+        native = self.resolve_native_coin(coin)   # first: a miss here refreshes meta and resets the cache
         if self._max_leverage_cache is None:
             meta = _with_retry(lambda: self.info.meta())
             self._max_leverage_cache = {u["name"]: float(u["maxLeverage"]) for u in meta["universe"]}
-        return self._max_leverage_cache[self.resolve_native_coin(coin)]
+        return self._max_leverage_cache[native]
 
     def round_size(self, coin: str, sz: float) -> float:
         """Floor to the coin's lot size — never round up past the risk

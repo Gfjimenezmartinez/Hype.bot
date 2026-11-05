@@ -258,3 +258,15 @@ def test_funding_window_excludes_the_stamp_before_entry(monkeypatch):
     monkeypatch.setattr(alt_strategy_report.data, "funding_history",
                         lambda coin, hours: pd.Series([1.0, 2.0, 4.0, 8.0, 16.0], index=idx))
     assert alt_strategy_report._funding_paid("X", idx[0], idx[2]) == 6.0
+
+
+def test_kelly_drawdown_kill_switch_matches_the_drawdown_law():
+    # quarter-Kelly, 5%: (1-D)^7 = 0.05 -> D = 1 - 0.05^(1/7)
+    d = live_executor.kelly_drawdown_limit(0.25, 0.05)
+    assert abs(d - 0.3480) < 1e-3
+    assert abs((1 - d) ** (2 / 0.25 - 1) - 0.05) < 1e-12
+    # half-Kelly tolerates a deeper drawdown; full Kelly: P(DD >= D) = 1 - D
+    assert live_executor.kelly_drawdown_limit(0.5, 0.05) > d
+    assert abs(live_executor.kelly_drawdown_limit(1.0, 0.05) - 0.95) < 1e-12
+    assert live_executor.OVERALL_DRAWDOWN_KILL_SWITCH_PCT == live_executor.kelly_drawdown_limit(
+        live_executor.KELLY_FRACTION, live_executor.KILL_SWITCH_CONFIDENCE)

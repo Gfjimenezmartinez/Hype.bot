@@ -1,5 +1,5 @@
 """
-Live execution for the alternative strategies (63-66), 2026-10-20.
+Live execution for the alternative strategies (63-66, 68, 69), 2026-10-20.
 
 Signals come from 67_alt_strategy_router.run_shadow_cycle(); this module
 turns the fresh ones into real "packages" -- one logical trade that may
@@ -40,16 +40,23 @@ import os
 import time
 import uuid
 
+import importlib
+
 import numpy as np
 
 import alt_strategy_data as data
 
+peer_pairs = importlib.import_module("69_peer_pairs")
+
 SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 
 # funding_carry / lst_arb off 2026-10-29 (user): they are the only strategies
-# that buy spot. Their signals still shadow-log via 67; flip back to re-enable.
-LIVE_ENABLED = {"vol_breakout": True, "pairs": True, "funding_carry": False, "lst_arb": False,
-                "short_squeeze": True}
+# that buy spot. pairs (64) replaced by peer_pairs (69) the same day: 64's
+# shadow grade was 13 kalman_spread signals, 0 wins, -2.11% each, vs the peer
+# design's -0.40%/trade in its study. vol_breakout off too (user, 10/29):
+# shadow grade 34 signals, 15% win, -1.12% each. Off signals still shadow-log via 67.
+LIVE_ENABLED = {"vol_breakout": False, "pairs": False, "funding_carry": False, "lst_arb": False,
+                "short_squeeze": True, "peer_pairs": True}
 BREAKOUT_STRATEGIES = ("vol_breakout", "short_squeeze")   # resting stop entry(s) -> ARMED/FILLED lifecycle
 RISK_PCT = 0.005
 PACKAGE_MAX_GROSS_PCT = 0.50
@@ -58,7 +65,7 @@ MAX_PACKAGES = 4
 MIN_LEG_NOTIONAL = 11.0          # Hyperliquid rejects orders under $10
 LEVERAGE = 3
 LEG_FILL_MIN_FRAC = 0.95
-CATASTROPHIC_STOP_PCT = {"pairs": 0.08, "funding_carry": 0.20, "lst_arb": 0.20}
+CATASTROPHIC_STOP_PCT = {"pairs": 0.08, "peer_pairs": 0.08, "funding_carry": 0.20, "lst_arb": 0.20}
 PAIRS_MAX_HOLD_H = 168
 CARRY_EXIT_APY, CARRY_MAX_HOLD_H = 0.05, 14 * 24
 ACTIVE = ("OPEN", "ARMED", "FILLED", "BROKEN")
@@ -137,6 +144,16 @@ def plan_package(sig, equity, spot_usdc, mids):
             nb = na * beta
         legs = [{"market": a["market"], "kind": "perp", "is_buy": a["side"] == "BUY", "notional": na},
                 {"market": b["market"], "kind": "perp", "is_buy": b["side"] == "BUY", "notional": nb}]
+    elif s == "peer_pairs":
+        # P&L per $1 of A (with $beta of B) = the spread move, so risk / stop_dist
+        # is A's notional -- same scheme as pairs/kalman_spread.
+        a, b = sig["legs"]
+        beta = sig["beta"]
+        if not sig.get("stop_dist") or sig["stop_dist"] <= 0:
+            return None, "no stop distance"
+        na = min(risk / sig["stop_dist"], cap / (1 + beta))
+        legs = [{"market": a["market"], "kind": "perp", "is_buy": a["side"] == "BUY", "notional": na},
+                {"market": b["market"], "kind": "perp", "is_buy": b["side"] == "BUY", "notional": na * beta}]
     elif s in ("funding_carry", "lst_arb"):
         if s == "lst_arb" and not sig.get("tradeable"):
             return None, f"spot book too thin (${sig.get('spot_day_vlm', 0):,.0f}/day)"
@@ -337,6 +354,15 @@ def _exit_reason(p, mids, now):
         if (spread <= prm["sl"]) if long_ else (spread >= prm["sl"]):
             return "spread hit its stop"
         return "max hold" if age >= PAIRS_MAX_HOLD_H else None
+    if s == "peer_pairs":
+        if age >= prm.get("hold_h", peer_pairs.HOLD_H):
+            return f"{prm.get('hold_h', peer_pairs.HOLD_H)}h time stop"
+        a, b = p["key"].split("/")
+        try:
+            z_now = peer_pairs.live_z(a, b)
+        except Exception:
+            return None            # data hiccup: hold; the 8% exchange stops are the backstop
+        return None if np.isnan(z_now) else peer_pairs.exit_reason(p.get("signal_type"), prm["z"], z_now)
     if s == "funding_carry":
         if age >= CARRY_MAX_HOLD_H:
             return "max hold (14d)"

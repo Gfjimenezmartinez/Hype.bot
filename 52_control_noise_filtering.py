@@ -43,8 +43,7 @@ just this comment.
 """
 
 import numpy as np
-import pandas as pd
-from typing import Tuple, Dict, List, Optional
+from typing import Tuple, Dict
 import warnings
 warnings.filterwarnings("ignore")
 

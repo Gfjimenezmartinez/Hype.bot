@@ -17,6 +17,7 @@ set instead.
 import os
 import sys
 import time
+import random
 import math
 import json
 import hashlib
@@ -246,15 +247,26 @@ def _fetch_with_retry(fn, *args, max_retries=4, base_delay=3.0, **kwargs):
     load_all_assets() in the meantime silently runs one ticker short --
     observed happening in practice during a full run.py pass across ~37
     scripts' worth of sequential fetches."""
-    last_exc = None
-    for attempt in range(1, max_retries + 1):
+    rate_limited_retries = 0
+    attempt = 0
+    while True:
+        attempt += 1
         try:
             return fn(*args, **kwargs)
-        except ccxt.NetworkError as e:
-            last_exc = e
-            if attempt < max_retries:
-                time.sleep(base_delay * attempt)
-    raise last_exc
+        except (ccxt.RateLimitExceeded, ccxt.DDoSProtection):
+            # 429s get their own longer, JITTERED schedule (2026-10-29, live:
+            # 20-22 of 81 day-screener fetches lost every cycle -- all 20
+            # momentum workers hit the 429 together and the fixed 3/6/9s
+            # backoff retried them together too, re-tripping the same limit).
+            rate_limited_retries += 1
+            if rate_limited_retries > 6:
+                raise
+            time.sleep(min(30.0, base_delay * 2 ** (rate_limited_retries - 1)) * random.uniform(0.5, 1.5))
+            attempt -= 1   # rate-limit waits don't use up the ordinary retry budget
+        except ccxt.NetworkError:
+            if attempt >= max_retries:
+                raise
+            time.sleep(base_delay * attempt)
 
 
 # ============================================================

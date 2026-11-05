@@ -545,7 +545,6 @@ def plot_validation(ticker, dates, actual, fc_dict, metrics, min_train=MIN_TRAIN
               "EWMA": "darkorange", "AR1": "forestgreen", "Ensemble": "crimson",
               "Kalman": "purple"}
     d = dates[min_train:]
-    a = actual[min_train:]
 
     # [0,0] Rolling 20d RMSE per model — is any model consistently better?
     ax0 = fig.add_subplot(gs[0, 0])

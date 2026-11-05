@@ -106,7 +106,7 @@ def grade_pairs(sig, d):
     beta = d["beta"]
     s = w.c_a - beta * w.c_b
     sign = 1 if sig["direction"] == "LONG_SPREAD" else -1
-    entry, tp, sl = sig["entry"], d["tp"], sig["sl"]
+    tp, sl = d["tp"], sig["sl"]
     s0 = s.iloc[0]          # enter at the next bar's close
     ret = lambda k: (sign * (s.iloc[k] - s0) - _fund(sign, beta, k)) / (1 + beta) * 100 - 4 * FILL * 100
     for k in range(min(PAIRS_MAX_HOLD_H, len(s))):
@@ -174,9 +174,25 @@ def grade_short_squeeze(sig, d):
     return (None, "open") if len(w) < d["entry_valid_h"] else (0.0, "never_triggered")
 
 
+def grade_peer_pairs(sig, d):
+    """69's own exits (z back through 0 / beyond 4 / 72h) on the same z
+    series the scanner used, beta fixed at entry, net of 4 fills + funding."""
+    peer = importlib.import_module("69_peer_pairs")
+    a, b = sig["key"].split("/")
+    zs = peer.zscores(data.candles(a, "1h", 1000).c, data.candles(b, "1h", 1000).c)
+    sign, beta = (1 if sig["direction"] == "LONG_SPREAD" else -1), d["beta"]
+    gross, outcome, held = peer.replay(zs, sig["bar_time"], sign, beta)
+    if gross is None:
+        return None, outcome
+    t0 = pd.Timestamp(sig["bar_time"]) + pd.Timedelta(hours=1)    # entered at that bar's close
+    t1 = t0 + pd.Timedelta(hours=held)
+    fund = sign * (_funding_paid(a, t0, t1) - beta * _funding_paid(b, t0, t1)) / (1 + beta)
+    return (gross - fund) * 100 - 4 * FILL * 100, outcome
+
+
 GRADERS = {"vol_breakout": grade_vol_breakout, "pairs": grade_pairs,
            "funding_carry": grade_funding_carry, "lst_arb": grade_lst_arb,
-           "short_squeeze": grade_short_squeeze}
+           "short_squeeze": grade_short_squeeze, "peer_pairs": grade_peer_pairs}
 
 
 def grade(log):

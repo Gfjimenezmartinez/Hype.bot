@@ -10,7 +10,6 @@ crashes vs normal times, then adjusts position sizes.
 
 Methods:
   • Empirical copula from rank-transformed returns
-  • Gaussian copula (baseline)
   • Student-t copula (captures tail dependence)
   • Kendall tau & Spearman rho (rank correlations)
   • Tail dependence coefficient estimation
@@ -20,10 +19,9 @@ Methods:
 """
 
 import numpy as np
-import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
-from scipy import stats, optimize
+from scipy import stats
 import warnings
 warnings.filterwarnings("ignore")
 
@@ -57,7 +55,6 @@ def empirical_tail_dependence(u, v, q=0.10):
     Lower tail dependence: P(V <= q | U <= q)
     Upper tail dependence: P(V >= 1-q | U >= 1-q)
     """
-    n = len(u)
     lower_mask = (u <= q) & (v <= q)
     upper_mask = (u >= 1 - q) & (v >= 1 - q)
     denom_lo = max((u <= q).sum(), 1)
@@ -81,19 +78,6 @@ def tail_dependence_matrix(returns_matrix, names, q=TAIL_THRESHOLD):
             lower_td[i, j], upper_td[i, j] = empirical_tail_dependence(
                 U[:, i], U[:, j], q)
     return lower_td, upper_td, U
-
-
-# ============================================================
-# Gaussian Copula
-# ============================================================
-def fit_gaussian_copula(U):
-    """Fit Gaussian copula via MLE on rank-transformed data."""
-    N = U.shape[1]
-    Z = stats.norm.ppf(np.clip(U, 1e-6, 1 - 1e-6))
-    corr = np.corrcoef(Z.T)
-    corr = np.clip(corr, -0.999, 0.999)
-    np.fill_diagonal(corr, 1.0)
-    return corr
 
 
 # ============================================================
@@ -183,7 +167,6 @@ def concentration_score(positions, lower_td, names, upper_td=None):
 
     total_tail_overlap = 0.0
     pair_risks = {}
-    n_pairs = 0
     for i, (t1, d1, w1) in enumerate(active):
         for j, (t2, d2, w2) in enumerate(active):
             if i >= j:
@@ -191,7 +174,6 @@ def concentration_score(positions, lower_td, names, upper_td=None):
             ii, jj = idx_map[t1], idx_map[t2]
             both_short = d1 == d2 == "SHORT"
             td = upper_td[ii, jj] if (both_short and upper_td is not None) else lower_td[ii, jj]
-            n_pairs += 1
 
             # Weights as fractions of total allocation
             wf1 = abs(w1) / total_w
@@ -356,13 +338,9 @@ def main():
     print(f"  Computing empirical tail dependence (q={TAIL_THRESHOLD:.0%}) ...")
     lower_td, upper_td, U = tail_dependence_matrix(mat, names)
 
-    # Gaussian copula
-    print(f"  Fitting Gaussian copula ...")
-    gauss_corr = fit_gaussian_copula(U)
-
     # t-copula
     print(f"  Fitting Student-t copula (this may take a moment) ...")
-    t_corr, t_nu, t_lambda = fit_t_copula(U)
+    _, t_nu, t_lambda = fit_t_copula(U)
     print(f"  t-copula: nu={t_nu} (lower nu = heavier tails)")
 
     # Correlation breakdown

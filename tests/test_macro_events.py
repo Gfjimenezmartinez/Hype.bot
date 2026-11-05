@@ -70,6 +70,21 @@ def test_active_through_end_date_of_a_multiday_event():
     assert result_after["active"] is False
 
 
+@pytest.mark.parametrize("ticker", ["BTC", "ETH", "SOL"])
+@pytest.mark.parametrize("day", ["2026-11-03", "2026-11-04"])
+def test_midterm_election_dampener_covers_market_and_overnight_window(ticker, day):
+    result = me.get_event_risk(ticker, as_of=_dt(day), include_live=False)
+    assert result["active"] is True
+    assert result["score_bump"] == me.SCORE_BUMP
+    assert result["conviction_mult"] == me.CONVICTION_MULT
+    assert "U.S. midterm election (results/uncertainty)" in result["reason"]
+
+
+def test_midterm_election_dampener_expires_after_overnight_window():
+    result = me.get_event_risk("BTC", as_of=_dt("2026-11-05"), include_live=False)
+    assert result["active"] is False
+
+
 def test_scoped_event_only_applies_to_its_own_tickers():
     # HYPE token unlock (2026-09-06, window_days_before=3, scope=["HYPE"]).
     hype = me.get_event_risk("HYPE", as_of=_dt("2026-09-06"), include_live=False)

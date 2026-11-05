@@ -37,7 +37,6 @@ human glancing at an alert can judge scale themselves.
 """
 
 import os
-import time
 from datetime import datetime, timezone, timedelta
 
 import requests

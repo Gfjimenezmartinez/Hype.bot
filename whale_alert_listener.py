@@ -51,7 +51,6 @@ import os
 import sys
 import json
 import time
-import threading
 from datetime import datetime, timezone, timedelta
 
 import websocket

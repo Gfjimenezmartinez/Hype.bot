@@ -67,6 +67,15 @@ class FakeBroker:
         return _ok(88)
 
 
+@pytest.fixture(autouse=True)
+def _disabled_strategies_still_tested(monkeypatch):
+    # pairs (64, replaced by peer_pairs) and vol_breakout are off live since
+    # 10/29, but their execution paths are kept for re-enabling -- so keep
+    # exercising them here.
+    monkeypatch.setitem(ax.LIVE_ENABLED, "pairs", True)
+    monkeypatch.setitem(ax.LIVE_ENABLED, "vol_breakout", True)
+
+
 PAIR_SIG = {"strategy": "pairs", "signal_type": "kalman_spread", "key": "ETH/BTC", "direction": "LONG_SPREAD",
             "legs": [{"market": "ETH", "side": "BUY", "weight": 1.0}, {"market": "BTC", "side": "SELL", "weight": 0.7}],
             "entry": -0.42, "sl": -0.45, "tp": -0.40, "beta": 0.7}

@@ -1,7 +1,8 @@
 """
 Script 64 -- Pairs / stat-arb with a Kalman-filtered hedge ratio, 2026-10-20.
-SHADOW ONLY: produces signals for 67_alt_strategy_router.py to log; never
-places orders (the executor has no linked two-leg position type yet).
+Signals go to 67_alt_strategy_router.py's shadow log. Traded live by
+alt_executor.py 10/20-10/29, then switched off there (LIVE_ENABLED) and
+replaced by 69_peer_pairs.py -- see that module and alt_executor.
 
 Two signal types per curated pair (A/B):
   - "kalman_spread": a Kalman filter tracks the live hedge ratio

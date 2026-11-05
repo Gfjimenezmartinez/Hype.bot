@@ -516,7 +516,9 @@ def test_process_ticker_micro_price_tightens_long_entry_past_best_ask_alone(live
     bp = _bp_pulled_toward_bid()
     monkeypatch.setattr(broker, "get_book_pressure", lambda coin: bp)
     dl = _make_fake_dl()
-    long_plan = {**_meanrevert_plan(shares=100.0), "direction": "LONG"}
+    # stop mirrored below entry -- a LONG with the SHORT fixture's 1.05 stop
+    # is now (correctly) skipped by _stale_stop_reason
+    long_plan = {**_meanrevert_plan(shares=100.0), "direction": "LONG", "sl1": 0.95}
     live_executor._process_ticker(long_plan, broker, dl, "LIVE", live_args,
                                   open_positions={}, resting_coins=set())
     entry_px = broker.bracket_calls[0]["entry_px"]

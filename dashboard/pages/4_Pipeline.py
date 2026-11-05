@@ -41,7 +41,7 @@ import pandas as pd
 import streamlit as st
 
 from _shared import (
-    get_broker, generate_plan, apply_portfolio_risk_adjustments, CAPITAL,
+    get_broker, generate_plan, apply_portfolio_risk_adjustments,
     snapshot_status, fetch_live_price, MIN_TRADE_NOTIONAL_FLOOR, MIN_TRADE_MARGIN_FLOOR,
     MIN_EQUITY_FLOOR, RISK_PROFILES, select_profile,
 )

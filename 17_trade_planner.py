@@ -28,13 +28,12 @@ import os
 import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
-from matplotlib.gridspec import GridSpec
 from scipy import stats
-from scipy.signal import butter, lfilter, lfilter_zi, freqz, group_delay
+from scipy.signal import butter, lfilter, lfilter_zi
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import (load_all_assets, LOOKBACK_DAYS, DISPLAY_NAMES,
+from data_loader import (load_all_assets, LOOKBACK_DAYS,
                           format_price, price_decimals, SYMBOLS, COMMON_SYMBOLS, load_all_funding,
                           CACHE_DIR, load_json_cache)
 import macro_events   # FOMC/crypto-policy calendar + live news dampener (2026-08-19) --
@@ -1684,7 +1683,6 @@ def plot_plan(plan):
 
     for label, val, color, ls in levels:
         ax.axhline(val, color=color, linestyle=ls, lw=2, alpha=0.8)
-        side = y_max if val > p else y_min
         ax.text(0.02, val, f"  {label}: {format_price(val)}", transform=ax.get_yaxis_transform(),
                 va="bottom" if val < p else "top", fontsize=9, fontweight="bold", color=color)
 

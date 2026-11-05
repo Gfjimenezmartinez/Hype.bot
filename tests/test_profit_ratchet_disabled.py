@@ -1,8 +1,9 @@
 """
-Profit ratchet (trailing SL) is OFF for meanrevert + momentum (2026-10-06,
-user request after XMR/kBONK were ratcheted out early) -- a position well in
-profit must keep its original SL; peak_price is still tracked. Removing a
-strategy from PROFIT_RATCHET_DISABLED_STRATEGIES must re-enable it.
+Profit ratchet (trailing SL): OFF for momentum (2026-10-06) -- a position well
+in profit keeps its original SL; peak_price is still tracked. Meanrevert was
+re-enabled 2026-11-04 at 2.5% / 0.80 (exit-rule replay); never on an adopted
+(manual) position. Removing a strategy from PROFIT_RATCHET_DISABLED_STRATEGIES
+must re-enable it.
 """
 import importlib
 
@@ -41,7 +42,7 @@ class _Broker:
         return []
 
 
-def _setup(tmp_path, monkeypatch, strategy):
+def _setup(tmp_path, monkeypatch, strategy, origin="bot_entry"):
     log_path = str(tmp_path / "orders_log.csv")
     monkeypatch.setattr(live_executor, "LOG_PATH", log_path)
     monkeypatch.setattr(live_executor.news_feed, "get_position_news_signal",
@@ -49,14 +50,14 @@ def _setup(tmp_path, monkeypatch, strategy):
     pd.DataFrame([{"timestamp": "2026-10-06T01:00:00", "mode": "LIVE", "ticker": "XMR", "coin": "XMR",
                    "direction": "LONG", "leverage": 1.2, "entry_price": 100.0, "size": 1.0,
                    "sl1": 95.0, "tp1": 110.0, "tp2": 112.0, "status": "PLACED", "detail": "",
-                   "closed": False, "strategy": strategy, "origin": "bot_entry", "sl_oid": 1,
+                   "closed": False, "strategy": strategy, "origin": origin, "sl_oid": 1,
                    "peak_price": np.nan}]).to_csv(log_path, index=False)
     # +5% in profit, well past every ratchet trigger
     return {"XMR": {"side": "LONG", "entry_px": 100.0, "unrealized_pnl": 5.0,
                     "margin_used": 80.0, "szi": 1.0, "position_value": 105.0}}
 
 
-@pytest.mark.parametrize("strategy", ["meanrevert", "momentum"])
+@pytest.mark.parametrize("strategy", ["momentum"])
 def test_profitable_position_keeps_original_stop(tmp_path, monkeypatch, strategy):
     positions = _setup(tmp_path, monkeypatch, strategy)
     broker = _Broker()
@@ -76,3 +77,36 @@ def test_ratchet_reenabled_when_removed_from_disabled_set(tmp_path, monkeypatch)
         broker, {"meanrevert": {"XMR": "LONG"}}, ratchet_params_by_strategy=RATCHET,
         open_positions=positions, open_orders=[], live=True)
     assert broker.stops and broker.stops[0] > 100.0   # moved into profit
+
+
+def test_meanrevert_trails_at_live_main_preset(tmp_path, monkeypatch):
+    preset = live_executor.RISK_PROFILES["main"]
+    assert (preset["profit_ratchet_trigger_price_pct"], preset["profit_ratchet_lock_fraction"]) == (0.025, 0.80)
+    positions = _setup(tmp_path, monkeypatch, "meanrevert")   # +5%, peak 105
+    broker = _Broker()
+    live_executor.manage_open_positions(
+        broker, {"meanrevert": {"XMR": "LONG"}},
+        ratchet_params_by_strategy={"meanrevert": (0.025, 0.80, 0.005), "momentum": RATCHET["momentum"]},
+        open_positions=positions, open_orders=[], live=True)
+    assert broker.stops == [pytest.approx(104.0)]   # entry + 0.80 * (105 - 100)
+
+
+def test_meanrevert_ratchet_needs_the_trigger(tmp_path, monkeypatch):
+    positions = _setup(tmp_path, monkeypatch, "meanrevert")
+    positions["XMR"]["unrealized_pnl"] = 2.0   # +2% < 2.5% trigger
+    broker = _Broker()
+    live_executor.manage_open_positions(
+        broker, {"meanrevert": {"XMR": "LONG"}},
+        ratchet_params_by_strategy={"meanrevert": (0.025, 0.80, 0.005), "momentum": RATCHET["momentum"]},
+        open_positions=positions, open_orders=[], live=True)
+    assert broker.stops == []
+
+
+def test_adopted_manual_position_never_trailed(tmp_path, monkeypatch):
+    positions = _setup(tmp_path, monkeypatch, "meanrevert", origin="adopted")
+    broker = _Broker()
+    live_executor.manage_open_positions(
+        broker, {"meanrevert": {"XMR": "LONG"}},
+        ratchet_params_by_strategy={"meanrevert": (0.025, 0.80, 0.005), "momentum": RATCHET["momentum"]},
+        open_positions=positions, open_orders=[], live=True)
+    assert broker.stops == []

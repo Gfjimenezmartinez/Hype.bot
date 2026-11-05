@@ -786,7 +786,6 @@ class PositionController:
 # ============================================================
 def simulate_controller(df, controller, initial_cap=CAPITAL):
     returns = df["log_return"].dropna().values
-    close = df["close"].values
     T = len(returns)
 
     wealth = initial_cap

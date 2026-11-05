@@ -71,6 +71,7 @@ on scan scope for the general case, only for BTC/ETH specifically.
 import numpy as np
 import pandas as pd
 
+import data_loader as dl
 from data_loader import fetch_intraday_parallel
 import factor_library
 
@@ -268,8 +269,21 @@ def scan_daily_breakout(tickers: dict) -> list:
     intraday = fetch_intraday_parallel(tickers, interval="1d",
                                         limit=DAILY_BREAKOUT_HISTORY_BARS,
                                         use_cache=True, verbose=False)
+    # ...but the forming bar's close -- the entry anchor AND the MIN_KEPT
+    # giveback test -- must be live (2026-10-30, TRX): with the 1h cache it
+    # read 0.3422 while the market was 0.3332, so a breakout that had kept
+    # only ~15% of its move passed the 50% test and the bot went long into
+    # the fade. One bulk ticker call (90s cache); on failure, bars as-is.
+    try:
+        live = dl.get_all_tickers()
+    except Exception:
+        live = {}
     plans = []
     for name, df in intraday.items():
+        last = (live.get(tickers.get(name)) or {}).get("last")
+        if last and len(df):
+            df = df.copy()
+            df.iloc[-1, df.columns.get_loc("close")] = float(last)
         sig = _compute_daily_breakout(name, df)
         if sig is not None:
             plans.append(sig)
@@ -330,4 +344,5 @@ def _compute_daily_breakout(name: str, df: pd.DataFrame):
     conviction = min(1.0, DAILY_BREAKOUT_CONVICTION_BASE + 0.1 * (abs(z) - DAILY_BREAKOUT_ZSCORE_MIN))
     return {"ticker": name, "direction": direction, "entry": price, "sl1": sl, "tp1": tp,
             "conviction": conviction, "swing_score": None, "day_score": None,
-            "signal_type": "daily_breakout", "breakout_zscore": z, "breakout_vol_z": vol_z}
+            "signal_type": "daily_breakout", "breakout_zscore": z, "breakout_vol_z": vol_z,
+            "breakout_history_bars": len(hist)}

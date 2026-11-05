@@ -23,7 +23,6 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
-from scipy import stats
 from importlib import import_module as _im
 import warnings
 warnings.filterwarnings("ignore")
@@ -155,7 +154,6 @@ def _relabel_by_volatility(states, features, n_states, return_mapping=False):
 # ============================================================
 def build_features(df):
     r = df["log_return"].values
-    n = len(r)
 
     vol_20  = pd.Series(r).rolling(VOL_WINDOW).std().values
     ret_10  = pd.Series(r).rolling(RET_WINDOW).mean().values
