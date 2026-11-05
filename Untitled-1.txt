@@ -292,3 +292,96 @@ never created, would crash-loop). scalp/momentum-executor entries removed from t
 close_small_positions.py / dead_mans_switch.py -- --profile choices were stale (still offered
 dead momentum/scalp, missing live fade/restart) -- fixed to match hyperliquid_broker's real
 profile set.
+
+────────────────────────────────────────────────────────────────────────────
+UPDATES SINCE LAST NOTES UPDATE (2026-09-15)
+────────────────────────────────────────────────────────────────────────────
+This is a consolidated summary of the newer work visible in the current
+workspace as of 2026-11-03. Some source files and research outputs are still
+uncommitted.
+
+LIVE EXECUTION / RISK (30_live_executor.py, alt_executor.py,
+hyperliquid_broker.py, data_loader.py)
+   ├─ Added alt_executor.py (2026-10-20) for separately tracked multi-leg
+   │  alternative-strategy packages, wired into 30_live_executor. Perp legs
+   │  receive exchange-hosted reduce-only catastrophe stops and managed exits;
+   │  peer-pair packages also have a time stop and live spread-z exit.
+   ├─ Current alt live switches: 68_short_squeeze and 69_peer_pairs ON;
+   │  vol_breakout (65), Kalman pairs (64), funding carry (63), and LST arb
+   │  (66) OFF. In particular, 64's shadow grade was 13 signals / 0 wins /
+   │  -2.11% each and 65's was 34 signals / 15% wins / -1.12% each. 63/66
+   │  are disabled because they buy spot. Continue grading the enabled
+   │  strategies; their being enabled is not evidence of a proven edge.
+   ├─ Risk settings were recalibrated from live trade observations: overall
+   │  equity floor lowered $100 -> $50 (2026-09-16); meanrevert pre-allocator
+   │  conviction floor lowered 0.35 -> 0.15 and max stop widened 5% -> 10%
+   │  (2026-10-01, user-directed); momentum risk budget halved 4.5% -> 2.25%
+   │  and general momentum stop capped at 3% (2026-10-09). The daily/major
+   │  breakout stop cap is 5%; meanrevert counter-breakout veto now requires
+   │  strong swing evidence (score >=80, added 2026-10-27).
+   ├─ Overall drawdown kill switch now uses the Kelly drawdown-limit formula
+   │  at 5% confidence instead of a flat 60% threshold (about 34.8% with
+   │  current settings; 2026-10-30). Momentum's separate drawdown switch is
+   │  explicitly off per user request. These are configuration choices, not
+   │  guarantees against loss.
+   ├─ Stop / tranche lifecycle hardening: detect and repair missing exchange
+   │  stop coverage, verify cancellations before treating old orders as gone,
+   │  preserve protection during stop replacement, clamp finalized tranche
+   │  stops, and cancel leftover tranche orders/targets when a position is
+   │  closed or its signal is invalidated. Added regression coverage for
+   │  stop-coverage gaps, auto-cover, re-protection, superseded orders, and
+   │  tranche cleanup.
+   ├─ 2026-10-28 formula audit fixed floating-point stop-cap boundary
+   │  false vetoes, RSI's no-down-bars NaN case (should be 100), and stale
+   │  causal ensemble features after max_refits. Added tests for both the
+   │  exact cap and genuinely over-cap cases.
+   ├─ 2026-10-29 data fetching now gives exchange rate-limit / DDoS errors
+   │  a separate exponential backoff with jitter (up to six waits), avoiding
+   │  synchronized retries across the momentum workers.
+   ├─ 2026-10-30 broker refreshes Hyperliquid perp metadata on an unknown
+   │  symbol, throttled to once per 60 seconds, so newly listed contracts can
+   │  be sized and existing positions can still be protected. Daily breakout
+   │  scanning also overlays a fresh ticker price on the forming bar rather
+   │  than trusting a stale cached close for entry / giveback checks.
+   └─ Kelly-based position-sizing multiplier remains disabled based on the
+      earlier guard backtest; the Kelly formula here is only used for the
+      overall drawdown threshold.
+
+ALT STRATEGIES / RESEARCH (2026-10-20 onward)
+   ├─ Added the 68 short-squeeze path to the alternative-strategy router and
+   │  executor. short_squeeze_study.py tests crowded-funding breakouts versus
+   │  ordinary-funding breakouts; squeeze_compression_study.py tests whether
+   │  adding low-volatility compression improves that setup. These are
+   │  evaluation studies, not proof that the live rule has positive edge.
+   ├─ Added 69_peer_pairs.py (2026-10-29): fixed, economically linked pairs;
+   │  lagged rolling hedge beta; fresh |z| cross; reversion trades ETH/SOL
+   │  and continuation trades SOL/AVAX and SUI/APT. Entry sizing is based on
+   │  spread distance to stop; exits are z-based or time-based.
+   ├─ pairs_peers_study.py found the predeclared eight-pair basket lost
+   │  -0.40% per trade net. ETH/SOL reversion and SOL/AVAX + SUI/APT
+   │  continuation were exploratory after-the-fact leads, not validated
+   │  edges. They were nevertheless enabled at alt-book size by user
+   │  direction; only prospective shadow/live grading should establish
+   │  whether to keep them.
+   ├─ alt_strategy_report.py now grades peer-pair trades with the strategy's
+   │  own exits, funding payments, and four fills of transaction costs.
+   └─ Other post-September research scripts/artifacts include
+      cross_section_study.py, factor_study.py, crash_candle_study.py,
+      stall_replay.py, entry_level_study.py, fomc_fade_study.py, and
+      eth_neckline_short.py, plus associated test/data/report outputs.
+      These are offline research or shadow evidence unless explicitly wired
+      into the live router/executor.
+
+MIDTERM ELECTION EVENT (2026-11-03)
+   ├─ Historical comparison of the last two completed U.S. midterms (2018,
+   │  2022), from election-day closes: BTC and ETH both fell over the first
+   │  week, but subsequent 1-month-to-1-year returns differed substantially
+   │  between cycles. The sample is only two elections and is confounded by
+   │  major crypto-specific market events; it does not support a directional
+   │  election trade.
+   ├─ Added a market-wide, non-directional election event to macro_events.py
+   │  for 2026-11-03 through 2026-11-04 UTC, covering overnight vote counting.
+   │  It uses the existing dampener (+6 score threshold, conviction x0.80),
+   │  without changing signal direction or introducing a new strategy.
+   └─ Added BTC/ETH/SOL coverage and expiry tests; tests/test_macro_events.py
+      passed all 47 tests after the change.

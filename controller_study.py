@@ -91,12 +91,23 @@ def block_controllers(trend, logvol, k):
     a_vol = _r21.fit_ar1(logvol[:k + 1])
     beta = _r21.calibrate_beta_track(trend[:k + 1])
     A, B, _ = _r21.build_portfolio_ss(alpha_fc=a_fc, alpha_vol=a_vol)
+    # Same Q/R and solvers as PositionController.__init__, minus its margin
+    # diagnostics (~2.6 s per construction -- hours over a walk-forward).
+    Q = np.zeros((3, 3))
+    Q[0, 0], Q[0, 1], Q[1, 0], Q[1, 1], Q[2, 2] = 1.0, -beta, -beta, beta ** 2, 0.01
+    R = np.array([[5.0]])
     ctrls = {}
     for m in METHODS:
-        kw = {"beta_track": beta, **({"rho": 0.5} if m == "rslqr" else {}),
-              **({"gamma": 2.0} if m == "hinf" else {})}
         try:
-            ctrls[m] = _r21.PositionController(A, B, method=m, **kw)
+            if m == "lqr":
+                K = _r21.solve_lqr(A, B, Q, R)[0]
+            elif m == "rslqr":
+                K = _r21.solve_rslqr(A, B, Q, R, rho=0.5)[0]
+            else:
+                K, _, ok = _r21.solve_hinf(A, B, Q, R, gamma=2.0)
+                if not ok:
+                    raise ValueError("hinf unsolved")
+            ctrls[m] = type("Ctrl", (), {"K": K})
         except Exception:
             ctrls[m] = None
     return ctrls, beta
