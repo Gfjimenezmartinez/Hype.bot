@@ -4954,19 +4954,30 @@ def _resting_entry_notional(frontend_orders):
     return total
 
 
-def _check_gross_exposure_cap(notional, fresh_positions, resting_notional, real_equity):
+def _check_gross_exposure_cap(notional, fresh_positions, resting_notional, real_equity,
+                              manual_coins=()):
     """Hard gross-exposure backstop, independent of portfolio_allocator.py.
     Returns None if within HARD_MAX_GROSS_EXPOSURE_PCT of real equity, else
     a reason string. Fails open on a missing/zero equity read, same contract
-    as _check_coin_concentration_cap()."""
+    as _check_coin_concentration_cap().
+
+    `manual_coins` (2026-11-07, user request): positions the bot didn't open
+    are left out. The user's 38x manual BTC short ($3,082 on $1,190) alone used
+    ~260% of the cap and blocked every bot entry (HYPE long 11/7). The cap's
+    job is catching a runaway bot sizing bug; manual size is the user's call,
+    and the 90% margin ceiling still counts every position."""
     if real_equity is None or real_equity <= 0:
         return None
-    open_value = sum(abs(p.get("position_value", 0.0) or 0.0) for p in fresh_positions.values())
+    manual_value = sum(abs(p.get("position_value", 0.0) or 0.0)
+                       for c, p in fresh_positions.items() if c in manual_coins)
+    open_value = sum(abs(p.get("position_value", 0.0) or 0.0)
+                     for c, p in fresh_positions.items() if c not in manual_coins)
     total = open_value + resting_notional + notional
     cap_value = real_equity * (HARD_MAX_GROSS_EXPOSURE_PCT / 100.0)
     if total > cap_value:
-        return (f"would put account gross exposure at ${total:,.2f} (open ${open_value:,.2f} + "
-                f"resting entries ${resting_notional:,.2f} + this order ${notional:,.2f}) -- over "
+        manual_note = f", manual ${manual_value:,.2f} not counted" if manual_value else ""
+        return (f"would put bot gross exposure at ${total:,.2f} (open ${open_value:,.2f} + "
+                f"resting entries ${resting_notional:,.2f} + this order ${notional:,.2f}{manual_note}) -- over "
                 f"the {HARD_MAX_GROSS_EXPOSURE_PCT:.0f}%-of-equity (${cap_value:,.2f}) hard gross cap")
     return None
 
@@ -4982,7 +4993,13 @@ def _hard_exposure_cap_reason(broker, coin, notional, fresh_positions, real_equi
         resting = _resting_entry_notional(broker.get_frontend_open_orders())
     except Exception:
         resting = 0.0   # can't see resting orders -- still check open positions + this order
-    return _check_gross_exposure_cap(notional, fresh_positions, resting, real_equity)
+    try:
+        manual = manual_trade_guard.manual_positions(
+            _load_log(), fresh_positions,
+            _load_scout_owned_coins(profile) | alt_executor.owned_coins(profile))
+    except Exception:
+        manual = {}   # can't tell manual from bot -- count everything (the stricter read)
+    return _check_gross_exposure_cap(notional, fresh_positions, resting, real_equity, manual_coins=manual)
 
 ADOPTION_GRACE_PERIOD_MINUTES = 5.0   # 2026-08-05, after the FARTCOIN incident: main
                             # adopted a position aggressive had legitimately opened

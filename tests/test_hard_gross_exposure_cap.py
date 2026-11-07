@@ -65,6 +65,7 @@ def test_combined_helper_per_coin_cap_checked_first(monkeypatch):
 
 def test_combined_helper_gross_still_checked_when_orders_unavailable(monkeypatch):
     monkeypatch.setattr(live_executor, "_check_coin_concentration_cap", lambda *a: None)
+    monkeypatch.setattr(live_executor.manual_trade_guard, "manual_positions", lambda *a: {})
     reason = live_executor._hard_exposure_cap_reason(_Broker(boom=True), "X", 50.0,
                                                      _positions(CAP), 1.0 * 1.0 * 100.0 / 100.0, "main")
     assert reason is not None   # open positions alone already exceed the cap on $1 equity
@@ -72,8 +73,40 @@ def test_combined_helper_gross_still_checked_when_orders_unavailable(monkeypatch
 
 def test_combined_helper_counts_resting_orders(monkeypatch):
     monkeypatch.setattr(live_executor, "_check_coin_concentration_cap", lambda *a: None)
+    monkeypatch.setattr(live_executor.manual_trade_guard, "manual_positions", lambda *a: {})
     broker = _Broker(orders=[{"sz": "100", "limitPx": "1.0", "reduceOnly": False, "isTrigger": False}])
     eq = 100.0
     open_val = eq * CAP / 100.0 - 50.0
     assert live_executor._hard_exposure_cap_reason(_Broker(), "X", 10.0, _positions(open_val), eq, "main") is None
     assert live_executor._hard_exposure_cap_reason(broker, "X", 10.0, _positions(open_val), eq, "main") is not None
+
+
+def test_manual_positions_left_out_of_gross_cap():
+    # 11/7: manual BTC $3,082 + bot ETH $1,309 + PAXG $322 on $1,190 equity
+    # blocked a $101 HYPE long; without BTC the bot's book fits under 300%.
+    pos = {"BTC": {"position_value": 3082.0}, "ETH": {"position_value": 1309.0},
+           "PAXG": {"position_value": 322.0}}
+    assert live_executor._check_gross_exposure_cap(101.0, pos, 332.0, 1190.0) is not None
+    assert live_executor._check_gross_exposure_cap(101.0, pos, 332.0, 1190.0, manual_coins={"BTC": None}) is None
+
+
+def test_bot_positions_alone_still_hit_the_cap():
+    pos = {"BTC": {"position_value": 5000.0}, "ETH": {"position_value": 400.0}}
+    reason = live_executor._check_gross_exposure_cap(10.0, pos, 0.0, 100.0, manual_coins={"BTC": None})
+    assert reason and "manual $5,000.00 not counted" in reason
+
+
+def test_combined_helper_excludes_manual(monkeypatch):
+    monkeypatch.setattr(live_executor, "_check_coin_concentration_cap", lambda *a: None)
+    monkeypatch.setattr(live_executor.manual_trade_guard, "manual_positions", lambda *a: {"BTC": None})
+    pos = {"BTC": {"position_value": 3082.0}, "ETH": {"position_value": 1309.0}}
+    assert live_executor._hard_exposure_cap_reason(_Broker(), "HYPE", 101.0, pos, 1190.0, "main") is None
+
+
+def test_combined_helper_counts_everything_if_manual_lookup_fails(monkeypatch):
+    monkeypatch.setattr(live_executor, "_check_coin_concentration_cap", lambda *a: None)
+    def boom(*a):
+        raise RuntimeError("log unreadable")
+    monkeypatch.setattr(live_executor.manual_trade_guard, "manual_positions", boom)
+    pos = {"BTC": {"position_value": 3082.0}, "ETH": {"position_value": 1309.0}}
+    assert live_executor._hard_exposure_cap_reason(_Broker(), "HYPE", 101.0, pos, 1190.0, "main") is not None
