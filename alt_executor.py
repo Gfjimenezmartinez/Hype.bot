@@ -189,9 +189,13 @@ def _protect(broker, sig_strategy, leg):
     resp = broker.stop_loss(leg["market"], not leg["is_buy"], leg["size"], trig)
     try:
         st = resp["response"]["data"]["statuses"][0]
-        return (st.get("resting") or {}).get("oid")
     except Exception:
-        return None
+        st = None
+    # A rejection must raise so the caller alerts (2026-11-06 audit: it used
+    # to return None silently, leaving the leg with no backstop and no alert).
+    if not isinstance(st, dict) or "error" in st:
+        raise RuntimeError(f"backstop stop rejected: {st if isinstance(st, dict) else resp}")
+    return (st.get("resting") or {}).get("oid")
 
 
 def _close_leg(broker, leg, mids):

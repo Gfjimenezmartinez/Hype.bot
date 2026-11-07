@@ -47,6 +47,12 @@ def test_fully_covered_position_is_silent(_isolated_state):
     assert _isolated_state == []
 
 
+def test_ui_position_stop_with_zero_size_covers_full_position(_isolated_state):
+    # 2026-11-06 BTC: position-panel stop rests with sz 0 but closes everything.
+    check_gaps(_pos("BTC", 0.11256), [{**_stop("BTC", "0.0"), "isPositionTpsl": True}])
+    assert _isolated_state == []
+
+
 def test_bch_shaped_gap_alerts(_isolated_state):
     """The actual incident: bot's own 0.45 stop, real position grew to
     1.384 via a manual add -- 0.934 (67%) uncovered."""

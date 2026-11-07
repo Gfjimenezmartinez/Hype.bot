@@ -269,3 +269,24 @@ def test_news_stale_entry_cancelled_at_its_own_threshold(monkeypatch, tmp_path):
     live_executor.reconcile_pending_entries(broker, open_positions={}, resting_coins={"SOL"}, live=True)
 
     assert broker.cancelled == [("SOL", 222)]
+
+
+def test_stale_entry_cancel_leaves_the_users_own_orders_alone(monkeypatch, tmp_path):
+    # 2026-11-06 audit: the stale cancel used to wipe EVERY order on the coin.
+    monkeypatch.setattr(live_executor, "LOG_PATH", str(tmp_path / "live_orders_log.csv"))
+    stale_ts = live_executor._utc_now_naive() - timedelta(minutes=50)
+    row_ms = pd.Timestamp(stale_ts).value / 1e6
+    pd.DataFrame([{
+        "mode": "LIVE", "status": "PENDING", "closed": False, "ticker": "SOL", "coin": "SOL",
+        "timestamp": stale_ts.isoformat(), "direction": "LONG", "strategy": "momentum", "sl_oid": 223,
+    }]).to_csv(live_executor.LOG_PATH, index=False)
+
+    class B(_FakeBrokerStaleNews):
+        def get_open_orders(self):
+            return [{"coin": "SOL", "oid": 222, "timestamp": row_ms - 3000},        # bot entry
+                    {"coin": "SOL", "oid": 223, "timestamp": row_ms - 3000 + 1},    # its SL (tracked)
+                    {"coin": "SOL", "oid": 999, "timestamp": row_ms + 20 * 60_000}]  # user's own, later
+
+    broker = B()
+    live_executor.reconcile_pending_entries(broker, open_positions={}, resting_coins={"SOL"}, live=True)
+    assert sorted(broker.cancelled) == [("SOL", 222), ("SOL", 223)]

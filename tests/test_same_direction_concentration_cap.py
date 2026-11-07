@@ -111,3 +111,23 @@ def test_well_under_cap_across_multiple_strategies_untouched():
     dropped = live_executor._cap_same_direction_concentration(trades, momentum, news)
     assert dropped == set()
     assert len(trades) == 2 and len(momentum) == 1 and len(news) == 1
+
+
+def test_already_positioned_candidates_do_not_use_up_a_slot():
+    # 2026-11-06 live: PAXG 0.60, ETH 0.59 (already open), BTC 0.59 (already
+    # open), LTC 0.58 -- ETH/BTC held slots they could never use, LTC got cut.
+    mom = [_plan("PAXG", conviction=0.60), _plan("ETH", conviction=0.59),
+           _plan("BTC", conviction=0.59), _plan("LTC", conviction=0.58)]
+    held = {"ETH", "BTC"}
+    dropped = live_executor._cap_same_direction_concentration(
+        [], mom, [], max_per_direction=2, cannot_enter=lambda pl, is_mr: pl["ticker"] in held)
+    assert dropped == set()
+    assert {p["ticker"] for p in mom} == {"PAXG", "ETH", "BTC", "LTC"}   # ETH/BTC skip at entry as before
+
+
+def test_cap_still_applies_among_enterable_candidates():
+    mom = [_plan("A", conviction=0.9), _plan("B", conviction=0.8), _plan("C", conviction=0.7),
+           _plan("HELD", conviction=0.95)]
+    dropped = live_executor._cap_same_direction_concentration(
+        [], mom, [], max_per_direction=2, cannot_enter=lambda pl, is_mr: pl["ticker"] == "HELD")
+    assert dropped == {"C"}

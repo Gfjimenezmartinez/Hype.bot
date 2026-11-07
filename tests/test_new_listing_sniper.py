@@ -615,3 +615,35 @@ def test_age_gate_skips_listing_past_entry_window(monkeypatch):
 def test_age_gate_failure_waits_instead_of_entering(monkeypatch):
     monkeypatch.setattr(scout.dl, "_get_exchange", lambda: _CandleExchange(boom=True))
     assert scout._entry_age_gate("NEW/USDC:USDC")["status"] == "WATCHING"
+
+
+def _open_row_past_grace(sl_oid=11):
+    entered_at = (datetime.now(timezone.utc) - timedelta(hours=scout.TRAILING_GRACE_HOURS + 1)).isoformat()
+    pd.DataFrame([{
+        "symbol": "PONS/USDC:USDC", "coin": "PONS", "status": "OPEN", "closed": False,
+        "entry_at": entered_at, "entry_price": 2.0, "size": 10.0, "peak_price": 2.0,
+        "current_stop_px": 2.0 * (1 - scout.INITIAL_STOP_PCT), "sl_oid": sl_oid,
+    }]).to_csv(scout.LOG_PATH, index=False)
+
+
+def test_trailed_stop_oid_is_tracked_so_the_next_trail_cancels_it(redirected_log, monkeypatch):
+    # 2026-11-06 audit: sl_oid was never updated after a trail, so the 2nd
+    # trail cancelled an already-gone oid and left the 1st trailed stop resting.
+    _open_row_past_grace(sl_oid=11)
+    broker = _FakeBrokerStillOpen(entry_px=2.0)
+    monkeypatch.setattr(scout.dl, "get_all_tickers", lambda: {"PONS/USDC:USDC": {"last": 4.0}})
+    result = scout.reconcile_open_bets(broker, _live_args())
+    assert broker.cancel_calls == [("PONS", 11)]
+    assert int(result.iloc[0]["sl_oid"]) == 55
+
+
+def test_rejected_trailed_stop_keeps_old_stop(redirected_log, monkeypatch):
+    _open_row_past_grace(sl_oid=11)
+    broker = _FakeBrokerStillOpen(entry_px=2.0)
+    broker.stop_loss = lambda coin, is_sell, sz, px: {
+        "status": "ok", "response": {"data": {"statuses": [{"error": "rejected"}]}}}
+    monkeypatch.setattr(scout.dl, "get_all_tickers", lambda: {"PONS/USDC:USDC": {"last": 4.0}})
+    result = scout.reconcile_open_bets(broker, _live_args())
+    assert broker.cancel_calls == []
+    assert result.iloc[0]["current_stop_px"] == pytest.approx(2.0 * (1 - scout.INITIAL_STOP_PCT))
+    assert int(result.iloc[0]["sl_oid"]) == 11

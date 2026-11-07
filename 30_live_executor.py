@@ -90,6 +90,7 @@ Usage:
 
 import argparse
 import json
+import math
 import os
 import sys
 import threading
@@ -750,6 +751,21 @@ QUANTILE_TRANCHE_LIVE_STEP = 0.90   # was 0.70 -- moved 2026-10-31 (user OK) aft
                                       # resistance. Fewer adds fill; the study counts that.
                                       # SHORT reads this quantile directly; LONG mirrors
                                       # at round(1.0 - this, 2).
+TRANCHE2_MIN_STOP_GAP_FRACTION = 0.25   # 2026-11-05, GRAM: q90 landed past the stop, got
+                                      # clamped to sl1 + 1% of the stop distance (1.1378 vs SL
+                                      # 1.1376, 0.02% of price), filled 1s before the stop fired,
+                                      # and the stop only covered tranche 1 -- ~-$10. An add this
+                                      # close to the stop can only fill on the way to a stop-out,
+                                      # so it's skipped entirely; tranche 1 stays half size.
+
+
+def _tranche2_too_close_to_stop(entry: float, sl1: float, target: float) -> bool:
+    """True when the tranche-2 add sits within TRANCHE2_MIN_STOP_GAP_FRACTION
+    of the stop distance from sl1 -- see that constant's own comment."""
+    stop_dist = abs(sl1 - entry)
+    if stop_dist <= 0:
+        return False
+    return abs(sl1 - target) < TRANCHE2_MIN_STOP_GAP_FRACTION * stop_dist
 
 
 def _quantile_tranche2_target(ticker: str, direction: str, entry: float, sl1: float,
@@ -1271,6 +1287,7 @@ MOMENTUM_RATCHET_LOCK_FRACTION = 0.40
 MOMENTUM_RATCHET_MIN_STEP_PCT = 0.01
 MOMENTUM_ENTRY_PRICE_TOLERANCE = 0.004
 MOMENTUM_STALE_ENTRY_MINUTES = 45
+STALE_ENTRY_OWN_ORDER_WINDOW_MS = 120_000   # stale-entry cancel: orders placed within 2 min of the row = this entry's own
 MOMENTUM_DRAWDOWN_KILL_SWITCH_PCT = 1.0    # OFF 2026-10-30 (explicit user request; was 0.35,
                             # set back to re-enable).
                             # was 0.20 -- raised 2026-07-22 after it
@@ -1650,6 +1667,104 @@ def _manual_trade_hands_off(log_df, open_positions, frontend_orders, profile):
     except Exception as e:
         print(f"  manual-trade hands-off check failed ({e}) -- normal management this cycle.")
         return set()
+
+
+def _bot_positions_with_user_exits(log_df, open_positions, frontend_orders, profile):
+    """{coin: user SL/TP orders} for bot-opened positions (see manual_trade_guard)."""
+    try:
+        exclude = _load_scout_owned_coins(profile) | alt_executor.owned_coins(profile)
+        return manual_trade_guard.bot_positions_with_user_exits(
+            log_df, open_positions, frontend_orders, exclude, _stop_coverage_patch_oids())
+    except Exception as e:
+        print(f"  user SL/TP check failed ({e}) -- normal management this cycle.")
+        return {}
+
+
+def defer_to_user_exits(broker, user_exits, open_positions, frontend_orders, live=True):
+    """2026-11-06, user rule for manual adds on a bot position: "protect the
+    manual adds, however use my TP and SL instead of the bot one."
+
+    For each bot-opened position in `user_exits` ({coin: the user's own
+    SL/TP orders}):
+      - user stop: the full position is protected at the user's trigger (the
+        most protective one if several). A top-up stop is placed there for any
+        size the user's stop doesn't cover BEFORE the bot's own stops at other
+        triggers are cancelled, so protection never dips. Top-ups are tracked
+        as auto-cover patches (check_stop_coverage_gaps() retires them once the
+        user's own stop covers everything).
+      - user TP: the bot's own TPs on the coin are cancelled.
+    The profit ratchet skips these coins (run_once passes them to
+    manage_open_positions as hands-off). Returns True if any order changed."""
+    if not user_exits:
+        return False
+    state = _load_stop_coverage_alert_state()
+    changed_state = acted = False
+    is_stop = lambda o: "Stop" in str(o.get("orderType", ""))
+    for coin, user_orders in user_exits.items():
+        pos = open_positions.get(coin)
+        sz = abs(pos.get("szi", 0)) if pos else 0
+        if sz <= 0:
+            continue
+        is_long = pos["szi"] > 0
+        user_oids = {int(o["oid"]) for o in user_orders if o.get("oid") is not None}
+        bot_orders = [o for o in frontend_orders if o.get("coin") == coin
+                      and (o.get("reduceOnly") or o.get("isTrigger"))
+                      and o.get("oid") is not None and int(o["oid"]) not in user_oids]
+        user_stops = [o for o in user_orders if is_stop(o) and o.get("triggerPx")]
+        cancel = []
+        if user_stops:
+            trig = (max if is_long else min)(float(o["triggerPx"]) for o in user_stops)
+            at_trig = lambda o: math.isclose(float(o.get("triggerPx") or 0), trig, rel_tol=1e-6)
+            user_sz = (sz if any(o.get("isPositionTpsl") for o in user_stops)
+                       else sum(float(o.get("sz", 0) or 0) for o in user_stops))
+            topped = sum(float(o.get("sz", 0) or 0) for o in bot_orders if is_stop(o) and at_trig(o))
+            gap = sz - user_sz - topped
+            need = broker.round_size(coin, gap) if gap > sz * STOP_COVERAGE_ALERT_TOLERANCE_PCT else 0
+            covered = True
+            if need > 0:
+                if not live:
+                    print(f"  [DRY RUN] {coin}: your stop covers {user_sz:g} of {sz:g} -- would add a "
+                          f"{need:g} stop at your trigger ${trig:,.6g}.")
+                else:
+                    try:
+                        resp = _retry(lambda: broker.stop_loss(coin, not is_long, need, trig))
+                        errors = _order_errors(resp)
+                        if errors:
+                            raise RuntimeError("; ".join(errors))
+                        key = f"{coin}:autocover"
+                        state[key] = sorted({int(o) for o in state.get(key, [])}
+                                            | {int(o) for o in _order_oids(resp)})
+                        changed_state = acted = True
+                        msg = (f"{coin}: your stop covers {user_sz:g} of {sz:g} -- added a {need:g} "
+                               f"stop at YOUR trigger ${trig:,.6g} for the rest.")
+                        print(f"  {msg}")
+                        send_alert(msg)
+                    except Exception as e:
+                        covered = False
+                        print(f"  !! {coin}: stop at your trigger ${trig:,.6g} FAILED ({e}) -- "
+                              f"keeping the bot's own stop(s) this cycle.")
+            if covered:
+                cancel += [o for o in bot_orders if is_stop(o) and not at_trig(o)]
+        if any(not is_stop(o) for o in user_orders):
+            cancel += [o for o in bot_orders if not is_stop(o)]
+        for o in cancel:
+            kind = "stop" if is_stop(o) else "TP"
+            px = o.get("triggerPx") or o.get("limitPx")
+            if not live:
+                print(f"  [DRY RUN] {coin}: your own {kind} is set -- would cancel the bot's {kind} "
+                      f"{o['oid']} (trigger {px}).")
+                continue
+            try:
+                broker.cancel_order(coin, int(o["oid"]))
+                acted = True
+                msg = f"{coin}: your own {kind} is set -- cancelled the bot's {kind} (trigger {px})."
+                print(f"  {msg}")
+                send_alert(msg)
+            except Exception as e:
+                print(f"  !! {coin}: cancel of the bot's {kind} {o['oid']} failed ({e}) -- retrying next cycle.")
+    if changed_state:
+        _save_stop_coverage_alert_state(state)
+    return acted
 
 
 def _save_stop_coverage_alert_state(state):
@@ -3298,9 +3413,22 @@ def reconcile_pending_entries(broker, open_positions=None, resting_coins=None, l
                               f"({age_min:.0f}min) -- would cancel now, no order sent.")
                         continue
                     try:
+                        # Only this entry's own orders (2026-11-06 audit): this
+                        # cancelled EVERY order on the coin, including any order
+                        # the user placed there by hand. The row has no entry
+                        # oid, so the entry is matched by placement time -- it
+                        # went in with this row's timestamp (naive UTC).
+                        row_ms = pd.Timestamp(row["timestamp"]).value / 1e6
+                        own = {int(float(x)) for x in (row.get("sl_oid"), row.get("tranche2_oid")) if pd.notna(x)}
                         for o in broker.get_open_orders():
-                            if o.get("coin") == coin:
+                            if o.get("coin") != coin:
+                                continue
+                            placed = o.get("timestamp")
+                            if (int(o["oid"]) in own or placed is None
+                                    or abs(float(placed) - row_ms) <= STALE_ENTRY_OWN_ORDER_WINDOW_MS):
                                 broker.cancel_order(coin, int(o["oid"]))
+                            else:
+                                print(f"  {coin}: leaving order {o['oid']} alone -- not part of this stale entry.")
                         log_df.loc[idx, "status"] = "EXPIRED"
                         log_df.loc[idx, "detail"] = f"cancelled unfilled after {age_min:.0f}min -- setup likely stale"
                     except Exception as e:
@@ -3508,6 +3636,12 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None, live=True)
 
             try:
                 new_sl_resp = _retry(lambda: broker.stop_loss(coin, not is_buy, current_sz, final_stop))
+                # A rejection comes back as a normal response, not an exception
+                # (2026-11-06 audit) -- without this the old stop was cancelled
+                # with no new one resting, leaving the doubled position naked.
+                sl_errors = _order_errors(new_sl_resp)
+                if sl_errors:
+                    raise RuntimeError("new full-size SL rejected: " + "; ".join(sl_errors))
                 if pd.notna(row.get("sl_oid")):
                     _cancel_superseded_order(broker, coin, row["sl_oid"], "tranche-2 finalize, SL widened")
                 # Track the new stop (2026-10-29: sl_oid kept pointing at the
@@ -3570,6 +3704,9 @@ def reconcile_tranches(broker, open_positions=None, open_orders=None, live=True)
                 sl1_orig = float(row["sl1"])
                 try:
                     new_sl_resp = _retry(lambda: broker.stop_loss(coin, not is_buy, current_sz, sl1_orig))
+                    sl_errors = _order_errors(new_sl_resp)   # see the finalize branch above
+                    if sl_errors:
+                        raise RuntimeError("widened SL rejected: " + "; ".join(sl_errors))
                     if pd.notna(row.get("sl_oid")):
                         _cancel_superseded_order(broker, coin, row["sl_oid"], "tranche-2 partial fill, SL widened")
                     new_sl_oids = _order_oids(new_sl_resp)
@@ -5008,8 +5145,10 @@ def adopt_unprotected_positions(broker, plan_by_coin_meanrevert, plan_by_coin_mo
         # stop-less position look protected, so it was never re-protected. A
         # reduce-only take-profit isn't a stop either.
         if stop_orders is not None:
+            # isPositionTpsl: the UI's position-panel stop rests with sz 0 but
+            # closes the whole position (2026-11-06, BTC re-protected over it).
             existing = [o for o in stop_orders if o.get("coin") == coin
-                        and float(o.get("sz", 0) or 0) > 0]
+                        and (float(o.get("sz", 0) or 0) > 0 or o.get("isPositionTpsl"))]
         else:
             existing = [o for o in open_orders if o.get("coin") == coin
                         and o.get("reduceOnly") and float(o.get("sz", 0) or 0) > 0]
@@ -5480,7 +5619,11 @@ def check_stop_coverage_gaps(open_positions, open_orders, live=True, broker=None
         if coin in hands_off_coins:
             continue   # manual trade with the user's own SL/TP -- leave as is
         coin_orders = [o for o in open_orders if o.get("coin") == coin and o.get("reduceOnly")]
-        stop_sz = sum(float(o.get("sz", 0) or 0) for o in coin_orders if "Stop" in o.get("orderType", ""))
+        # A position stop (UI position panel, isPositionTpsl) rests with sz 0 but
+        # closes the whole position -- counts as full cover (2026-11-06, BTC:
+        # read as 0, so auto-cover stacked a bot stop on the user's own).
+        stop_sz = sum(sz if o.get("isPositionTpsl") else float(o.get("sz", 0) or 0)
+                      for o in coin_orders if "Stop" in o.get("orderType", ""))
         key = f"{coin}:stop"
 
         # Retire our own auto-cover patches once the other stops cover the
@@ -6000,6 +6143,10 @@ def _place_ticker_entry(base_row, ticker, coin, plan, broker, args, is_buy, sz, 
         # so the "pullback" add sat ABOVE the market and filled 6s after
         # tranche 1 -- double size at once instead of an add on a dip).
         tranche2_trigger_px = _quantile_tranche2_target(ticker, plan["direction"], tolerant_entry_px, plan["sl1"])
+        if _tranche2_too_close_to_stop(tolerant_entry_px, plan["sl1"], tranche2_trigger_px):
+            print(f"  {ticker}: tranche-2 add ${tranche2_trigger_px:,.4g} sits on top of sl1 "
+                  f"${plan['sl1']:,.4g} -- skipping the add, tranche 1 stays half size.")
+            use_tranches, tranche2_trigger_px = False, None
 
     tp1_sz = broker.round_size(coin, entry_sz / 2)
     tp2_sz = round(entry_sz - tp1_sz, 10)   # remainder, so the two legs never exceed entry size
@@ -6011,7 +6158,7 @@ def _place_ticker_entry(base_row, ticker, coin, plan, broker, args, is_buy, sz, 
               f"cancelled if sl1 fires first)")
     else:
         print(f"\n  {ticker} ({coin})  {plan['direction']}  {plan['leverage']}x  "
-              f"size={sz}  entry~${plan['entry']:,.2f}  sl1=${plan['sl1']:,.2f}  "
+              f"size={entry_sz}  entry~${plan['entry']:,.2f}  sl1=${plan['sl1']:,.2f}  "
               f"tp1=${plan['tp1']:,.2f} ({tp1_sz})  tp2=${plan['tp2']:,.2f} ({tp2_sz})")
 
     status, detail = "DRY_RUN", "no order sent"
@@ -6802,6 +6949,10 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
         # so the "pullback" add sat ABOVE the market and filled 6s after
         # tranche 1 -- double size at once instead of an add on a dip).
         tranche2_trigger_px = _quantile_tranche2_target(ticker, plan["direction"], tolerant_entry_px, plan["sl1"])
+        if _tranche2_too_close_to_stop(tolerant_entry_px, plan["sl1"], tranche2_trigger_px):
+            print(f"  {ticker}: tranche-2 add ${tranche2_trigger_px:,.6g} sits on top of sl1 "
+                  f"${plan['sl1']:,.6g} -- skipping the add, tranche 1 stays half size.")
+            use_tranches, tranche2_trigger_px = False, None
 
     # Two-leg TP ladder (2026-10-06) -- see MOMENTUM_TP_QUANTILES. Applied to
     # every momentum entry except signal types with their own exit design.
@@ -6821,7 +6972,7 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
                   f"tranche2={entry_sz} @ ${tranche2_trigger_px:,.6g} (contingent add, "
                   f"cancelled if sl1 fires first)  conviction={plan['conviction']:.2f}  [momentum]")
         else:
-            print(f"\n  {ticker} ({coin})  {plan['direction']}  {leverage}x  size={sz}  "
+            print(f"\n  {ticker} ({coin})  {plan['direction']}  {leverage}x  size={entry_sz}  "
                   f"entry~${plan['entry']:,.6g}  sl1=${plan['sl1']:,.6g}  tp1=${plan['tp1']:,.6g}  "
                   f"conviction={plan['conviction']:.2f} (swing={plan['swing_score']:.0f} day={plan['day_score']:.0f})"
                   f"  [momentum]")
@@ -6894,7 +7045,9 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
                     "status": status, "detail": detail, "sl_oid": sl_oid,
                     "tranche2_oid": tranche2_oid, "tranche2_trigger_px": tranche2_trigger_px,
                     "tranche2_status": tranche2_status}
-        return {**base_row, "size": sz, "leverage": leverage, "tp1": plan["tp1"],
+        # entry_sz, not sz: when the tranche-2 add is skipped (too close to the
+        # stop) only the half-size tranche 1 is placed (2026-11-06 audit).
+        return {**base_row, "size": entry_sz, "leverage": leverage, "tp1": plan["tp1"],
                 "tp2": plan["tp2"], "tp1_sz": tp1_sz, "tp2_sz": tp2_sz,
                 "status": status, "detail": detail, "sl_oid": sl_oid}
     finally:
@@ -7639,7 +7792,8 @@ def _dedupe_cross_strategy_same_ticker_candidates(trades, momentum_actionable, n
 
 
 def _cap_same_direction_concentration(trades, momentum_actionable, news_actionable,
-                                      max_per_direction=MAX_SAME_DIRECTION_NEW_ENTRIES_PER_CYCLE):
+                                      max_per_direction=MAX_SAME_DIRECTION_NEW_ENTRIES_PER_CYCLE,
+                                      cannot_enter=None):
     """Caps how many NEW candidates the SAME strategy can send in the SAME
     direction in one cycle, keeping the highest-conviction ones and
     dropping the rest -- see MAX_SAME_DIRECTION_NEW_ENTRIES_PER_CYCLE's own
@@ -7667,6 +7821,13 @@ def _cap_same_direction_concentration(trades, momentum_actionable, news_actionab
     reach _process_ticker()/_process_momentum_ticker() at all, not just be
     hidden from the allocator's budget math.
 
+    `cannot_enter(plan, is_meanrevert)` (optional): candidates it flags --
+    coin already open/resting, or below the liquidity floor -- don't use up
+    a slot and aren't cut here (their own SKIPPED row is logged at entry
+    time as before). 2026-11-06, live: ETH (already open) held one of the 2
+    SHORT slots alongside PAXG, so LTC's daily-breakout SHORT was dropped
+    while ETH itself could never enter.
+
     Returns the set of tickers dropped, so a caller/test can assert on
     what happened without parsing print output."""
     dropped = set()
@@ -7674,7 +7835,8 @@ def _cap_same_direction_concentration(trades, momentum_actionable, news_actionab
                                      ("news", news_actionable)):
         cut_tickers = set()
         for direction in ("LONG", "SHORT"):
-            group = [pl for pl in plan_list if pl.get("direction") == direction]
+            group = [pl for pl in plan_list if pl.get("direction") == direction
+                     and not (cannot_enter and cannot_enter(pl, strategy_name == "meanrevert"))]
             if len(group) <= max_per_direction:
                 continue
             group.sort(key=lambda pl: pl.get("conviction", 0.0), reverse=True)
@@ -8357,6 +8519,18 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
     if hands_off:
         print(f"  Manual trades with your own SL/TP, left as is: {sorted(hands_off)} "
               f"(bot closes them only at -{manual_trade_guard.MANUAL_MAX_LOSS_ROE:.0%} ROE).")
+    # Bot positions you put your own SL/TP on (2026-11-06): your levels replace
+    # the bot's, and the ratchet leaves your stop alone.
+    user_exits = _bot_positions_with_user_exits(guard_log, open_positions, guard_orders, args.profile)
+    if user_exits:
+        print(f"  Bot positions using YOUR SL/TP: {sorted(user_exits)}")
+        if defer_to_user_exits(broker, user_exits, open_positions, guard_orders, live=args.live):
+            try:
+                open_orders = broker.get_open_orders()
+            except Exception:
+                open_orders = []
+    user_stop_coins = {c for c, orders in user_exits.items()
+                       if any("Stop" in str(o.get("orderType", "")) for o in orders)}
 
     print("\n  Checking for untracked open positions (adopting/protecting anything opened or "
           "resized outside this bot)...")
@@ -8385,7 +8559,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         open_positions, open_orders,
         skip_invalidation_coins={a["coin"] for a in adopted}, live=args.live,
         allow_news_flip=args.allow_news_flip, squeeze_pctile_by_coin=squeeze_pctile_by_coin,
-        hands_off_coins=hands_off)
+        hands_off_coins=hands_off | user_stop_coins)
     if invalidated:
         # Positions/orders changed underneath the earlier snapshot -- refetch
         # so everything below (utilization %, duplicate-entry skip) reflects
@@ -8717,7 +8891,10 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
             pl["position_pct"] = n_position_pct
 
     _dedupe_cross_strategy_same_ticker_candidates(trades, momentum_actionable, news_actionable)
-    _cap_same_direction_concentration(trades, momentum_actionable, news_actionable)
+    _cap_same_direction_concentration(
+        trades, momentum_actionable, news_actionable,
+        cannot_enter=lambda pl, is_mr: not _exclude_already_positioned_from_allocator(
+            [pl], dl, broker, open_positions, resting_coins, is_meanrevert=is_mr))
 
     if trades or momentum_actionable or news_actionable:
         # assets_data is {} (not None) on a momentum-only cycle (meanrevert's

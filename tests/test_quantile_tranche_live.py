@@ -107,6 +107,21 @@ def test_custom_step_parameter_is_respected():
     assert target_60 < target_90   # a further-out quantile step is a further-out price
 
 
+def test_add_clamped_onto_the_stop_is_flagged_too_close():
+    # GRAM 2026-11-05: entry 1.1579, SL 1.1376, add clamped to 1.1378.
+    assert live_executor._tranche2_too_close_to_stop(1.1579, 1.1376, 1.1378)
+    assert live_executor._tranche2_too_close_to_stop(100.0, 110.0, 109.0)   # short side
+
+
+def test_add_well_inside_the_stop_is_kept():
+    assert not live_executor._tranche2_too_close_to_stop(100.0, 90.0, 95.0)
+    assert not live_executor._tranche2_too_close_to_stop(100.0, 110.0, 105.0)
+
+
+def test_zero_stop_distance_is_not_flagged():
+    assert not live_executor._tranche2_too_close_to_stop(100.0, 100.0, 100.0)
+
+
 # ============================================================
 # Confirmation: meanrevert's own entry path (_place_ticker_entry) also
 # uses this, not just momentum's _process_momentum_ticker (already

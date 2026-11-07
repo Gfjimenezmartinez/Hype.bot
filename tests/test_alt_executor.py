@@ -333,3 +333,14 @@ def test_vbo_dry_run_fill_places_nothing():
     b.positions["SOL"] = {"szi": 1.5}
     ax.manage(b, live=False)
     assert not any(c[0] in ("stop", "tp", "cancel") for c in b.calls)
+
+
+def test_rejected_backstop_stop_raises_so_caller_alerts():
+    # 2026-11-06 audit: a rejected backstop used to return None silently.
+    class B:
+        def stop_loss(self, *a):
+            return {"status": "ok", "response": {"data": {"statuses": [{"error": "too far"}]}}}
+    strat = next(iter(ax.CATASTROPHIC_STOP_PCT))
+    leg = {"kind": "perp", "market": "BTC", "is_buy": True, "size": 1.0, "entry_px": 100.0}
+    with pytest.raises(RuntimeError):
+        ax._protect(B(), strat, leg)

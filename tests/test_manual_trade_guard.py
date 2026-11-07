@@ -40,6 +40,18 @@ def test_user_tp_alone_counts():
     assert g.hands_off_coins(_log(), {"SOL": _pos(0)}, orders) == {"SOL"}
 
 
+def test_ui_position_tpsl_with_zero_size_counts():
+    # 2026-11-06 BTC: the UI's position-panel SL/TP rests with sz 0.
+    orders = [{**_order("BTC", 7), "sz": "0.0", "isPositionTpsl": True},
+              {**_order("BTC", 8, kind="Take Profit Market"), "sz": "0.0", "isPositionTpsl": True}]
+    assert g.hands_off_coins(_log(), {"BTC": _pos(0)}, orders) == {"BTC"}
+
+
+def test_zero_size_non_position_order_still_ignored():
+    orders = [{**_order("BTC", 7), "sz": "0.0"}]
+    assert g.hands_off_coins(_log(), {"BTC": _pos(0)}, orders) == set()
+
+
 def test_plain_limit_add_is_not_an_sl_tp():
     orders = [_order("SOL", 7, kind="Limit", reduce_only=False, trigger=False)]
     assert g.hands_off_coins(_log(), {"SOL": _pos(0)}, orders) == set()

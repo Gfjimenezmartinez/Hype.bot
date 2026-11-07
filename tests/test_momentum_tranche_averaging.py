@@ -151,13 +151,28 @@ def test_tranche2_trigger_price_comes_from_quantile_target_short(monkeypatch):
 
 def test_tranche2_trigger_price_comes_from_quantile_target_long(monkeypatch):
     monkeypatch.setattr(live_executor, "_quantile_tranche2_target",
-                        lambda ticker, direction, entry, sl1: 97.5)
+                        lambda ticker, direction, entry, sl1: 99.0)
     broker = _FakeBroker()
-    plan = _plan(direction="LONG", entry=100.0, sl1=95.0, tp1=110.0)
+    # sl1=98.0 (2%), kept inside the 3% momentum cap -- see the SHORT twin above.
+    plan = _plan(direction="LONG", entry=100.0, sl1=98.0, tp1=110.0)
     live_executor._process_momentum_ticker(plan, broker, "LIVE", _args(),
                                            open_positions={}, resting_coins=set())
     _, _, _, trigger_px = broker.limit_calls[0]
-    assert trigger_px == pytest.approx(97.5)
+    assert trigger_px == pytest.approx(99.0)
+
+
+def test_tranche2_add_sitting_on_the_stop_is_skipped(monkeypatch):
+    # GRAM 2026-11-05: an add clamped onto sl1 only ever fills on the way to a
+    # stop-out. No add order, tranche 1 stays half size.
+    monkeypatch.setattr(live_executor, "_quantile_tranche2_target",
+                        lambda ticker, direction, entry, sl1: sl1 + 0.02)
+    broker = _FakeBroker()
+    plan = _plan(direction="LONG", entry=100.0, sl1=98.0, tp1=110.0, shares=10.0)
+    row = live_executor._process_momentum_ticker(plan, broker, "LIVE", _args(),
+                                                 open_positions={}, resting_coins=set())
+    assert broker.limit_calls == []
+    assert broker.bracket_calls[0][2] == pytest.approx(5.0)
+    assert row["size"] == pytest.approx(5.0)   # logs what was placed, not the full 10
 
 
 def test_tranche1_size_is_half_of_full_size_rounded():

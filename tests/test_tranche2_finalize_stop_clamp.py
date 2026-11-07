@@ -218,3 +218,27 @@ def test_major_breakout_also_gets_the_wider_cap():
               strategy="momentum", signal_type="major_breakout")
     result, _ = _run(row)
     assert result["sl1"] == pytest.approx(72.5)   # same wider cap as daily_breakout, untouched
+
+
+class _RejectingBroker(_FakeBroker):
+    def stop_loss(self, coin, is_buy_side, sz, px):
+        self.sl_calls.append((coin, is_buy_side, sz, px))
+        return {"status": "ok", "response": {"data": {"statuses": [{"error": "Order would immediately trigger"}]}}}
+
+
+@pytest.mark.parametrize("current_sz", [20.0, 12.0])   # full finalize, partial-fill widen
+def test_rejected_new_stop_never_cancels_the_old_one(current_sz):
+    # 2026-11-06 audit: a rejected SL comes back as a normal response, not an
+    # exception -- the old stop (sl_oid 222) was cancelled anyway, leaving
+    # the position with no stop at all.
+    row = _row()
+    live_executor._save_log(pd.DataFrame([row]))
+    broker = _RejectingBroker()
+    open_positions = {"FAKE": {"szi": current_sz}}
+    log_df, finalized = live_executor.reconcile_tranches(broker, open_positions=open_positions,
+                                                         open_orders=[], live=True)
+    assert broker.sl_calls
+    assert ("FAKE", 222) not in broker.cancel_calls
+    assert finalized == []
+    out = log_df.iloc[0]
+    assert out["status"] == "SL_ONLY" and int(out["sl_oid"]) == 222

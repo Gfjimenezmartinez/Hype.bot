@@ -586,12 +586,13 @@ def reconcile_open_bets(broker, args):
                         current_stop = float(row.get("current_stop_px", 0) or 0)
                         if remaining_sz > 0 and current_stop > 0:
                             try:
-                                broker.stop_loss(coin, False, remaining_sz, current_stop)
+                                new_oid = _new_stop_oid(broker.stop_loss(coin, False, remaining_sz, current_stop))
                                 if pd.notna(row.get("sl_oid")):
                                     try:
                                         broker.cancel_order(coin, int(row["sl_oid"]))
                                     except Exception:
                                         pass   # harmless if already gone
+                                log_df.loc[idx, "sl_oid"] = new_oid
                             except Exception as e:
                                 print(f"  {row['symbol']}: partial TP filled but re-sizing the "
                                       f"resting stop FAILED: {e} -- old stop still covers the "
@@ -657,12 +658,13 @@ def reconcile_open_bets(broker, args):
             if args.live:
                 try:
                     sz = float(row["size"])
-                    broker.stop_loss(coin, False, sz, new_stop)   # place new stop FIRST
+                    new_oid = _new_stop_oid(broker.stop_loss(coin, False, sz, new_stop))   # place new stop FIRST
                     if pd.notna(row.get("sl_oid")):
                         try:
                             broker.cancel_order(coin, int(row["sl_oid"]))
                         except Exception:
                             pass   # harmless if already gone -- new stop is what matters
+                    log_df.loc[idx, "sl_oid"] = new_oid
                 except Exception as e:
                     print(f"  {row['symbol']}: trailing stop update FAILED, keeping old stop: {e}")
                     new_stop = current_stop   # resting order unchanged -- don't log a stop we couldn't act on
@@ -675,6 +677,23 @@ def reconcile_open_bets(broker, args):
 # ============================================================
 # Entry
 # ============================================================
+def _new_stop_oid(resp):
+    """oid of a just-placed stop; raises if Hyperliquid rejected it.
+
+    2026-11-06 audit: both stop replacements here ignored the response, so a
+    rejected new stop still cancelled the old one (position left naked), and
+    sl_oid was never updated -- from the 2nd trail on, the cancel hit an
+    already-gone oid and every earlier trailed stop stayed resting."""
+    if not isinstance(resp, dict) or resp.get("status") == "err":
+        raise RuntimeError(f"stop rejected: {resp}")
+    statuses = resp.get("response", {}).get("data", {}).get("statuses", [])
+    errors = [st["error"] for st in statuses if isinstance(st, dict) and "error" in st]
+    if errors:
+        raise RuntimeError("stop rejected: " + "; ".join(errors))
+    oids = [st[k]["oid"] for st in statuses if isinstance(st, dict) for k in ("resting", "filled") if k in st]
+    return oids[0] if oids else None
+
+
 def _resolve_coin(symbol, broker):
     naive_coin = symbol.split("/")[0]
     try:

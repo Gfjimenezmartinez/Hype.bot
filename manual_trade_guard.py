@@ -5,7 +5,11 @@ leave the trade as is, or until 50% loss -- only for manual trades."
 A MANUAL trade is an open position this bot did not open: either no open
 tracked row in the log at all, or a tracked row with origin == "adopted".
 Bot-opened positions -- including ones the user added size to by hand --
-are not covered; they keep the bot's normal management.
+are not covered; they keep the bot's normal management, except that a
+user-placed SL/TP on one replaces the bot's own (2026-11-06, user request:
+"protect the manual adds, however use my TP and SL instead of the bot
+one") -- see bot_positions_with_user_exits() and 30_live_executor's
+defer_to_user_exits().
 
 Two rules, both applied from 30_live_executor.run_once() every pass
 (manage-only passes included):
@@ -99,11 +103,30 @@ def user_exit_orders(coin, frontend_orders, bot_oids):
     for o in frontend_orders or []:
         if o.get("coin") != coin or not (o.get("reduceOnly") or o.get("isTrigger")):
             continue
-        if float(o.get("sz", 0) or 0) <= 0:
+        # Position TP/SL set from the UI's position panel rests with sz 0 ("close
+        # the whole position") -- 2026-11-06, BTC: every such user stop/TP was
+        # skipped here, so the bot never saw them and stacked its own.
+        if float(o.get("sz", 0) or 0) <= 0 and not o.get("isPositionTpsl"):
             continue
         oid = _as_oid(o.get("oid"))
         if oid is None or oid not in bot_oids:
             out.append(o)
+    return out
+
+
+def bot_positions_with_user_exits(log_df, open_positions, frontend_orders, exclude_coins=(),
+                                  extra_bot_oids=()):
+    """{coin: [user SL/TP orders]} for BOT-opened positions the user put their
+    own SL/TP on. The bot keeps protecting them, but at the user's levels."""
+    bot_oids = bot_order_oids(log_df, extra_bot_oids)
+    manual = manual_positions(log_df, open_positions, exclude_coins)
+    out = {}
+    for coin in open_positions:
+        if coin in manual or coin in exclude_coins:
+            continue
+        orders = user_exit_orders(coin, frontend_orders, bot_oids)
+        if orders:
+            out[coin] = orders
     return out
 
 
