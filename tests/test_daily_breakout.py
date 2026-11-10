@@ -186,3 +186,41 @@ def test_short_breakdown_fully_reversed_does_not_fire():
     assert mb._compute_daily_breakout("DUMP", df) is None
     df = _daily_df(daily_return=-0.25, vol_multiple=3.0, forming_return=0.05)   # most of the drop held
     assert mb._compute_daily_breakout("DUMP", df)["direction"] == "SHORT"
+
+
+# ============================================================
+# 2026-11-09: long breakout bars that closed off their highs are skipped
+# ============================================================
+
+def _with_bar_range(df, high_mult, low_mult):
+    df = df.copy()
+    df["high"] = df["close"] * 1.001
+    df["low"] = df["close"] * 0.999
+    c = df["close"].iloc[-2]
+    df.iloc[-2, df.columns.get_loc("high")] = c * high_mult
+    df.iloc[-2, df.columns.get_loc("low")] = c * low_mult
+    return df
+
+
+def test_long_breakout_closing_near_its_high_still_fires():
+    df = _with_bar_range(_daily_df(daily_return=0.15, vol_multiple=3.0), 1.01, 0.88)
+    sig = mb._compute_daily_breakout("UP", df)
+    assert sig is not None and sig["direction"] == "LONG"
+
+
+def test_long_breakout_closing_mid_range_is_skipped():
+    # NXPC 11/9 shape: closed at ~50% of the day's range
+    df = _with_bar_range(_daily_df(daily_return=0.15, vol_multiple=3.0), 1.04, 0.96)
+    assert mb._compute_daily_breakout("WICK", df) is None
+
+
+def test_long_breakout_giving_back_more_than_5pct_is_skipped():
+    # close location 0.75 passes, but the close is 6% under the high
+    df = _with_bar_range(_daily_df(daily_return=0.15, vol_multiple=3.0), 1.06, 0.82)
+    assert mb._compute_daily_breakout("FADE", df) is None
+
+
+def test_short_breakout_is_not_filtered_by_close_location():
+    df = _with_bar_range(_daily_df(daily_return=-0.15, vol_multiple=3.0), 1.04, 0.96)
+    sig = mb._compute_daily_breakout("DOWN", df)
+    assert sig is not None and sig["direction"] == "SHORT"

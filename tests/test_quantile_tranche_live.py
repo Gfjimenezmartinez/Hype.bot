@@ -63,13 +63,13 @@ def test_unmapped_ticker_falls_back_to_fixed_fraction(monkeypatch):
     monkeypatch.setattr(dl, "SYMBOLS", {})
     monkeypatch.setattr(dl, "COMMON_SYMBOLS", {})
     target = live_executor._quantile_tranche2_target("NOPE", "SHORT", entry=100.0, sl1=110.0)
-    assert target == pytest.approx(100.0 + live_executor.TRANCHE_ADD_FRACTION * (110.0 - 100.0))
+    assert target is None   # 2026-11-09: no quantile -> no add, never the halfway fallback
 
 
 def test_insufficient_history_falls_back(monkeypatch):
     monkeypatch.setattr(dl, "fetch_ohlcv", lambda symbol, period_days=90: _synthetic_df(n=10))
     target = live_executor._quantile_tranche2_target("BTC", "SHORT", entry=100.0, sl1=110.0)
-    assert target == pytest.approx(100.0 + live_executor.TRANCHE_ADD_FRACTION * (110.0 - 100.0))
+    assert target is None   # 2026-11-09: no quantile -> no add, never the halfway fallback
 
 
 def test_fetch_exception_falls_back_not_raises(monkeypatch):
@@ -77,7 +77,7 @@ def test_fetch_exception_falls_back_not_raises(monkeypatch):
         raise RuntimeError("network down")
     monkeypatch.setattr(dl, "fetch_ohlcv", _raise)
     target = live_executor._quantile_tranche2_target("BTC", "SHORT", entry=100.0, sl1=110.0)
-    assert target == pytest.approx(100.0 + live_executor.TRANCHE_ADD_FRACTION * (110.0 - 100.0))
+    assert target is None   # 2026-11-09: no quantile -> no add, never the halfway fallback
 
 
 def test_extreme_volatility_result_still_clamped_short_of_the_stop(monkeypatch):
@@ -98,7 +98,7 @@ def test_zero_stop_distance_falls_back_not_zero_division(monkeypatch):
     # entry == sl1 -- buffer computation would be 0, must fall back cleanly
     # rather than dividing by zero or returning a degenerate target.
     target = live_executor._quantile_tranche2_target("BTC", "SHORT", entry=100.0, sl1=100.0)
-    assert target == pytest.approx(100.0)   # fixed-fraction fallback with zero distance is just entry
+    assert target is None
 
 
 def test_custom_step_parameter_is_respected():

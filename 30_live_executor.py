@@ -772,7 +772,7 @@ def _tranche2_too_close_to_stop(entry: float, sl1: float, target: float) -> bool
 
 
 def _quantile_tranche2_target(ticker: str, direction: str, entry: float, sl1: float,
-                              step: float = QUANTILE_TRANCHE_LIVE_STEP) -> float:
+                              step: float = QUANTILE_TRANCHE_LIVE_STEP):
     """Computes the tranche-2 trigger price from the ticker's own recent
     return-distribution quantile ladder (17_trade_planner.quantile_levels())
     instead of a fixed fraction of the stop distance -- see this function's
@@ -787,7 +787,12 @@ def _quantile_tranche2_target(ticker: str, direction: str, entry: float, sl1: fl
     land beyond the stop for a young/thin-history ticker; the tranche
     add must never trigger somewhere tranche 1's own stop would already
     have fired first."""
-    fallback = entry + TRANCHE_ADD_FRACTION * (sl1 - entry)
+    # 2026-11-09 (user: "2nd limit should be at the 90th quantile if short or
+    # 10th if long" -- NXPC's add sat at the halfway point because the quantile
+    # lookup failed in that process and this silently used the old 50% formula).
+    # No quantile -> no add (None): the caller skips tranche 2 and tranche 1
+    # stays half size. Never a midpoint add.
+    fallback = None
     try:
         import data_loader as dl   # local import, see _process_ticker's own comment on why
         symbol = dl.SYMBOLS.get(ticker) or dl.COMMON_SYMBOLS.get(ticker)
@@ -6164,7 +6169,11 @@ def _place_ticker_entry(base_row, ticker, coin, plan, broker, args, is_buy, sz, 
         # so the "pullback" add sat ABOVE the market and filled 6s after
         # tranche 1 -- double size at once instead of an add on a dip).
         tranche2_trigger_px = _quantile_tranche2_target(ticker, plan["direction"], tolerant_entry_px, plan["sl1"])
-        if _tranche2_too_close_to_stop(tolerant_entry_px, plan["sl1"], tranche2_trigger_px):
+        if tranche2_trigger_px is None:
+            print(f"  {ticker}: no {QUANTILE_TRANCHE_LIVE_STEP:.0%} quantile level available -- skipping "
+                  f"the tranche-2 add (never a halfway-to-stop add), tranche 1 stays half size.")
+            use_tranches = False
+        elif _tranche2_too_close_to_stop(tolerant_entry_px, plan["sl1"], tranche2_trigger_px):
             print(f"  {ticker}: tranche-2 add ${tranche2_trigger_px:,.4g} sits on top of sl1 "
                   f"${plan['sl1']:,.4g} -- skipping the add, tranche 1 stays half size.")
             use_tranches, tranche2_trigger_px = False, None
@@ -7008,7 +7017,11 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
         # so the "pullback" add sat ABOVE the market and filled 6s after
         # tranche 1 -- double size at once instead of an add on a dip).
         tranche2_trigger_px = _quantile_tranche2_target(ticker, plan["direction"], tolerant_entry_px, plan["sl1"])
-        if _tranche2_too_close_to_stop(tolerant_entry_px, plan["sl1"], tranche2_trigger_px):
+        if tranche2_trigger_px is None:
+            print(f"  {ticker}: no {QUANTILE_TRANCHE_LIVE_STEP:.0%} quantile level available -- skipping "
+                  f"the tranche-2 add (never a halfway-to-stop add), tranche 1 stays half size.")
+            use_tranches = False
+        elif _tranche2_too_close_to_stop(tolerant_entry_px, plan["sl1"], tranche2_trigger_px):
             print(f"  {ticker}: tranche-2 add ${tranche2_trigger_px:,.6g} sits on top of sl1 "
                   f"${plan['sl1']:,.6g} -- skipping the add, tranche 1 stays half size.")
             use_tranches, tranche2_trigger_px = False, None

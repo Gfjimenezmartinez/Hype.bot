@@ -243,6 +243,14 @@ DAILY_BREAKOUT_ZSCORE_MIN = 2.5     # same convention/value as BREAKOUT_ZSCORE_M
                                      # coin's own trailing daily-return distribution.
 DAILY_BREAKOUT_VOLZ_MIN = 1.0       # matches BREAKOUT_VOLZ_MIN
 DAILY_BREAKOUT_CONVICTION_BASE = 0.55   # matches BREAKOUT_CONVICTION_BASE
+DAILY_BREAKOUT_LONG_MIN_CLOSE_LOCATION = 0.7   # 2026-11-09 (user: "stop catching the top",
+                                     # NXPC): a LONG breakout bar must close in the top 30% of its
+DAILY_BREAKOUT_LONG_MAX_GIVEBACK = 0.05        # own high-low range AND within 5% of its high.
+                                     # Replay, 519 daily-breakout longs on 75 Hyperliquid perps
+                                     # 2025-01..2026-10 (live stop/1R/5-day rule, fees): the 136 that
+                                     # fail either test averaged -0.19R (t=-2.9, negative in both
+                                     # halves); the 383 kept +0.07R. NXPC 11/9 closed at 52% of its
+                                     # range. Shorts: no consistent pattern, not filtered.
 DAILY_BREAKOUT_MIN_KEPT = 0.5       # live price must still hold at least this fraction of
                                      # the breakout bar's move. 2026-10-22: the signal judges
                                      # YESTERDAY's closed bar, so it stayed "live" all day while
@@ -330,6 +338,14 @@ def _compute_daily_breakout(name: str, df: pd.DataFrame):
     base, breakout_close = float(close.iloc[-3]), float(close.iloc[-2])
     if breakout_close == base or (price - base) / (breakout_close - base) < DAILY_BREAKOUT_MIN_KEPT:
         return None   # move already given back -- see DAILY_BREAKOUT_MIN_KEPT
+    if direction == "LONG" and {"high", "low"} <= set(df.columns):
+        bar_hi, bar_lo = float(df["high"].iloc[-2]), float(df["low"].iloc[-2])
+        if bar_hi > bar_lo:
+            close_location = (breakout_close - bar_lo) / (bar_hi - bar_lo)
+            giveback = (bar_hi - breakout_close) / breakout_close
+            if (close_location < DAILY_BREAKOUT_LONG_MIN_CLOSE_LOCATION
+                    or giveback > DAILY_BREAKOUT_LONG_MAX_GIVEBACK):
+                return None   # breakout day sold off from its high -- see the constants
     # Same stop/target formula and 1-5% cap as _compute_breakout() above,
     # reused unvalidated rather than guessed at fresh -- revisit with real
     # daily_breakout trade data once there's enough of it to judge by,
