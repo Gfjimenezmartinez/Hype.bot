@@ -141,6 +141,7 @@ from risk_guards import _check_cooldown_guard, _check_loss_streak_guard, _kelly_
 import portfolio_allocator
 import alt_executor   # live alt-strategy packages (vol breakout/pairs/carry/LST), 2026-10-20
 import manual_trade_guard   # manual trades: hands-off if user set SL/TP, closed at -50% ROE (2026-11-03)
+import key_levels   # weekly key S/R watch-list: alerts + shadow entry caution only (2026-11-08)
 
 _r17 = _im("17_trade_planner")
 generate_plan = _r17.generate_plan
@@ -574,8 +575,10 @@ def kelly_drawdown_limit(kelly_fraction: float, confidence: float) -> float:
     return 1.0 - confidence ** (kelly_fraction / (2.0 - kelly_fraction))
 
 
-OVERALL_DRAWDOWN_KILL_SWITCH_PCT = kelly_drawdown_limit(KELLY_FRACTION, KILL_SWITCH_CONFIDENCE)
-                            # ~0.348 (was flat 0.60; briefly off 2026-10-30)
+OVERALL_DRAWDOWN_KILL_SWITCH_PCT = 0.30
+                            # 2026-11-09: flat 30% (user: "do 30%"), tighter than the
+                            # Kelly-derived ~0.348 (kelly_drawdown_limit above, kept
+                            # for reference); was flat 0.60 before 10/30
                             # account-wide, peak-equity-relative
                             # kill switch (2026-07-29, explicit user request:
                             # "what percentage of [the account] should we lose
@@ -1288,8 +1291,8 @@ MOMENTUM_RATCHET_MIN_STEP_PCT = 0.01
 MOMENTUM_ENTRY_PRICE_TOLERANCE = 0.004
 MOMENTUM_STALE_ENTRY_MINUTES = 45
 STALE_ENTRY_OWN_ORDER_WINDOW_MS = 120_000   # stale-entry cancel: orders placed within 2 min of the row = this entry's own
-MOMENTUM_DRAWDOWN_KILL_SWITCH_PCT = 1.0    # OFF 2026-10-30 (explicit user request; was 0.35,
-                            # set back to re-enable).
+MOMENTUM_DRAWDOWN_KILL_SWITCH_PCT = 0.35   # ON again 2026-11-09 (user: "add the kill switch");
+                            # was OFF (1.0) 2026-10-30 at user request.
                             # was 0.20 -- raised 2026-07-22 after it
                             # engaged at a real 27.5% drawdown ($400.92 vs peak
                             # $552.68) and blocked new entries at exactly the point a
@@ -1399,6 +1402,7 @@ WEEKLY_RSI_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, "shadow_weekly_rsi_log.csv"
 # No entry is blocked or resized off this yet.
 WEEKLY_RSI_SHADOW_LEVEL = 50.0
 _weekly_rsi_cache = {}
+KEY_LEVELS_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, "shadow_key_levels_log.csv")   # remapped per-profile in main()
 TOKEN_UNLOCK_SHADOW_MIN_PCT = 2.0
 ORDERBOOK_IMBALANCE_LOG_PATH = os.path.join(SUITE_DIR, "orderbook_imbalance_log.csv")   # remapped per-profile in main()
 ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH = os.path.join(SUITE_DIR, "orderbook_imbalance_weighted_log.csv")
@@ -6251,6 +6255,8 @@ def _place_ticker_entry(base_row, ticker, coin, plan, broker, args, is_buy, sz, 
                                 plan["entry"], plan.get("conviction"))
             _log_shadow_weekly_rsi(ticker, coin, plan["direction"], "meanrevert",
                                    plan["entry"], plan.get("conviction"))
+            _log_shadow_key_levels(ticker, coin, plan["direction"], "meanrevert",
+                                   plan["entry"], plan.get("conviction"))
             if use_tranches:
                 try:
                     t2_resp = _retry(lambda: broker.limit_entry(coin, is_buy, entry_sz, tranche2_trigger_px))
@@ -6521,6 +6527,42 @@ def _log_shadow_weekly_rsi(ticker, coin, direction, strategy, entry, conviction)
                   f"WOULD have blocked this LONG; logged only, order unaffected.")
     except Exception as e:
         print(f"  [shadow-weekly-rsi] logging failed for {ticker} (non-fatal, no order affected): {e}")
+
+
+def _log_shadow_key_levels(ticker, coin, direction, strategy, entry, conviction):
+    """Logging ONLY -- never places, cancels, or influences any real order.
+    would_caution = a LONG with a weekly key resistance within
+    key_levels.ENTRY_CAUTION_PCT above entry, or a SHORT with a key support
+    that close below (2026-11-08, user: weekly research should make the bot
+    cautious near key levels). Grade against exchange fills before it ever
+    blocks or resizes anything. Never raises."""
+    try:
+        chk = key_levels.entry_check(coin, direction, entry)
+        if chk is None:
+            return
+        row = {"timestamp": _utc_now_naive().isoformat(), "ticker": ticker, "coin": coin,
+               "direction": direction, "strategy": strategy, "entry": entry,
+               "conviction": conviction, **chk}
+        is_new = not os.path.exists(KEY_LEVELS_SHADOW_LOG_PATH)
+        pd.DataFrame([row]).to_csv(KEY_LEVELS_SHADOW_LOG_PATH, mode="a", header=is_new, index=False)
+        if chk["would_caution"]:
+            lvl = chk["r1"] if direction == "LONG" else chk["s1"]
+            print(f"  [shadow-key-levels] {ticker}: {direction} at {entry:.6g} runs into key "
+                  f"{'resistance' if direction == 'LONG' else 'support'} {lvl:.6g} -- WOULD caution; "
+                  f"logged only, order unaffected.")
+    except Exception as e:
+        print(f"  [shadow-key-levels] logging failed for {ticker} (non-fatal, no order affected): {e}")
+
+
+def _check_key_levels(broker, open_positions):
+    """Per-cycle key-level watch (alerts + key_levels_log.csv) and the
+    Sunday research refresh trigger. Alert/log only; never raises."""
+    try:
+        mids = broker.get_live_mids()
+        held = {c: (p.get("side") or "").upper() or None for c, p in (open_positions or {}).items()}
+        key_levels.check_cycle(mids, alert=_alert_and_print, held={c: s for c, s in held.items() if s})
+    except Exception as e:
+        print(f"  [key-levels] check failed (non-fatal): {e}")
 
 
 def _log_orderbook_imbalance(ticker, coin, direction, ob, vetoed):
@@ -6989,10 +7031,14 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
                   f"tranche2={entry_sz} @ ${tranche2_trigger_px:,.6g} (contingent add, "
                   f"cancelled if sl1 fires first)  conviction={plan['conviction']:.2f}  [momentum]")
         else:
+            # majors_breakout plans (daily breakout, cascade) carry swing/day_score
+            # None -- formatting them with :.0f crashed every such entry whose
+            # tranche-2 add was skipped (ETH cascade short, 2026-11-08).
+            _sc = lambda v: "n/a" if v is None or pd.isna(v) else f"{float(v):.0f}"
             print(f"\n  {ticker} ({coin})  {plan['direction']}  {leverage}x  size={entry_sz}  "
                   f"entry~${plan['entry']:,.6g}  sl1=${plan['sl1']:,.6g}  tp1=${plan['tp1']:,.6g}  "
-                  f"conviction={plan['conviction']:.2f} (swing={plan['swing_score']:.0f} day={plan['day_score']:.0f})"
-                  f"  [momentum]")
+                  f"conviction={plan['conviction']:.2f} (swing={_sc(plan.get('swing_score'))} "
+                  f"day={_sc(plan.get('day_score'))})  [momentum]")
 
         status, detail, sl_oid = "DRY_RUN", "no order sent", None
         tranche2_oid, tranche2_status = None, None
@@ -7035,6 +7081,8 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
                 _log_shadow_btc_vol(ticker, coin, plan["direction"], "momentum",
                                     plan["entry"], plan.get("conviction"))
                 _log_shadow_weekly_rsi(ticker, coin, plan["direction"], "momentum",
+                                       plan["entry"], plan.get("conviction"))
+                _log_shadow_key_levels(ticker, coin, plan["direction"], "momentum",
                                        plan["entry"], plan.get("conviction"))
                 if use_tranches:
                     try:
@@ -8626,6 +8674,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                                                                      frontend_orders, args.profile))
     check_manual_tilt(broker, open_positions, live=args.live)
     _log_oi_snapshot(broker)
+    _check_key_levels(broker, open_positions)
 
     # Alt-strategy packages (2026-10-20): managed on EVERY pass, before any
     # early return below, so exits/leg-integrity run even when new entries
@@ -9404,7 +9453,7 @@ def main():
     global PENDING_NEWS_FLIP_STATE_PATH, SHADOW_ALLOCATOR_LOG_PATH, NEWS_AI_AUTONOMOUS_STATE_PATH
     global QUANTILE_TRANCHE_SHADOW_LOG_PATH, ORDERBOOK_IMBALANCE_LOG_PATH, STOP_COVERAGE_ALERT_STATE_PATH
     global EFFICIENCY_RATIO_SHADOW_LOG_PATH, TOKEN_UNLOCK_SHADOW_LOG_PATH
-    global BTC_VOL_SHADOW_LOG_PATH, WEEKLY_RSI_SHADOW_LOG_PATH
+    global BTC_VOL_SHADOW_LOG_PATH, WEEKLY_RSI_SHADOW_LOG_PATH, KEY_LEVELS_SHADOW_LOG_PATH
     global BOOK_PRESSURE_LOG_PATH, ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH
     if args.profile != "main":
         LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_orders_log.csv")
@@ -9421,6 +9470,7 @@ def main():
         TOKEN_UNLOCK_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_token_unlock_log.csv")
         BTC_VOL_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_btc_vol_log.csv")
         WEEKLY_RSI_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_weekly_rsi_log.csv")
+        KEY_LEVELS_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_key_levels_log.csv")
         ORDERBOOK_IMBALANCE_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_orderbook_imbalance_log.csv")
         ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH = os.path.join(
             SUITE_DIR, f"{args.profile}_orderbook_imbalance_weighted_log.csv")

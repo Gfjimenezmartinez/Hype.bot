@@ -69,6 +69,19 @@ def _token_unlocks_isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(token_unlocks, "refresh_in_background_if_stale", lambda *a, **k: False)
 
 
+@pytest.fixture(autouse=True)
+def _key_levels_isolated(monkeypatch, tmp_path):
+    """2026-11-08: the executor's per-cycle key-level check writes state/log
+    files, fetches daily bars and can spawn the weekly research refresh
+    (which rewrites the REAL key_levels.json). All paths go to tmp, no fetch,
+    no spawn, unless a test installs its own."""
+    import key_levels
+    for name in ("LEVELS_PATH", "STATE_PATH", "LOG_PATH", "REPORT_PATH"):
+        monkeypatch.setattr(key_levels, name, str(tmp_path / os.path.basename(getattr(key_levels, name))))
+    monkeypatch.setattr(key_levels, "maybe_spawn_weekly_refresh", lambda *a, **k: False)
+    monkeypatch.setattr(key_levels, "fetch_daily_closes", lambda *a, **k: None)
+
+
 # Read-only config, not something the bot writes -- tests may rely on its contents.
 _LIVE_EXECUTOR_PATHS_KEPT_REAL = {"ALERTS_CONFIG_PATH"}
 

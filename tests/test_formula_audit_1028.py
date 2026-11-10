@@ -268,5 +268,7 @@ def test_kelly_drawdown_kill_switch_matches_the_drawdown_law():
     # half-Kelly tolerates a deeper drawdown; full Kelly: P(DD >= D) = 1 - D
     assert live_executor.kelly_drawdown_limit(0.5, 0.05) > d
     assert abs(live_executor.kelly_drawdown_limit(1.0, 0.05) - 0.95) < 1e-12
-    assert live_executor.OVERALL_DRAWDOWN_KILL_SWITCH_PCT == live_executor.kelly_drawdown_limit(
+    # 2026-11-09: live switch is a flat 30%, deliberately tighter than the Kelly limit
+    assert live_executor.OVERALL_DRAWDOWN_KILL_SWITCH_PCT == 0.30
+    assert live_executor.OVERALL_DRAWDOWN_KILL_SWITCH_PCT < live_executor.kelly_drawdown_limit(
         live_executor.KELLY_FRACTION, live_executor.KILL_SWITCH_CONFIDENCE)

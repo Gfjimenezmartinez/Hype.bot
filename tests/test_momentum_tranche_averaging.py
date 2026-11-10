@@ -175,6 +175,21 @@ def test_tranche2_add_sitting_on_the_stop_is_skipped(monkeypatch):
     assert row["size"] == pytest.approx(5.0)   # logs what was placed, not the full 10
 
 
+def test_skipped_add_on_a_plan_without_screener_scores_still_enters(monkeypatch):
+    # ETH cascade short 2026-11-08: majors_breakout plans carry swing/day_score
+    # None; the skip path's single-entry print formatted them with :.0f and
+    # crashed every cycle, so the entry was never placed.
+    monkeypatch.setattr(live_executor, "_quantile_tranche2_target",
+                        lambda ticker, direction, entry, sl1: sl1 + 0.02)
+    broker = _FakeBroker()
+    plan = _plan(direction="LONG", entry=100.0, sl1=98.0, tp1=110.0, shares=10.0)
+    plan["swing_score"], plan["day_score"] = None, None
+    row = live_executor._process_momentum_ticker(plan, broker, "LIVE", _args(),
+                                                 open_positions={}, resting_coins=set())
+    assert row["status"] != "ERROR"
+    assert broker.bracket_calls[0][2] == pytest.approx(5.0)
+
+
 def test_tranche1_size_is_half_of_full_size_rounded():
     broker = _FakeBroker()
     plan = _plan(shares=10.0)
