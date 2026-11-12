@@ -55,8 +55,14 @@ SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 # shadow grade was 13 kalman_spread signals, 0 wins, -2.11% each, vs the peer
 # design's -0.40%/trade in its study. vol_breakout off too (user, 10/29):
 # shadow grade 34 signals, 15% win, -1.12% each. Off signals still shadow-log via 67.
+# short_squeeze ENTRIES off 2026-11-12 (user): 20 of 20 triggered shadow signals
+# since 10/28 hit SL (10/10 since the 11/10 clean epoch; P < 1% at the study's
+# 38.6% win rate), live 0/3 for -$5.00, and its own study never showed an edge
+# (-0.03R). This only stops NEW packages -- the main bot's mid-trade squeeze-risk
+# force-close (30_live_executor manage_open_positions, funding crowding pctile)
+# is independent of this flag and stays on.
 LIVE_ENABLED = {"vol_breakout": False, "pairs": False, "funding_carry": False, "lst_arb": False,
-                "short_squeeze": True, "peer_pairs": True}
+                "short_squeeze": False, "peer_pairs": True}
 BREAKOUT_STRATEGIES = ("vol_breakout", "short_squeeze")   # resting stop entry(s) -> ARMED/FILLED lifecycle
 RISK_PCT = 0.005
 PACKAGE_MAX_GROSS_PCT = 0.50

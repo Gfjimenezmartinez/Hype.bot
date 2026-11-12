@@ -98,7 +98,20 @@ def test_sized_like_the_vbo_long_side_and_refuses_outside_box():
         assert legs is None and "box" in why
 
 
-def test_arms_one_buy_stop_no_children():
+def _live(monkeypatch):
+    # live entries are OFF since 2026-11-12; the lifecycle tests below exercise
+    # the code path that would run if it were ever re-enabled.
+    monkeypatch.setitem(ax.LIVE_ENABLED, "short_squeeze", True)
+
+
+def test_live_entries_off_places_nothing():
+    b = FakeBroker({"SOL": 106.0})
+    assert ax.open_from_signals(b, [_sig()], live=True, busy_coins=set()) == []
+    assert not any(c[0] == "stop_entry" for c in b.calls)
+
+
+def test_arms_one_buy_stop_no_children(monkeypatch):
+    _live(monkeypatch)
     b = FakeBroker({"SOL": 106.0})
     p = ax.open_from_signals(b, [_sig()], live=True, busy_coins=set())[0]
     entries = [c for c in b.calls if c[0] == "stop_entry"]
@@ -106,18 +119,21 @@ def test_arms_one_buy_stop_no_children():
     assert not any(c[0] in ("stop", "tp") for c in b.calls)
 
 
-def test_dry_run_places_nothing():
+def test_dry_run_places_nothing(monkeypatch):
+    _live(monkeypatch)
     b = FakeBroker({"SOL": 106.0})
     assert ax.open_from_signals(b, [_sig()], live=False, busy_coins=set()) == []
     assert not any(c[0] == "stop_entry" for c in b.calls)
 
 
-def test_skips_coin_held_by_main_book():
+def test_skips_coin_held_by_main_book(monkeypatch):
+    _live(monkeypatch)
     b = FakeBroker({"SOL": 106.0})
     assert ax.open_from_signals(b, [_sig()], live=True, busy_coins={"SOL"}) == []
 
 
-def test_fill_gets_sl_tp_then_time_stop():
+def test_fill_gets_sl_tp_then_time_stop(monkeypatch):
+    _live(monkeypatch)
     b = FakeBroker({"SOL": 106.0})
     ax.open_from_signals(b, [_sig()], live=True, busy_coins=set())
     b.positions["SOL"] = {"szi": 2.0}
@@ -133,7 +149,8 @@ def test_fill_gets_sl_tp_then_time_stop():
     assert p["status"] == "CLOSED" and p["close_reason"] == "48h time stop"
 
 
-def test_expires_untriggered_after_entry_window():
+def test_expires_untriggered_after_entry_window(monkeypatch):
+    _live(monkeypatch)
     b = FakeBroker({"SOL": 106.0})
     ax.open_from_signals(b, [_sig()], live=True, busy_coins=set())
     st = ax.load_state()
@@ -175,5 +192,6 @@ def test_router_registers_the_scanner():
     import ast
     src = open(importlib.import_module("67_alt_strategy_router").__file__, encoding="utf-8").read()
     assert '("short_squeeze", "68_short_squeeze")' in src
-    assert ax.LIVE_ENABLED["short_squeeze"] and "short_squeeze" in report.GRADERS
+    # live entries off 2026-11-12 (0/20 shadow wins); still scanned + graded in shadow
+    assert not ax.LIVE_ENABLED["short_squeeze"] and "short_squeeze" in report.GRADERS
     ast.parse(src)
