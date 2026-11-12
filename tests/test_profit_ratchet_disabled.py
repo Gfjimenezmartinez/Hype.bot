@@ -18,9 +18,11 @@ RATCHET = {"meanrevert": (0.02, 0.65, 0.005), "momentum": (0.008, 0.40, 0.01)}
 class _Broker:
     def __init__(self):
         self.stops = []
+        self.sizes = []
 
     def stop_loss(self, coin, closing_is_buy, sz, trigger_px):
         self.stops.append(trigger_px)
+        self.sizes.append(sz)
         return {"status": "ok", "response": {"data": {"statuses": [{"resting": {"oid": 7}}]}}}
 
     def round_price(self, coin, px):
@@ -109,4 +111,55 @@ def test_adopted_manual_position_never_trailed(tmp_path, monkeypatch):
         broker, {"meanrevert": {"XMR": "LONG"}},
         ratchet_params_by_strategy={"meanrevert": (0.025, 0.80, 0.005), "momentum": RATCHET["momentum"]},
         open_positions=positions, open_orders=[], live=True)
+    assert broker.stops == []
+
+
+def _tp1_setup(tmp_path, monkeypatch, pnl=2.5):
+    """Momentum long, entry 100, size 1.0, TP1 0.5 already filled (0.5 left)."""
+    positions = _setup(tmp_path, monkeypatch, "momentum")
+    df = pd.read_csv(live_executor.LOG_PATH)
+    df["tp1_oid"], df["tp1_sz"], df["tp2_oid"], df["tp2_sz"] = 11, 0.5, 12, 0.5
+    df.to_csv(live_executor.LOG_PATH, index=False)
+    positions["XMR"].update(szi=0.5, unrealized_pnl=pnl, margin_used=40.0)
+    return positions
+
+
+def _run_momentum(positions, open_orders):
+    broker = _Broker()
+    log_df, _ = live_executor.manage_open_positions(
+        broker, {"momentum": {"XMR": "LONG"}}, ratchet_params_by_strategy=RATCHET,
+        open_positions=positions, open_orders=open_orders, live=True)
+    return broker, log_df.iloc[-1]
+
+
+def test_momentum_stop_to_breakeven_after_tp1(tmp_path, monkeypatch):
+    positions = _tp1_setup(tmp_path, monkeypatch)   # +5% on the remaining 0.5
+    broker, row = _run_momentum(positions, [{"coin": "XMR", "oid": 12}])   # only TP2 resting
+    assert broker.stops == [pytest.approx(100.0)] and broker.sizes == [pytest.approx(0.5)]
+    assert row["sl1"] == pytest.approx(100.0) and "TP1 filled" in row["detail"]
+
+
+def test_momentum_breakeven_is_not_trailed_further(tmp_path, monkeypatch):
+    positions = _tp1_setup(tmp_path, monkeypatch)
+    _run_momentum(positions, [{"coin": "XMR", "oid": 12}])
+    broker, _ = _run_momentum(positions, [{"coin": "XMR", "oid": 12}])   # next cycle
+    assert broker.stops == []
+
+
+def test_momentum_tp1_still_resting_keeps_stop(tmp_path, monkeypatch):
+    positions = _tp1_setup(tmp_path, monkeypatch)
+    broker, _ = _run_momentum(positions, [{"coin": "XMR", "oid": 11}, {"coin": "XMR", "oid": 12}])
+    assert broker.stops == []
+
+
+def test_momentum_full_size_without_tp1_fill_keeps_stop(tmp_path, monkeypatch):
+    positions = _tp1_setup(tmp_path, monkeypatch)
+    positions["XMR"]["szi"] = 1.0   # open-orders fetch came back empty, but nothing was sold
+    broker, _ = _run_momentum(positions, [])
+    assert broker.stops == []
+
+
+def test_momentum_below_entry_after_tp1_keeps_stop(tmp_path, monkeypatch):
+    positions = _tp1_setup(tmp_path, monkeypatch, pnl=-0.5)   # price 99, under breakeven
+    broker, _ = _run_momentum(positions, [{"coin": "XMR", "oid": 12}])
     assert broker.stops == []

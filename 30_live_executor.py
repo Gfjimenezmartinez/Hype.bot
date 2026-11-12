@@ -3875,6 +3875,23 @@ def _finalize_forced_close(log_df, idx, broker, coin, reason=None):
 SIGNAL_INVALIDATION_EXEMPT_TICKERS = {"KBONK", "DASH", "USELESS"}
 
 
+def _tp1_filled(row, pos, open_orders):
+    """True once TP1 has taken its slice: the TP1 order is no longer resting
+    AND the live position has shrunk by at least half of tp1_sz from the
+    logged size (`size` is the filled size, updated on tranche-2 fills).
+    Both are required, so a failed open-orders fetch (empty list) alone
+    can't trigger it, and neither can a position that never had a TP1."""
+    tp1_oid, tp1_sz, size = row.get("tp1_oid"), row.get("tp1_sz"), row.get("size")
+    if pd.isna(tp1_oid) or pd.isna(tp1_sz) or pd.isna(size) or float(tp1_sz) <= 0:
+        return False
+    coin = row.get("coin")
+    resting = {int(o["oid"]) for o in (open_orders or [])
+               if o.get("coin") == coin and o.get("oid") is not None}
+    if int(float(tp1_oid)) in resting:
+        return False
+    return abs(float(pos["szi"])) <= float(size) - 0.5 * float(tp1_sz)
+
+
 def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_params_by_strategy,
                            open_positions=None, open_orders=None,
                            skip_invalidation_coins=None, live=True, allow_news_flip=False,
@@ -4563,21 +4580,32 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
         # Trailing-stop ratchet OFF for these strategies (2026-10-06, user request after
         # XMR/kBONK were ratcheted out at +$1.67/+$0.43). Peak is still tracked above
         # (MFE data). See PROFIT_RATCHET_DISABLED_STRATEGIES for the evidence.
-        if (strategy or "meanrevert") in PROFIT_RATCHET_DISABLED_STRATEGIES:
-            continue
         if origin == "adopted":
             continue   # tuned on the bot's own meanrevert trades -- never trails a manual trade's stop
 
-        trigger_price_pct, lock_fraction, min_step_pct = ratchet_params_by_strategy.get(
-            strategy, ratchet_params_by_strategy["meanrevert"])
+        if (strategy or "meanrevert") in PROFIT_RATCHET_DISABLED_STRATEGIES:
+            # No trailing for these, but once TP1 has filled the rest of the
+            # position goes to breakeven (2026-11-12, user request after
+            # GRAM/HYPE banked TP1 with the stop still at the entry-time level).
+            if not _tp1_filled(row, pos, open_orders):
+                continue
+            target_sl = entry_px
+            min_step_pct = 0.0
+            if (current_px <= target_sl) if is_buy else (current_px >= target_sl):
+                continue   # already through breakeven -- keep the original stop
+            sl_reason = "TP1 filled, SL to breakeven"
+        else:
+            trigger_price_pct, lock_fraction, min_step_pct = ratchet_params_by_strategy.get(
+                strategy, ratchet_params_by_strategy["meanrevert"])
 
-        if favorable_pct < trigger_price_pct:
-            continue
+            if favorable_pct < trigger_price_pct:
+                continue
 
-        breakeven = entry_px
-        ratcheted = (entry_px + lock_fraction * (peak_px - entry_px) if is_buy
-                     else entry_px - lock_fraction * (entry_px - peak_px))
-        target_sl = max(breakeven, ratcheted) if is_buy else min(breakeven, ratcheted)
+            breakeven = entry_px
+            ratcheted = (entry_px + lock_fraction * (peak_px - entry_px) if is_buy
+                         else entry_px - lock_fraction * (entry_px - peak_px))
+            target_sl = max(breakeven, ratcheted) if is_buy else min(breakeven, ratcheted)
+            sl_reason = "profit ratchet"
 
         current_sl = float(row["sl1"])
         improved = (target_sl > current_sl * (1 + min_step_pct) if is_buy
@@ -4586,7 +4614,7 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
             continue
 
         if not live:
-            print(f"  [DRY RUN] {row['ticker']} ({coin}): profit ratchet would move SL to "
+            print(f"  [DRY RUN] {row['ticker']} ({coin}): {sl_reason} would move SL to "
                   f"${target_sl:,.4g} (ROE {roe:+.1%}, peak ${peak_px:,.4g}) -- no order sent. "
                   f"NOTE: peak_price was still updated in the log above for accurate tracking "
                   f"even in dry run.")
@@ -4601,7 +4629,7 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
             # New SL is live BEFORE cancelling the old one -- never a window
             # with zero protection (a brief overlap of two SLs is harmless,
             # both reduce-only).
-            _cancel_superseded_order(broker, coin, row["sl_oid"], "profit ratchet, SL moved")
+            _cancel_superseded_order(broker, coin, row["sl_oid"], f"{sl_reason}, SL moved")
             new_oids = _order_oids(new_sl_resp)
             log_df.loc[idx, "sl_oid"] = new_oids[0] if new_oids else row["sl_oid"]
             log_df.loc[idx, "sl1"] = target_sl
@@ -4617,12 +4645,12 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
             # tp2_oid is the fix; they were never modified by the ratchet in
             # the first place, only cancelled by the block this replaced.
 
-            log_df.loc[idx, "detail"] = (f"profit ratchet: SL moved to {target_sl:.6g} "
+            log_df.loc[idx, "detail"] = (f"{sl_reason}: SL moved to {target_sl:.6g} "
                                           f"(ROE {roe:.1%}, peak {peak_px:.6g})")
-            print(f"  {row['ticker']} ({coin}): profit ratchet — SL moved to ${target_sl:,.4g} "
+            print(f"  {row['ticker']} ({coin}): {sl_reason} — SL moved to ${target_sl:,.4g} "
                   f"(ROE {roe:+.1%}, peak ${peak_px:,.4g}).")
         except Exception as e:
-            print(f"  {row['ticker']} ({coin}): profit ratchet SL update FAILED "
+            print(f"  {row['ticker']} ({coin}): {sl_reason} SL update FAILED "
                   f"(original SL still live): {e}")
 
     _save_log(log_df)
