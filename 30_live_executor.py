@@ -1162,6 +1162,12 @@ MOMENTUM_SIGNAL_PERSISTENCE_SCANS = 3   # 2026-08-21 -- THIS FILE, unlike
                                 # on this constant for the LIT/AVAX/DOT/HYPE incident class
                                 # this exists to prevent -- same fix, same number, now applied
                                 # to the copy that's actually trading real money.
+MAJORS_BREAKOUT_PERSISTENCE_SCANS = 2   # 2026-11-12 (user): BTC/ETH majors-breakout only.
+                                # Replay of the 18 BTC/ETH majors-breakout episodes in
+                                # bot_logs/main_live.log 10/26-11/13 (5m bars, live 1.7x target,
+                                # 24h cap): entering on scan 1 +0.41R/trade (n=18), scan 2 +0.38R
+                                # (n=9), scan 3 +0.01R (n=5). The 11/13 BTC dump reached 2/3 and
+                                # was never entered. Every other momentum signal keeps 3.
 MOMENTUM_CHASE_RSI_MAX = 90.0    # 2026-08-21, explicit user incident: ETH swing RSI hit 97.5
                                   # then 98.8 while the account tried to time entries off it.
                                   # exhaustion_score/explosion_score are WEIGHTED composites --
@@ -1969,11 +1975,13 @@ def _filter_by_signal_persistence(plans, open_positions):
         prior = streaks.get(key, {"count": 0})
         count = int(prior.get("count", 0)) + 1
         streaks[key] = {"count": count, "last_seen": now_iso}
-        if count >= MOMENTUM_SIGNAL_PERSISTENCE_SCANS:
+        needed = (MAJORS_BREAKOUT_PERSISTENCE_SCANS if plan.get("signal_type") == "major_breakout"
+                  else MOMENTUM_SIGNAL_PERSISTENCE_SCANS)
+        if count >= needed:
             passed.append(plan)
         else:
             print(f"  {coin} {plan['direction']}: signal seen {count}/"
-                  f"{MOMENTUM_SIGNAL_PERSISTENCE_SCANS} consecutive scans -- "
+                  f"{needed} consecutive scans -- "
                   f"waiting for persistence before entering.")
 
     # Any (coin, direction) tracked from a prior cycle but NOT re-seen this
@@ -5893,6 +5901,61 @@ def _liquidity_skip_reason(broker, coin):
     return None
 
 
+# Meanrevert 4h trend filter (2026-11-12, user OK'd after replay): no meanrevert
+# LONG while price is below the 4h EMA50, no SHORT while above. Replay of 115
+# meanrevert setups 10/9-11/12 (23 executed + 92 skipped episodes, 15m bars,
+# live trailing stop): with-trend +0.11R/trade (n=23), against-trend -0.18R
+# (n=92, 90% CI -0.31..-0.06); held for executed and skipped, and both halves.
+# The same split on the 1h EMA50 showed nothing (slightly the wrong way).
+MEANREVERT_TREND_FILTER = True
+MEANREVERT_TREND_EMA = 50
+_TREND_CACHE = {}   # symbol -> (fetched_at, side)
+
+
+def _trend_side_4h(symbol):
+    """+1 if the latest price is above the 4h EMA50, -1 if below, None if
+    unknown. 1h bars resampled to 4h (the last 4h bucket is the one in
+    progress, as in the replay). Cached 10 min per symbol."""
+    hit = _TREND_CACHE.get(symbol)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    side = None
+    try:
+        df = fetch_intraday(symbol, interval="1h", limit=1000)
+        if df is not None and len(df):
+            c = df["close"].resample("4h").last().dropna()
+            if len(c) >= 2 * MEANREVERT_TREND_EMA:
+                ema = c.ewm(span=MEANREVERT_TREND_EMA, adjust=False).mean()
+                side = 1 if c.iloc[-1] > ema.iloc[-1] else -1
+    except Exception:
+        side = None
+    _TREND_CACHE[symbol] = (time.time(), side)
+    return side
+
+
+def _trend_skip_reason(symbol, direction):
+    """Reason string if a meanrevert `direction` trade would go against the 4h
+    trend, else None. Fails OPEN (None) when the trend can't be computed."""
+    if not MEANREVERT_TREND_FILTER or not symbol or direction not in ("LONG", "SHORT"):
+        return None
+    side = _trend_side_4h(symbol)
+    if side is None:
+        return None
+    if direction == "LONG" and side < 0:
+        return f"trend filter: LONG against the 4h downtrend (price below 4h EMA{MEANREVERT_TREND_EMA})"
+    if direction == "SHORT" and side > 0:
+        return f"trend filter: SHORT against the 4h uptrend (price above 4h EMA{MEANREVERT_TREND_EMA})"
+    return None
+
+
+def _meanrevert_symbol(ticker, dl, coin):
+    if not MEANREVERT_TREND_FILTER:
+        return None
+    return ((getattr(dl, "SYMBOLS", None) or {}).get(ticker)
+            or (getattr(dl, "COMMON_SYMBOLS", None) or {}).get(ticker)
+            or (f"{coin}/USDC:USDC" if coin else None))
+
+
 def _process_ticker(plan, broker, dl, mode, args, open_positions, resting_coins, live_mids=None):
     """One ticker's full order-placement flow, from coin resolution
     through logging. Returns the log row dict for this ticker. Any
@@ -5966,6 +6029,11 @@ def _process_ticker(plan, broker, dl, mode, args, open_positions, resting_coins,
     if guard_blocked:
         print(f"  {ticker} ({coin}): loss-streak guard active -- {guard_reason} -- skipping.")
         return {**base_row, "size": 0, "status": "SKIPPED", "detail": f"loss-streak guard: {guard_reason}"}
+
+    trend_reason = _trend_skip_reason(_meanrevert_symbol(ticker, dl, coin), plan["direction"])
+    if trend_reason:
+        print(f"  {ticker} ({coin}): {trend_reason} -- skipping.")
+        return {**base_row, "size": 0, "status": "SKIPPED", "detail": trend_reason}
 
     is_buy = plan["direction"] == "LONG"
     kelly_mult = _kelly_size_multiplier(coin, "meanrevert", guard_log_df)
@@ -8004,6 +8072,11 @@ def _exclude_already_positioned_from_allocator(plans, dl, broker, open_positions
         # sub-floor coin is excluded.
         if coin is not None and _liquidity_skip_reason(broker, coin):
             continue
+        # Same for the meanrevert 4h trend filter -- a blocked plan shouldn't
+        # take an allocation slot from one that can actually enter.
+        if (is_meanrevert and coin is not None
+                and _trend_skip_reason(_meanrevert_symbol(pl["ticker"], dl, coin), pl.get("direction"))):
+            continue
         kept.append(pl)
     return kept
 
@@ -8569,6 +8642,17 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         mr_plan, mo_plan = plan_by_coin[coin], plan_by_coin_momentum[coin]
         mr_dir, mo_dir = mr_plan.get("direction"), mo_plan.get("direction")
         if mr_dir in ("LONG", "SHORT") and mo_dir in ("LONG", "SHORT") and mr_dir != mo_dir:
+            # 2026-11-12: a meanrevert plan the 4h trend filter would block at
+            # entry can't trade, so it can't win the conflict either -- otherwise
+            # it kills the momentum plan and then nothing trades (ZEC 11/13:
+            # meanrevert LONG 0.98 beat momentum SHORT 0.87 into the dump).
+            mr_trend_block = _trend_skip_reason(
+                _meanrevert_symbol(mr_plan.get("ticker"), dl, coin), mr_dir)
+            if mr_trend_block:
+                print(f"  !! {coin}: meanrevert {mr_dir} vs momentum {mo_dir} -- meanrevert is "
+                      f"blocked by the {mr_trend_block[len('trend filter: '):]}, keeping momentum.")
+                mr_plan["direction"] = "NO TRADE"
+                continue
             if mr_plan.get("conviction", 0) >= mo_plan.get("conviction", 0):
                 loser, winner_strategy = mo_plan, "meanrevert"
             else:

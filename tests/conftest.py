@@ -104,3 +104,14 @@ def _live_executor_files_isolated(monkeypatch, tmp_path):
         if (os.path.normcase(os.path.dirname(os.path.abspath(value))) == suite_dir
                 and value.lower().endswith((".csv", ".json"))):
             monkeypatch.setattr(live_executor, name, str(tmp_path / os.path.basename(value)))
+
+
+@pytest.fixture(autouse=True)
+def _meanrevert_trend_filter_off(monkeypatch):
+    """2026-11-12: the meanrevert 4h trend filter fetches real 1h candles.
+    Off by default so existing entry-path tests stay offline and unaffected;
+    tests/test_meanrevert_trend_filter.py turns it back on with fake bars."""
+    import importlib
+    live_executor = importlib.import_module("30_live_executor")
+    monkeypatch.setattr(live_executor, "MEANREVERT_TREND_FILTER", False)
+    monkeypatch.setattr(live_executor, "_TREND_CACHE", {})
