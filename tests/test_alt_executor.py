@@ -344,3 +344,69 @@ def test_rejected_backstop_stop_raises_so_caller_alerts():
     leg = {"kind": "perp", "market": "BTC", "is_buy": True, "size": 1.0, "entry_px": 100.0}
     with pytest.raises(RuntimeError):
         ax._protect(B(), strat, leg)
+
+
+# ── trade ledger (alt_pnl_report.update_ledger, called by manage()) ──────
+
+def _closed_squeeze(pid="p1", closed_at=2000.0):
+    return {"id": pid, "strategy": "short_squeeze", "signal_type": None, "key": "JUP", "direction": "LONG",
+            "opened_at": 1000.0, "filled_at": 1500.0, "fill_side": "LONG", "closed_at": closed_at,
+            "status": "CLOSED", "close_reason": "SL/TP hit",
+            "params": {"box_lo": 0.24, "box_hi": 0.26, "box_width_pct": 8.3, "crowd_pctile": 0.91,
+                       "crowding_source": "funding", "hold_h": 48},
+            "legs": [{"market": "JUP", "kind": "perp", "is_buy": True, "size": 100.0, "entry_px": 0.26,
+                      "sl": 0.25, "tp": 0.28}]}
+
+
+def test_ledger_logs_each_completed_package_once_with_its_method(monkeypatch):
+    import csv
+    import alt_pnl_report as rep
+    untriggered = dict(_closed_squeeze("p2"), close_reason="never triggered")
+    monkeypatch.setattr(rep.alt_executor, "load_state",
+                        lambda profile: {"packages": [_closed_squeeze(), untriggered]})
+    fills = [{"coin": "JUP", "time": 1_999_000, "closedPnl": "-1.00", "fee": "0.03"}]
+
+    rows = rep.update_ledger("main", fills=fills, funding=[], now=5000.0)
+    assert [r["package_id"] for r in rows] == ["p1"]
+    r = rows[0]
+    assert r["result"] == "LOSS" and r["pnl"] == pytest.approx(-1.03)
+    assert "Crowded-short breakout" in r["method"]
+    assert "SL 0.25" in r["setup"] and "TP 0.28" in r["setup"]
+    assert rep.update_ledger("main", fills=fills, funding=[], now=5000.0) == []   # already logged
+    with open(rep._ledger_path("main"), newline="", encoding="utf-8") as f:
+        assert [x["package_id"] for x in csv.DictReader(f)] == ["p1"]
+
+
+def test_ledger_waits_for_fills_then_logs_with_a_note(monkeypatch):
+    import alt_pnl_report as rep
+    monkeypatch.setattr(rep.alt_executor, "load_state", lambda profile: {"packages": [_closed_squeeze()]})
+    assert rep.update_ledger("main", fills=[], funding=[], now=2000.0 + 60) == []
+    rows = rep.update_ledger("main", fills=[], funding=[], now=2000.0 + rep.LEDGER_FILL_WAIT_S + 1)
+    assert len(rows) == 1 and rows[0]["note"]
+
+
+def test_manage_logs_a_breakout_closed_by_its_sl(monkeypatch):
+    import alt_pnl_report as rep
+    monkeypatch.setattr(rep, "_address", lambda profile: "account")
+    monkeypatch.setattr(rep, "_fills", lambda address, start: [
+        {"coin": "SOL", "time": int(time.time() * 1000), "closedPnl": "-0.60", "fee": "0.02"}])
+    monkeypatch.setattr(rep.data, "info", lambda request: [])
+    b = FakeBroker(MIDS)
+    ax.open_from_signals(b, [_vbo()], live=True, busy_coins=set())
+    b.positions["SOL"] = {"szi": 1.5}
+    ax.manage(b, live=True)
+    assert rep.update_ledger("main") == []                  # filled, not closed: nothing to log
+    del b.positions["SOL"]
+    ax.manage(b, live=True)
+    rows = list(__import__("csv").DictReader(open(rep._ledger_path("main"), encoding="utf-8")))
+    assert len(rows) == 1 and rows[0]["key"] == "SOL" and rows[0]["result"] == "LOSS"
+    assert "Volatility-squeeze breakout" in rows[0]["method"]
+
+
+def test_manage_survives_a_ledger_failure(monkeypatch, capsys):
+    b = FakeBroker(MIDS)
+    ax.manage(b, live=True)          # conftest makes the account lookup raise; nothing to log anyway
+    st = {"packages": [_closed_squeeze()]}
+    ax.save_state(st)
+    ax.manage(b, live=True)          # pending package -> _address raises -> caught
+    assert "trade ledger update failed" in capsys.readouterr().out

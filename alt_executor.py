@@ -409,8 +409,29 @@ def _close_package(broker, p, reason, mids, alert):
     alert(f"[alt-book] CLOSED {p['strategy']} {p['key']}: {reason}")
 
 
+def _log_completed_trades(profile):
+    """Append newly completed packages to <profile>_alt_trades_log.csv
+    (alt_pnl_report.update_ledger). Never raises -- a ledger hiccup must not
+    stop position management; unlogged packages are retried next pass."""
+    try:
+        import alt_pnl_report        # imports this module, so import lazily
+        for r in alt_pnl_report.update_ledger(profile):
+            print(f"  [alt] trade logged: {r['strategy']} {r['key']} {r['result']} ${r['pnl']:+.2f} "
+                  f"({r['close_reason']})")
+    except Exception as e:
+        print(f"  [alt] trade ledger update failed, retrying next pass: {e}")
+
+
 def manage(broker, live, profile="main", alert=print):
-    """Every pass: integrity check, strategy exits, vol-breakout OCO state."""
+    """Every pass: integrity check, strategy exits, vol-breakout OCO state,
+    then log any package that has completed to the trade ledger."""
+    try:
+        _manage(broker, live, profile, alert)
+    finally:
+        _log_completed_trades(profile)
+
+
+def _manage(broker, live, profile, alert):
     state = load_state(profile)
     active = [p for p in state["packages"] if p["status"] in ACTIVE]
     if not active:

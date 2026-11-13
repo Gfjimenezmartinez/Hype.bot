@@ -53,6 +53,14 @@ def _alt_strategy_shadow_isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(router, "SCANNERS", ())
     import alt_executor
     monkeypatch.setattr(alt_executor, "_state_path", lambda profile: str(tmp_path / f"{profile}_alt_positions.json"))
+    # 2026-11-13: manage() appends completed packages to the trade ledger,
+    # which reads the real account's fills. Ledger to tmp, no account lookup.
+    import alt_pnl_report
+
+    def _no_account(profile):
+        raise RuntimeError("no account lookups in tests")
+    monkeypatch.setattr(alt_pnl_report, "_ledger_path", lambda profile: str(tmp_path / f"{profile}_alt_trades_log.csv"))
+    monkeypatch.setattr(alt_pnl_report, "_address", _no_account)
     live_executor = importlib.import_module("30_live_executor")
     monkeypatch.setattr(live_executor, "ALERT_DEDUPE_PATH", str(tmp_path / "alert_dedupe_state.json"))
 
