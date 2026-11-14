@@ -458,6 +458,16 @@ MEANREVERT_COUNTER_BREAKOUT_DAY_MIN = 65.0     # _apply_meanrevert_counter_break
 MEANREVERT_COUNTER_BREAKOUT_VOLZ_MIN = 3.0     # Picked from that one incident, NOT swept
                                     # on history -- grade the logged vetoes before tuning.
 
+MEANREVERT_FORECAST_BRANCH = False   # 2026-11-14 (user OK): generate_plan()'s mean-revert-
+                                    # regime Kalman+MRAC fallback branch is OFF -- passed as
+                                    # fc_total_threshold=inf below. meanrevert_param_study.py,
+                                    # 58 coins 2025-02..2026-11, 4h-bar replay of the live rules:
+                                    # that branch was 1032 of 1452 trades at -0.035R (-36.6R of
+                                    # the -42.5R total); off: -6.2R. traded_assets_forecast.py:
+                                    # its 5d sign hit rate is 49.3% over 6476 coin-days. The
+                                    # quantile-extreme branch and the trending-regime branch
+                                    # are unchanged. True restores the planner's 0.005 default.
+
 MEANREVERT_MAX_STOP_PCT = 0.10   # was 0.05 -- raised 2026-10-01, explicit user request
                                     # ("maybe our bot is too strict", after an hour with only
                                     # XMR able to clear this cap). Checked live: 14 real
@@ -646,7 +656,10 @@ MAX_ADVERSE_HOLD_DAYS_BY_STRATEGY = {
     # backstop instead of a number that structurally can't bind. Revisit
     # as more live history (esp. any trade that runs past a few days)
     # accumulates -- see conversation log 2026-08-14 for the full analysis.
-    "meanrevert": 5.0,
+    # 5 -> 3 (2026-11-14, user OK): meanrevert_param_study.py stale-exit sweep, 58 coins
+    # 2025-02..2026-11: 3d -0.022R/trade vs 4d -0.029R and 7d -0.033R, better in both the
+    # pre- and post-2026-05 halves; 1-2d cut too many trades that later recovered.
+    "meanrevert": 3.0,
 }
 
 MAX_PORTFOLIO_MARGIN_UTILIZATION_PCT = 90.0   # was 60.0 -> 80.0 (2026-07-29) -> 90.0
@@ -8497,6 +8510,8 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                 # it -- 16_backtesting.py/29_live_accuracy_check.py/run.py all
                 # still call generate_plan() without it, so their behavior is
                 # unchanged (see generate_plan()'s own docstring on this param).
+                if not MEANREVERT_FORECAST_BRANCH:
+                    ticker_plan_kwargs = {**ticker_plan_kwargs, "fc_total_threshold": float("inf")}
                 return generate_plan(ticker, df, capital=equity,
                                       quantile_returns_override=quantile_returns_override,
                                       bigger_picture_confirm_fn=_weekly_fade_confirmed,

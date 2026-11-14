@@ -400,3 +400,35 @@ def test_barrier_hit_probability_always_within_unit_interval():
 
 def test_hit_probability_floor_is_a_real_module_constant():
     assert 0.0 < trade_planner.HIT_PROBABILITY_FLOOR < 0.5
+
+
+# 2026-11-14: 30_live_executor passes fc_total_threshold=inf (MEANREVERT_FORECAST_BRANCH
+# False) to switch off the mean-revert regime's Kalman+MRAC fallback branch.
+def _forecast_only_setup(monkeypatch):
+    rng = np.random.default_rng(11)
+    close = 100 * np.exp(np.cumsum(rng.normal(0, 0.02, 200)))
+    df = pd.DataFrame({"open": close, "high": close * 1.01, "low": close * 0.99, "close": close,
+                       "volume": 1.0}, index=pd.date_range("2026-01-01", periods=200, freq="D"))
+    df["log_return"] = np.log(df["close"]).diff()
+    df["simple_return"] = df["close"].pct_change()
+    df = df.dropna()
+    monkeypatch.setattr(trade_planner, "detect_regime", lambda df, ticker=None: (1, "Mean-Revert", "MEAN-REVERT"))
+    monkeypatch.setattr(trade_planner, "forecast_return",
+                        lambda r, horizon=5, df=None, ticker=None: (0.05, np.full(5, 0.01), "test"))
+    monkeypatch.setattr(trade_planner, "quantile_extreme_signal",
+                        lambda r, lookback=60, extreme_pct=0.90: {"direction": None, "last_return": 0.0, "threshold": None})
+    monkeypatch.setattr(trade_planner, "detect_trend", lambda close, **k: ("NEUTRAL", 0.0))
+    monkeypatch.setattr(trade_planner, "_get_strategy_override", lambda ticker: (None, None))
+    return df
+
+
+def test_forecast_branch_fires_at_default_threshold(monkeypatch):
+    df = _forecast_only_setup(monkeypatch)
+    plan = trade_planner.generate_plan(None, df)
+    assert plan["direction"] == "LONG"
+
+
+def test_infinite_threshold_turns_the_forecast_branch_off(monkeypatch):
+    df = _forecast_only_setup(monkeypatch)
+    plan = trade_planner.generate_plan(None, df, fc_total_threshold=float("inf"))
+    assert plan["direction"] == "NO TRADE"
