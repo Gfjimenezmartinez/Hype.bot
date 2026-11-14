@@ -142,6 +142,7 @@ import portfolio_allocator
 import alt_executor   # live alt-strategy packages (vol breakout/pairs/carry/LST), 2026-10-20
 import manual_trade_guard   # manual trades: hands-off if user set SL/TP, closed at -50% ROE (2026-11-03)
 import key_levels   # weekly key S/R watch-list: alerts + shadow entry caution only (2026-11-08)
+import trade_context   # entry S/R + quantile placement, shadow log only (2026-11-14)
 
 _r17 = _im("17_trade_planner")
 generate_plan = _r17.generate_plan
@@ -1427,6 +1428,7 @@ WEEKLY_RSI_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, "shadow_weekly_rsi_log.csv"
 WEEKLY_RSI_SHADOW_LEVEL = 50.0
 _weekly_rsi_cache = {}
 KEY_LEVELS_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, "shadow_key_levels_log.csv")   # remapped per-profile in main()
+TRADE_CONTEXT_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, "shadow_trade_context_log.csv")   # remapped per-profile in main()
 TOKEN_UNLOCK_SHADOW_MIN_PCT = 2.0
 ORDERBOOK_IMBALANCE_LOG_PATH = os.path.join(SUITE_DIR, "orderbook_imbalance_log.csv")   # remapped per-profile in main()
 ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH = os.path.join(SUITE_DIR, "orderbook_imbalance_weighted_log.csv")
@@ -6375,6 +6377,7 @@ def _place_ticker_entry(base_row, ticker, coin, plan, broker, args, is_buy, sz, 
                                    plan["entry"], plan.get("conviction"))
             _log_shadow_key_levels(ticker, coin, plan["direction"], "meanrevert",
                                    plan["entry"], plan.get("conviction"))
+            _log_shadow_trade_context(ticker, coin, plan["direction"], "meanrevert", plan)
             if use_tranches:
                 try:
                     t2_resp = _retry(lambda: broker.limit_entry(coin, is_buy, entry_sz, tranche2_trigger_px))
@@ -6670,6 +6673,29 @@ def _log_shadow_key_levels(ticker, coin, direction, strategy, entry, conviction)
                   f"logged only, order unaffected.")
     except Exception as e:
         print(f"  [shadow-key-levels] logging failed for {ticker} (non-fatal, no order affected): {e}")
+
+
+def _log_shadow_trade_context(ticker, coin, direction, strategy, plan):
+    """Logging ONLY -- never places, cancels, or influences any real order.
+    Where this entry's stop and TP1 sit against support/resistance (365d
+    pivots, 90d density zones, key_levels.json) and the 1d/1w quantile bands
+    -- see trade_context.py (2026-11-14, user: the S/R + quantile findings
+    matter for the main bot). Graded by trade_context_report.py against the
+    trade ledger before it ever gates anything. Never raises."""
+    try:
+        row = trade_context.entry_context(coin, direction, plan.get("entry"), plan.get("sl1"),
+                                          plan.get("tp1"), plan.get("tp2"))
+        if row is None:
+            return
+        row = {"timestamp": _utc_now_naive().isoformat(), "ticker": ticker, "strategy": strategy,
+               "signal_type": plan.get("signal_type") or "", "conviction": plan.get("conviction"), **row}
+        is_new = not os.path.exists(TRADE_CONTEXT_SHADOW_LOG_PATH)
+        pd.DataFrame([row]).to_csv(TRADE_CONTEXT_SHADOW_LOG_PATH, mode="a", header=is_new, index=False)
+        if row["would_caution"]:
+            print(f"  [shadow-trade-context] {ticker}: {direction} WOULD caution -- {row['flags']}; "
+                  f"logged only, order unaffected.")
+    except Exception as e:
+        print(f"  [shadow-trade-context] logging failed for {ticker} (non-fatal, no order affected): {e}")
 
 
 def _check_key_levels(broker, open_positions):
@@ -7206,6 +7232,7 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
                                        plan["entry"], plan.get("conviction"))
                 _log_shadow_key_levels(ticker, coin, plan["direction"], "momentum",
                                        plan["entry"], plan.get("conviction"))
+                _log_shadow_trade_context(ticker, coin, plan["direction"], "momentum", plan)
                 if use_tranches:
                     try:
                         t2_resp = _retry(lambda: broker.limit_entry(coin, is_buy, entry_sz, tranche2_trigger_px))
@@ -9593,7 +9620,7 @@ def main():
     global PENDING_NEWS_FLIP_STATE_PATH, SHADOW_ALLOCATOR_LOG_PATH, NEWS_AI_AUTONOMOUS_STATE_PATH
     global QUANTILE_TRANCHE_SHADOW_LOG_PATH, ORDERBOOK_IMBALANCE_LOG_PATH, STOP_COVERAGE_ALERT_STATE_PATH
     global EFFICIENCY_RATIO_SHADOW_LOG_PATH, TOKEN_UNLOCK_SHADOW_LOG_PATH
-    global BTC_VOL_SHADOW_LOG_PATH, WEEKLY_RSI_SHADOW_LOG_PATH, KEY_LEVELS_SHADOW_LOG_PATH
+    global BTC_VOL_SHADOW_LOG_PATH, WEEKLY_RSI_SHADOW_LOG_PATH, KEY_LEVELS_SHADOW_LOG_PATH, TRADE_CONTEXT_SHADOW_LOG_PATH
     global BOOK_PRESSURE_LOG_PATH, ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH
     if args.profile != "main":
         LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_orders_log.csv")
@@ -9611,6 +9638,7 @@ def main():
         BTC_VOL_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_btc_vol_log.csv")
         WEEKLY_RSI_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_weekly_rsi_log.csv")
         KEY_LEVELS_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_key_levels_log.csv")
+        TRADE_CONTEXT_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_trade_context_log.csv")
         ORDERBOOK_IMBALANCE_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_orderbook_imbalance_log.csv")
         ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH = os.path.join(
             SUITE_DIR, f"{args.profile}_orderbook_imbalance_weighted_log.csv")

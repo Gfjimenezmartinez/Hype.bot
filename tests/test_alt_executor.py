@@ -358,26 +358,34 @@ def _closed_squeeze(pid="p1", closed_at=2000.0):
                       "sl": 0.25, "tp": 0.28}]}
 
 
-def test_ledger_logs_each_completed_package_once_with_its_method(monkeypatch):
+def _read_ledger(rep):
     import csv
+    with open(rep._ledger_path("main"), newline="", encoding="utf-8") as f:
+        return list(csv.DictReader(f))
+
+
+def test_ledger_logs_an_alt_package_once_with_exit_and_method(monkeypatch):
     import alt_pnl_report as rep
     untriggered = dict(_closed_squeeze("p2"), close_reason="never triggered")
     monkeypatch.setattr(rep.alt_executor, "load_state",
                         lambda profile: {"packages": [_closed_squeeze(), untriggered]})
-    fills = [{"coin": "JUP", "time": 1_999_000, "closedPnl": "-1.00", "fee": "0.03"}]
+    fills = [{"coin": "JUP", "time": 1_500_500, "side": "B", "dir": "Open Long", "sz": "100", "px": "0.26",
+              "closedPnl": "0", "fee": "0.01"},
+             {"coin": "JUP", "time": 1_999_000, "side": "A", "dir": "Close Long", "sz": "100", "px": "0.2501",
+              "closedPnl": "-0.99", "fee": "0.01"}]
 
     rows = rep.update_ledger("main", fills=fills, funding=[], now=5000.0)
-    assert [r["package_id"] for r in rows] == ["p1"]
+    assert [r["trade_id"] for r in rows] == ["alt:p1"]
     r = rows[0]
-    assert r["result"] == "LOSS" and r["pnl"] == pytest.approx(-1.03)
-    assert "Crowded-short breakout" in r["method"]
-    assert "SL 0.25" in r["setup"] and "TP 0.28" in r["setup"]
+    assert r["book"] == "alt" and r["result"] == "LOSS" and r["pnl"] == pytest.approx(-1.01)
+    assert r["exit_px"] == pytest.approx(0.2501) and r["exit_type"] == "stop loss"
+    assert r["risk_usd"] == pytest.approx(1.0) and r["r_multiple"] == pytest.approx(-1.01)
+    assert "Crowded-short breakout" in r["method"] and "box 0.24-0.26" in r["setup"]
     assert rep.update_ledger("main", fills=fills, funding=[], now=5000.0) == []   # already logged
-    with open(rep._ledger_path("main"), newline="", encoding="utf-8") as f:
-        assert [x["package_id"] for x in csv.DictReader(f)] == ["p1"]
+    assert [x["trade_id"] for x in _read_ledger(rep)] == ["alt:p1"]
 
 
-def test_ledger_waits_for_fills_then_logs_with_a_note(monkeypatch):
+def test_ledger_waits_for_alt_fills_then_logs_with_a_note(monkeypatch):
     import alt_pnl_report as rep
     monkeypatch.setattr(rep.alt_executor, "load_state", lambda profile: {"packages": [_closed_squeeze()]})
     assert rep.update_ledger("main", fills=[], funding=[], now=2000.0 + 60) == []
@@ -385,28 +393,124 @@ def test_ledger_waits_for_fills_then_logs_with_a_note(monkeypatch):
     assert len(rows) == 1 and rows[0]["note"]
 
 
+_ORDER_COLS = ["timestamp", "ticker", "direction", "entry_price", "size", "sl1", "tp1", "tp2", "status",
+               "detail", "closed", "exit_price", "realized_pnl", "exit_time", "regime", "strategy",
+               "signal_type", "fees_paid"]
+
+
+def _orders_log(rep, rows):
+    import pandas as pd
+    pd.DataFrame(rows, columns=_ORDER_COLS).to_csv(rep._orders_log_path("main"), index=False)
+
+
+def test_ledger_logs_main_book_trades_since_the_clean_epoch(monkeypatch):
+    import alt_pnl_report as rep
+    from data_epochs import CLEAN_DATA_START
+    monkeypatch.setattr(rep.alt_executor, "load_state", lambda profile: {"packages": []})
+    before = "2026-01-01T00:00:00"
+    assert before < CLEAN_DATA_START
+    _orders_log(rep, [
+        # TP2 hit on a meanrevert long
+        ["2099-01-01T00:00:00", "ARB", "LONG", 1.00, 10, 0.95, 1.05, 1.10, "PLACED", "bracket filled",
+         True, 1.10, 1.00, "2099-01-01T05:00:00", "Mean-Revert", "meanrevert", "", 0.02],
+        # momentum short force-closed on news
+        ["2099-01-02T00:00:00", "BTC", "SHORT", 100.0, 1, 103.0, 97.0, 95.0, "PLACED",
+         "force-closed: adverse news: bullish headline", True, 99.0, 1.0, "2099-01-02T02:00:00", "",
+         "momentum", "daily_breakout", 0.05],
+        # still open -> not a trade yet
+        ["2099-01-03T00:00:00", "SOL", "LONG", 10.0, 1, 9.5, 10.5, 11.0, "PLACED", "", False, "", "", "",
+         "", "meanrevert", "", ""],
+        # before the clean epoch -> excluded
+        [before, "ETH", "LONG", 10.0, 1, 9.5, 10.5, 11.0, "PLACED", "", True, 11.0, 1.0, before,
+         "", "meanrevert", "", 0.0],
+    ])
+    now = 4102444800.0 + 10 ** 6
+    rows = rep.update_ledger("main", now=now)
+    assert [r["key"] for r in rows] == ["ARB", "BTC"]
+    arb, btc = rows
+    assert arb["exit_type"] == "take profit 2" and arb["pnl"] == pytest.approx(0.98)
+    assert arb["r_multiple"] == pytest.approx(0.98 / 0.5, abs=0.01) and "Regime planner" in arb["method"]
+    assert btc["exit_type"] == "force-close: adverse news" and btc["result"] == "WIN"
+    assert "Daily breakout" in btc["method"]
+    assert rep.update_ledger("main", now=now) == []
+
+
+def test_ledger_waits_for_main_book_fees(monkeypatch):
+    import pandas as pd
+    import alt_pnl_report as rep
+    monkeypatch.setattr(rep.alt_executor, "load_state", lambda profile: {"packages": []})
+    _orders_log(rep, [["2099-01-01T00:00:00", "ARB", "LONG", 1.0, 10, 0.95, 1.05, 1.10, "PLACED", "",
+                       True, 1.05, 0.5, "2099-01-01T05:00:00", "", "meanrevert", "", ""]])
+    closed = pd.Timestamp("2099-01-01T05:00:00").timestamp()
+    assert rep.update_ledger("main", now=closed + 60) == []
+    rows = rep.update_ledger("main", now=closed + rep.LEDGER_FILL_WAIT_S + 1)
+    assert len(rows) == 1 and "gross" in rows[0]["note"]
+
+
 def test_manage_logs_a_breakout_closed_by_its_sl(monkeypatch):
+    import os
     import alt_pnl_report as rep
     monkeypatch.setattr(rep, "_address", lambda profile: "account")
     monkeypatch.setattr(rep, "_fills", lambda address, start: [
-        {"coin": "SOL", "time": int(time.time() * 1000), "closedPnl": "-0.60", "fee": "0.02"}])
+        {"coin": "SOL", "time": int(time.time() * 1000), "side": "A", "dir": "Close Long", "sz": "1.5",
+         "px": "106.0", "closedPnl": "-0.60", "fee": "0.02"}])
     monkeypatch.setattr(rep.data, "info", lambda request: [])
     b = FakeBroker(MIDS)
     ax.open_from_signals(b, [_vbo()], live=True, busy_coins=set())
     b.positions["SOL"] = {"szi": 1.5}
     ax.manage(b, live=True)
-    assert rep.update_ledger("main") == []                  # filled, not closed: nothing to log
+    assert not os.path.exists(rep._ledger_path("main"))   # filled, not closed: nothing yet
     del b.positions["SOL"]
     ax.manage(b, live=True)
-    rows = list(__import__("csv").DictReader(open(rep._ledger_path("main"), encoding="utf-8")))
+    rows = _read_ledger(rep)
     assert len(rows) == 1 and rows[0]["key"] == "SOL" and rows[0]["result"] == "LOSS"
-    assert "Volatility-squeeze breakout" in rows[0]["method"]
+    assert rows[0]["exit_type"] == "stop loss" and "Volatility-squeeze breakout" in rows[0]["method"]
 
 
-def test_manage_survives_a_ledger_failure(monkeypatch, capsys):
+def test_manage_survives_a_ledger_failure(capsys):
     b = FakeBroker(MIDS)
-    ax.manage(b, live=True)          # conftest makes the account lookup raise; nothing to log anyway
-    st = {"packages": [_closed_squeeze()]}
-    ax.save_state(st)
-    ax.manage(b, live=True)          # pending package -> _address raises -> caught
+    ax.save_state({"packages": [_closed_squeeze()]})
+    ax.manage(b, live=True)          # pending package -> conftest's _address raises -> caught
     assert "trade ledger update failed" in capsys.readouterr().out
+
+
+def test_ledger_uses_the_entry_stop_when_the_bot_moved_it(monkeypatch):
+    """Ratchet/breakeven overwrite sl1 in the order log; R must come from the
+    entry-time stop, and the exit must read as a locked-in profit, not a loss."""
+    import pandas as pd
+    import alt_pnl_report as rep
+    monkeypatch.setattr(rep.alt_executor, "load_state", lambda profile: {"packages": []})
+    _orders_log(rep, [["2099-01-01T00:00:00", "JUP", "LONG", 0.254, 100, 0.2602, 0.2716, 0.28, "PLACED",
+                       "profit ratchet: SL moved to 0.2602", True, 0.2601, 0.61, "2099-01-01T05:00:00",
+                       "Mean-Revert", "meanrevert", "", 0.01]])
+    pd.DataFrame([{"timestamp": "2099-01-01T00:00:01", "ticker": "JUP", "direction": "LONG",
+                   "entry": 0.254, "sl1": 0.244}]).to_csv(rep._entry_stops_path("main"), index=False)
+    (r,) = rep.update_ledger("main", now=4102444800.0 + 10 ** 6)
+    assert r["exit_type"] == "ratcheted stop (profit locked)" and r["result"] == "WIN"
+    assert r["stop_px"] == pytest.approx(0.244) and r["final_stop_px"] == pytest.approx(0.2602)
+    assert r["r_multiple"] == pytest.approx(0.60 / 1.0, abs=0.01)
+
+
+def test_ledger_stays_grouped_by_asset_most_traded_first(monkeypatch):
+    import alt_pnl_report as rep
+    monkeypatch.setattr(rep.alt_executor, "load_state", lambda profile: {"packages": []})
+    row = ["PLACED", "", True]
+    _orders_log(rep, [
+        ["2099-01-01T00:00:00", "ARB", "LONG", 1.0, 10, 0.95, 1.05, 1.10, *row, 1.05, 0.5, "2099-01-01T01:00:00", "", "meanrevert", "", 0.0],
+        ["2099-01-02T00:00:00", "JUP", "LONG", 1.0, 10, 0.95, 1.05, 1.10, *row, 1.05, 0.5, "2099-01-02T01:00:00", "", "meanrevert", "", 0.0],
+        ["2099-01-03T00:00:00", "ARB", "LONG", 1.0, 10, 0.95, 1.05, 1.10, *row, 0.95, -0.5, "2099-01-03T01:00:00", "", "meanrevert", "", 0.0],
+    ])
+    now = 4102444800.0 + 10 ** 6
+    rep.update_ledger("main", now=now)
+    assert [r["key"] for r in _read_ledger(rep)] == ["ARB", "ARB", "JUP"]
+    _orders_log(rep, [
+        ["2099-01-01T00:00:00", "ARB", "LONG", 1.0, 10, 0.95, 1.05, 1.10, *row, 1.05, 0.5, "2099-01-01T01:00:00", "", "meanrevert", "", 0.0],
+        ["2099-01-02T00:00:00", "JUP", "LONG", 1.0, 10, 0.95, 1.05, 1.10, *row, 1.05, 0.5, "2099-01-02T01:00:00", "", "meanrevert", "", 0.0],
+        ["2099-01-03T00:00:00", "ARB", "LONG", 1.0, 10, 0.95, 1.05, 1.10, *row, 0.95, -0.5, "2099-01-03T01:00:00", "", "meanrevert", "", 0.0],
+        ["2099-01-04T00:00:00", "JUP", "LONG", 1.0, 10, 0.95, 1.05, 1.10, *row, 1.05, 0.5, "2099-01-04T01:00:00", "", "meanrevert", "", 0.0],
+        ["2099-01-05T00:00:00", "JUP", "LONG", 1.0, 10, 0.95, 1.05, 1.10, *row, 1.05, 0.5, "2099-01-05T01:00:00", "", "meanrevert", "", 0.0],
+    ])
+    rep.update_ledger("main", now=now)     # new JUP trades: JUP now leads, its rows together
+    got = _read_ledger(rep)
+    assert [r["key"] for r in got] == ["JUP", "JUP", "JUP", "ARB", "ARB"]
+    assert [r["closed_utc"][:10] for r in got[:3]] == ["2099-01-02", "2099-01-04", "2099-01-05"]

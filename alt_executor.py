@@ -410,14 +410,14 @@ def _close_package(broker, p, reason, mids, alert):
 
 
 def _log_completed_trades(profile):
-    """Append newly completed packages to <profile>_alt_trades_log.csv
-    (alt_pnl_report.update_ledger). Never raises -- a ledger hiccup must not
+    """Append newly completed trades (main book + alt packages) to
+    <profile>_trades_log.csv (alt_pnl_report.update_ledger). Never raises -- a ledger hiccup must not
     stop position management; unlogged packages are retried next pass."""
     try:
         import alt_pnl_report        # imports this module, so import lazily
         for r in alt_pnl_report.update_ledger(profile):
-            print(f"  [alt] trade logged: {r['strategy']} {r['key']} {r['result']} ${r['pnl']:+.2f} "
-                  f"({r['close_reason']})")
+            print(f"  [ledger] trade logged: {r['book']} {r['strategy']} {r['key']} {r['result']} "
+                  f"${r['pnl']:+.2f} ({r['exit_type']})")
     except Exception as e:
         print(f"  [alt] trade ledger update failed, retrying next pass: {e}")
 
