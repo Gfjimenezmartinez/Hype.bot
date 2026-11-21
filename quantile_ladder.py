@@ -273,14 +273,20 @@ def build_sr(df_ladder):
 
 PINE_DAYS = 7
 OUT_PINE = os.path.join(SUITE_DIR, "quantile_levels_tradingview.pine")
-# (column, label, color, style) -- blue above price, red below, gray median, stops orange dashed
-PINE_LEVELS = [("short_stop_beyond_spike_q90", "short stop", "#eb6834", "line.style_dashed"),
-               ("q95_price", "q95", "#2a78d6", "line.style_solid"),
-               ("q90_price", "q90", "#2a78d6", "line.style_solid"),
-               ("q50_price", "q50", "#808080", "line.style_dotted"),
-               ("q10_price", "q10", "#e34948", "line.style_solid"),
-               ("q05_price", "q05", "#e34948", "line.style_solid"),
-               ("long_stop_beyond_dip_q10", "long stop", "#eb6834", "line.style_dashed")]
+# (column, label, kind) -- kind picks colour/style in the script:
+# 0 upper band (blue), 1 lower band (red), 2 median (gray dotted), 3 stop (orange dashed), 4 S/R (purple, wide)
+PINE_LEVELS = [("short_stop_beyond_spike_q90", "S-stop", 3),
+               ("q95_price", "q95", 0),
+               ("q90_price", "q90", 0),
+               ("q50_price", "q50", 2),
+               ("q10_price", "q10", 1),
+               ("q05_price", "q05", 1),
+               ("long_stop_beyond_dip_q10", "L-stop", 3)]
+# Auto horizon mode shows the first PINE_AUTO_COUNT horizons spanning PINE_AUTO_MIN..PINE_AUTO_MAX
+# bars of the chart's timeframe: 15m -> 1h+4h, 1h -> 4h+1d, 4h -> 1d+1w, 1D -> 1w+1mo, 1W -> 1mo+3mo.
+PINE_AUTO_MIN, PINE_AUTO_MAX, PINE_AUTO_COUNT = 4, 60, 2
+PINE_LABEL_ROWS = 22            # levels closer than (price range on screen / this) merge into one line + label
+PINE_RANGE_BARS = 150           # fallback for the on-screen price range when the visible range is unknown
 PINE_SHORT = {"1 hour": "1h", "4 hours": "4h", "1 day": "1d", "1 week": "1w", "1 month": "1mo",
               "3 months": "3mo", "1 year": "1y"}
 PINE_DEFAULT_ON = {"1 day", "1 week", "1 month"}      # the rest start hidden; toggle in settings
@@ -288,21 +294,15 @@ HORIZON_MS = {"1 hour": 3_600_000, "4 hours": 14_400_000, "1 day": 86_400_000, "
               "1 month": 30 * 86_400_000, "3 months": 90 * 86_400_000, "1 year": 365 * 86_400_000}
 
 
-def _rgb(hexcol):
-    return f"color.rgb({int(hexcol[1:3], 16)}, {int(hexcol[3:5], 16)}, {int(hexcol[5:7], 16)})"
-
-
-# Extra overlay lines per coin: (source column, label, color, style, width, group)
-# group 0 = model 1d band, 1 = pivots, 2 = density zones, 3 = key levels
-PINE_EXTRAS = ([(f"model_{q}_price", f"model 1d {q}", col, "line.style_dotted", 2, 0)
-                for q, col in (("q95", "#2a78d6"), ("q90", "#2a78d6"), ("q50", "#808080"),
-                               ("q10", "#e34948"), ("q05", "#e34948"))]
-               + [(f"{src}_{side}{i}", f"{src} {side}{i}", col, sty, w, g)
-                  for g, (src, col, sty, w) in enumerate((("pivot", "#6250d6", "line.style_solid", 2),
-                                                          ("density", "#1baf7a", "line.style_dashed", 1),
-                                                          ("key", "#e87ba4", "line.style_solid", 2)), start=1)
+# Extra values per coin: (source column, label, group)
+# group 0 = model 1d band (replaces the empirical 1d q95..q05 when on -- same horizon, better
+# calibrated -- so it never adds lines of its own), 1 = pivots, 2 = density zones, 3 = key levels.
+# The model entries must stay first and in q95, q90, q50, q10, q05 order (PINE_LEVELS j=1..5).
+PINE_EXTRAS = ([(f"model_{q}_price", f"model {q}", 0) for q in ("q95", "q90", "q50", "q10", "q05")]
+               + [(f"{src}_{side}{i}", f"{short} {side}{i}", g)
+                  for g, (src, short) in enumerate((("pivot", "piv"), ("density", "dens"), ("key", "key")), start=1)
                   for side in ("S", "R") for i in range(1, SR_SLOTS + 1)])
-PINE_EXTRA_GROUPS = [("showModel", "Model 1d band (fitted, best-calibrated next-day)", "true"),
+PINE_EXTRA_GROUPS = [("showModel", "Use the fitted model for the 1d band (best-calibrated next-day)", "true"),
                      ("showPivots", "Pivot support/resistance (365d)", "true"),
                      ("showDensity", "Density zones (90d)", "true"),
                      ("showKey", "Key levels (hand-picked, key_levels.json)", "true")]
@@ -318,10 +318,21 @@ def _pine_val(row, col):
 
 def write_pine(df, path=OUT_PINE, sr=None):
     """TradingView Pine v5 indicator with every horizon's levels for every coin,
-    plus the model 1d band and support/resistance (`sr`, from build_sr()).
-    Each horizon and each extra source has its own on/off switch; lines run
-    PINE_DAYS from the top of the as-of hour (or each horizon's own length --
-    a setting) on whichever coin's chart it is added to (e.g. HYPERLIQUID:BTCUSDC.P)."""
+    plus the model 1d band and support/resistance (`sr`, from build_sr()), on
+    whichever coin's chart it is added to (e.g. HYPERLIQUID:BTCUSDC.P).
+
+    Kept readable on any timeframe:
+      * Auto horizons -- only the PINE_AUTO_COUNT shortest horizons spanning
+        PINE_AUTO_MIN..PINE_AUTO_MAX chart bars are drawn (manual toggles remain);
+      * stops only for the shortest horizon shown; the fitted model replaces the
+        empirical 1d band instead of adding a second one;
+      * S/R levels only inside the drawn quantile envelope (no autoscale blow-out);
+      * levels closer than (price range on screen / PINE_LABEL_ROWS) merge into one
+        line whose label names up to two members (+n for the rest);
+      * 5 colours by meaning (upper blue, lower red, median gray, stop orange,
+        S/R purple); solid label backgrounds with white text;
+      * every line runs from the as-of hour to the end of the longest horizon shown,
+        so the labels line up in one column."""
     if df.empty:
         return None
     sr_by = {r["asset"]: r for _, r in sr.iterrows()} if sr is not None and not sr.empty else {}
@@ -350,19 +361,25 @@ def write_pine(df, path=OUT_PINE, sr=None):
         for j, h in enumerate(labels))
     xcols = [c for c, *_ in PINE_EXTRAS]
     lcols = [c for c, *_ in PINE_LEVELS]
+    n_model = sum(1 for c in xcols if c.startswith("model_"))
     m_q10, m_q90 = xcols.index("model_q10_price"), xcols.index("model_q90_price")
-    d_q10 = labels.index("1 day") * nl + lcols.index("q10_price")
-    d_q90 = labels.index("1 day") * nl + lcols.index("q90_price")
+    h1d = labels.index("1 day")
+    d_q10 = h1d * nl + lcols.index("q10_price")
+    d_q90 = h1d * nl + lcols.index("q90_price")
+    auto_opt, man_opt = "Auto (fit the chart timeframe)", "Manual (toggles below)"
     src = f'''//@version=5
 // Generated by quantile_ladder.py -- levels as of {as_of} UTC (Hyperliquid prices).
 // Historical forward-return quantiles for each horizon, applied to the price at that
 // time; not a forecast. Rerun `python quantile_ladder.py` and re-paste to refresh.
 indicator("Quantile levels (as of {as_of[:10]})", overlay = true, max_lines_count = 500, max_labels_count = 500)
 
+hMode      = input.string("{auto_opt}", "Horizons", options = ["{auto_opt}", "{man_opt}"], group = "Horizons",
+               tooltip = "Auto draws the {PINE_AUTO_COUNT} shortest horizons spanning {PINE_AUTO_MIN}-{PINE_AUTO_MAX} bars: 15m -> 1h+4h, 1h -> 4h+1d, 4h -> 1d+1w, 1D -> 1w+1mo, 1W -> 1mo+3mo")
 {toggles}
-lenMode    = input.string("{PINE_DAYS} days", "Line length", options = ["{PINE_DAYS} days", "Horizon length"])
-showStops  = input.bool(true, "Show long/short stops")
+showStops  = input.bool(true, "Stops (shortest horizon shown only)")
 showLabels = input.bool(true, "Show labels")
+rows       = input.int({PINE_LABEL_ROWS}, "Merge levels closer than screen range / N", minval = 5, maxval = 200,
+               tooltip = "Higher = less merging. Merged lines list every member in one label.")
 {extra_toggles}
 showSig    = input.bool(true, "Buy/sell marks at the 1d q10 / q90", group = "Signals (marks only)")
 sigDays    = input.int({PINE_DAYS}, "Mark for N days after the as-of hour", minval = 1, group = "Signals (marks only)")
@@ -371,14 +388,9 @@ T0 = {t0}
 H_NAME = array.from({", ".join(f'"{PINE_SHORT[h]}"' for h in labels)})
 H_MS   = array.from({", ".join(str(HORIZON_MS[h]) for h in labels)})
 H_ON   = array.from({", ".join(f"s{j}" for j in range(len(labels)))})
-L_NAME = array.from({", ".join(f'"{lbl}"' for _, lbl, _, _ in PINE_LEVELS)})
-L_COL  = array.from({", ".join(_rgb(col) for _, _, col, _ in PINE_LEVELS)})
-L_STY  = array.from({", ".join(sty for *_, sty in PINE_LEVELS)})
-L_STOP = array.from({", ".join("true" if "stop" in lbl else "false" for _, lbl, _, _ in PINE_LEVELS)})
-X_NAME = array.from({", ".join(f'"{lbl}"' for _, lbl, *_ in PINE_EXTRAS)})
-X_COL  = array.from({", ".join(_rgb(col) for _, _, col, *_ in PINE_EXTRAS)})
-X_STY  = array.from({", ".join(sty for _, _, _, sty, _, _ in PINE_EXTRAS)})
-X_W    = array.from({", ".join(str(w) for *_, w, _ in PINE_EXTRAS)})
+L_NAME = array.from({", ".join(f'"{lbl}"' for _, lbl, _ in PINE_LEVELS)})
+L_KIND = array.from({", ".join(str(k) for *_, k in PINE_LEVELS)})
+X_NAME = array.from({", ".join(f'"{lbl}"' for _, lbl, _ in PINE_EXTRAS)})
 X_GRP  = array.from({", ".join(str(g) for *_, g in PINE_EXTRAS)})
 G_ON   = array.from({", ".join(n for n, _, _ in PINE_EXTRA_GROUPS)})
 
@@ -387,7 +399,7 @@ tk   = str.upper(syminfo.ticker)
 isCoin(s) => base == s or str.startswith(tk, s + "USD") or str.startswith(tk, s + "-") or tk == s
 
 // {len(labels)} horizons x {nl} levels per coin, horizon-major:
-// {", ".join(lbl for _, lbl, _, _ in PINE_LEVELS)}
+// {", ".join(lbl for _, lbl, _ in PINE_LEVELS)}
 var float[] lv = array.new_float(0)
 var float[] ex = array.new_float(0)
 {chr(10).join(branches)}
@@ -410,32 +422,105 @@ plotshape(sellSig, "Sell mark", shape.labeldown, location.abovebar, color.rgb(22
 alertcondition(buySig, "Quantile BUY mark", "{{{{ticker}}}} rejected the 1d q10 band")
 alertcondition(sellSig, "Quantile SELL mark", "{{{{ticker}}}} rejected the 1d q90 band")
 
+// kind: 0 upper band, 1 lower band, 2 median, 3 stop, 4 support/resistance
+f_col(int k) => k == 0 ? color.rgb(42, 120, 214) : k == 1 ? color.rgb(227, 73, 72) : k == 2 ? color.rgb(120, 123, 134) : k == 3 ? color.rgb(235, 104, 52) : color.rgb(98, 80, 214)
+f_sty(int k) => k == 2 ? line.style_dotted : k == 3 ? line.style_dashed : line.style_solid
+// which member of a merged cluster sets the line's price/colour: stop > band > S/R > median
+f_rank(int k) => k == 3 ? 0 : k <= 1 ? 1 : k == 4 ? 2 : 3
+
+// price range of the bars on screen (plus the levels) sets the merge distance; the script
+// recalculates when the chart is scrolled or zoomed. Last {PINE_RANGE_BARS} bars as a fallback.
+var float visHi = na
+var float visLo = na
+if time >= chart.left_visible_bar_time and time <= chart.right_visible_bar_time
+    visHi := na(visHi) ? high : math.max(visHi, high)
+    visLo := na(visLo) ? low : math.min(visLo, low)
+rangeHi = nz(visHi, ta.highest(high, {PINE_RANGE_BARS}))
+rangeLo = nz(visLo, ta.lowest(low, {PINE_RANGE_BARS}))
+
 var bool drawn = false
 if barstate.islast and not drawn and array.size(lv) == {len(labels) * nl}
     drawn := true
+    tfMs  = timeframe.in_seconds() * 1000.0
+    autoH = hMode == "{auto_opt}"
+    float[]  cp = array.new_float(0)
+    string[] cn = array.new_string(0)
+    int[]    ck = array.new_int(0)
+    int   hFirst = -1
+    int   nOn    = 0
+    float tEnd   = 0.0
     for h = 0 to {len(labels) - 1}
-        if array.get(H_ON, h) and not na(array.get(lv, h * {nl}))
-            t1 = lenMode == "Horizon length" ? T0 + array.get(H_MS, h) : T0 + {PINE_DAYS} * 86400000
+        nb = array.get(H_MS, h) / tfMs
+        on = autoH ? (nb >= {PINE_AUTO_MIN} and nb <= {PINE_AUTO_MAX} and nOn < {PINE_AUTO_COUNT}) : array.get(H_ON, h)
+        if on and not na(array.get(lv, h * {nl} + 3))
+            if hFirst == -1
+                hFirst := h
+            nOn += 1
+            tEnd := math.max(tEnd, array.get(H_MS, h))
             for j = 0 to {nl - 1}
+                k  = array.get(L_KIND, j)
                 px = array.get(lv, h * {nl} + j)
-                if not na(px) and (showStops or not array.get(L_STOP, j))
-                    col = array.get(L_COL, j)
-                    line.new(T0, px, t1, px, xloc = xloc.bar_time, color = col, style = array.get(L_STY, j), width = 1)
-                    if showLabels
-                        label.new(t1, px, array.get(H_NAME, h) + " " + array.get(L_NAME, j) + "  " + str.tostring(px, format.mintick),
-                                  xloc = xloc.bar_time, style = label.style_label_left, color = color.new(col, 85),
-                                  textcolor = col, size = size.small)
+                if h == {h1d} and showModel and j >= 1 and j <= {n_model}
+                    m = f_at(ex, j - 1)
+                    if not na(m)
+                        px := m
+                if not na(px) and (k != 3 or (showStops and h == hFirst))
+                    array.push(cp, px)
+                    array.push(cn, array.get(H_NAME, h) + " " + array.get(L_NAME, j))
+                    array.push(ck, k)
+    // S/R only inside the quantile envelope drawn above, so far-away levels never stretch the scale
+    lo = array.size(cp) > 0 ? array.min(cp) : float(na)
+    hi = array.size(cp) > 0 ? array.max(cp) : float(na)
     if array.size(ex) == {len(PINE_EXTRAS)}
-        t1x = T0 + {PINE_DAYS} * 86400000
-        for k = 0 to {len(PINE_EXTRAS) - 1}
+        for k = {n_model} to {len(PINE_EXTRAS) - 1}
             px = array.get(ex, k)
-            if not na(px) and array.get(G_ON, array.get(X_GRP, k))
-                col = array.get(X_COL, k)
-                line.new(T0, px, t1x, px, xloc = xloc.bar_time, color = col, style = array.get(X_STY, k), width = array.get(X_W, k))
-                if showLabels
-                    label.new(t1x, px, array.get(X_NAME, k) + "  " + str.tostring(px, format.mintick),
-                              xloc = xloc.bar_time, style = label.style_label_left, color = color.new(col, 85),
-                              textcolor = col, size = size.small)
+            if not na(px) and array.get(G_ON, array.get(X_GRP, k)) and (na(lo) or (px >= lo and px <= hi))
+                array.push(cp, px)
+                array.push(cn, array.get(X_NAME, k))
+                array.push(ck, 4)
+    n = array.size(cp)
+    if n > 0
+        idx = array.sort_indices(cp, order.ascending)
+        span = math.max(array.max(cp), nz(rangeHi, close)) - math.min(array.min(cp), nz(rangeLo, close))
+        tol  = math.max(span, close * 0.01) / rows
+        t1  = T0 + int(math.max(tEnd > 0 ? tEnd : {PINE_DAYS} * 86400000.0, 20 * tfMs))
+        int i = 0
+        while i < n
+            a     = array.get(idx, i)
+            p0    = array.get(cp, a)
+            bestN = array.get(cn, a)
+            bestK = array.get(ck, a)
+            bestP = p0
+            n1    = bestN
+            n2    = ""
+            cnt   = 1
+            jx    = i + 1
+            more  = jx < n
+            // Pine does not short-circuit `and`, so the bounds check and the read are separate
+            while more
+                b = array.get(idx, jx)
+                // measured from the drawn price, so drawn lines end up >= tol apart
+                if array.get(cp, b) - math.max(p0, bestP) > tol
+                    more := false
+                else
+                    kb = array.get(ck, b)
+                    if cnt == 1
+                        n2 := array.get(cn, b)
+                    cnt += 1
+                    if f_rank(kb) < f_rank(bestK)
+                        bestK := kb
+                        bestP := array.get(cp, b)
+                        bestN := array.get(cn, b)
+                    jx += 1
+                    more := jx < n
+            // the label leads with the member that sets the line's price, then one more, then +n
+            txt = cnt == 1 ? bestN : bestN + " / " + (n1 == bestN ? n2 : n1) + (cnt > 2 ? " +" + str.tostring(cnt - 2) : "")
+            col = f_col(bestK)
+            line.new(T0, bestP, t1, bestP, xloc = xloc.bar_time, color = col, style = f_sty(bestK), width = bestK == 4 ? 2 : 1)
+            if showLabels
+                label.new(t1, bestP, txt + "  " + str.tostring(bestP, format.mintick), xloc = xloc.bar_time,
+                          style = label.style_label_left, color = color.new(col, 10), textcolor = color.white, size = size.small)
+            i := jx
 
 if barstate.islast and array.size(lv) == 0
     var table t = table.new(position.top_right, 1, 1)
