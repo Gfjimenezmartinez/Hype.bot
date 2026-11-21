@@ -485,3 +485,74 @@ def test_failure_alerts_once_then_stays_quiet(monkeypatch, capsys):
     assert r1["conviction_mult"] == 1.0 and r2["conviction_mult"] == 1.0   # still fails open
     assert len(sent) == 1 and "FAILING" in sent[0] and "invalid x-api-key" in sent[0]
     assert "FAILING" in capsys.readouterr().out
+
+
+# ============================================================
+# quantile_levels_context: quantile_ladder.py levels fed to the reviewer
+# ============================================================
+from datetime import datetime, timezone
+
+_LADDER_HDR = ("asset,horizon,as_of_utc,q10_price,q50_price,q90_price,long_stop_beyond_dip_q10,"
+               "short_stop_beyond_spike_q90,model_q10_price,model_q50_price,model_q90_price\n")
+_SR_HDR = ("asset,current_price,pivot_S1,pivot_S1_pct,pivot_S1_touches,pivot_R1,density_R1,"
+           "key_S1,key_levels_valid_until,as_of_utc\n")
+_NOW = datetime(2026, 11, 21, 10, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def level_files(tmp_path, monkeypatch):
+    lad, sr = tmp_path / "ladder.csv", tmp_path / "sr.csv"
+    lad.write_text(_LADDER_HDR
+                   + "BTC,1 day,2026-11-21 04:24,54000,56000,58000,53000,59000,54500,56100,57500\n"
+                   + "BTC,1 week,2026-11-21 04:24,51000,55500,60000,50000,61000,,,\n"
+                   + "kPEPE,1 day,2026-11-21 04:24,0.003,0.0032,0.0034,0.0029,0.0036,,,\n",
+                   encoding="utf-8")
+    sr.write_text(_SR_HDR + "BTC,56000,55000,-1.8,3,57900,58500,54800,2026-11-20,2026-11-21 04:24\n",
+                  encoding="utf-8")
+    monkeypatch.setattr(llm_advisor, "QUANTILE_LADDER_CSV", str(lad))
+    monkeypatch.setattr(llm_advisor, "SUPPORT_RESISTANCE_CSV", str(sr))
+    llm_advisor._csv_cache.clear()
+    return lad, sr
+
+
+def test_quantile_context_prefers_model_band_and_places_entry(level_files):
+    ctx = llm_advisor.quantile_levels_context("BTC", 57000, now=_NOW)
+    assert "54500" in ctx["quantile_1d_band"] and "57500" in ctx["quantile_1d_band"]
+    assert "fitted model" in ctx["quantile_1d_band"]
+    assert "entry sits at 83% of the q10-q90 range" in ctx["quantile_1d_band"]   # (57000-54500)/3000
+    assert "long stop 53000" in ctx["quantile_1d_stops"] and "short stop 59000" in ctx["quantile_1d_stops"]
+    assert "51000" in ctx["quantile_1w_band"] and "60000" in ctx["quantile_1w_band"]
+    assert "not forecasts" in ctx["quantile_levels_note"] and "6h old" in ctx["quantile_levels_note"]
+
+
+def test_quantile_context_nearest_sr_and_expired_key_levels_dropped(level_files):
+    ctx = llm_advisor.quantile_levels_context("BTC", 57000, now=_NOW)
+    assert ctx["nearest_resistance"].startswith("57900") and "pivot R1" in ctx["nearest_resistance"]
+    # key_S1 54800 expired 2026-11-20, so the nearest support is the pivot at 55000
+    assert ctx["nearest_support"].startswith("55000") and "pivot S1" in ctx["nearest_support"]
+
+
+def test_quantile_context_empirical_band_when_no_model_and_case_insensitive(level_files):
+    ctx = llm_advisor.quantile_levels_context("KPEPE", 0.0032, now=_NOW)
+    assert "empirical" in ctx["quantile_1d_band"] and "nearest_support" not in ctx
+
+
+@pytest.mark.parametrize("coin,entry,now", [
+    ("BTC", 57000, datetime(2026, 11, 24, 10, 0, tzinfo=timezone.utc)),   # 3 days stale
+    ("DOGE", 0.1, _NOW),                                                  # coin not in the file
+    ("BTC", 0, _NOW), ("BTC", None, _NOW), ("BTC", "abc", _NOW),          # unusable entry
+])
+def test_quantile_context_empty_when_stale_unknown_or_bad_entry(level_files, coin, entry, now):
+    assert llm_advisor.quantile_levels_context(coin, entry, now=now) == {}
+
+
+def test_quantile_context_missing_files_fail_open(tmp_path, monkeypatch):
+    monkeypatch.setattr(llm_advisor, "QUANTILE_LADDER_CSV", str(tmp_path / "nope.csv"))
+    llm_advisor._csv_cache.clear()
+    assert llm_advisor.quantile_levels_context("BTC", 57000, now=_NOW) == {}
+
+
+def test_quantile_context_reaches_the_prompt(level_files):
+    ctx = {"strategy": "meanrevert", **llm_advisor.quantile_levels_context("BTC", 57000, now=_NOW)}
+    msg = llm_advisor._build_user_message("BTC", "LONG", ctx, "TASK")
+    assert "- quantile_1d_band: q10 54500" in msg and "- nearest_resistance: 57900" in msg

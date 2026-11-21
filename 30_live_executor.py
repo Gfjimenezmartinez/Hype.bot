@@ -6135,6 +6135,7 @@ def _process_ticker(plan, broker, dl, mode, args, open_positions, resting_coins,
     llm_ctx = {"strategy": "meanrevert", "conviction_score": plan.get("conviction"),
                "regime": plan.get("regime"), "forecast_total": plan.get("fc_total"),
                "entry": plan.get("entry"), "stop_loss": plan.get("sl1"), "take_profit": plan.get("tp1")}
+    llm_ctx.update(llm_advisor.quantile_levels_context(coin, plan.get("entry")))   # context only, {} if stale
     news_sig = news_feed.get_position_news_signal(ticker, plan["direction"])
     if news_sig.get("adverse"):
         # Entry/exit consistency (2026-10-07): manage_open_positions() force-closes
@@ -7065,6 +7066,7 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
     llm_ctx = {"strategy": "momentum", "conviction_score": plan.get("conviction"),
                "swing_score": plan.get("swing_score"), "day_score": plan.get("day_score"),
                "entry": plan.get("entry"), "stop_loss": plan.get("sl1")}
+    llm_ctx.update(llm_advisor.quantile_levels_context(coin, plan.get("entry")))   # context only, {} if stale
     news_sig = news_feed.get_position_news_signal(ticker, plan["direction"])
     if news_sig.get("adverse"):
         # Entry/exit consistency (2026-10-07): manage_open_positions() force-closes
@@ -7427,6 +7429,7 @@ def _process_news_ticker(plan, broker, mode, args, open_positions, resting_coins
     llm_ctx = {"strategy": "news", "conviction_score": plan.get("conviction"),
                "whale_actor": plan.get("whale_actor"), "headline_title": plan.get("headline_title"),
                "entry": plan.get("entry"), "stop_loss": plan.get("sl1")}
+    llm_ctx.update(llm_advisor.quantile_levels_context(coin, plan.get("entry")))   # context only, {} if stale
     news_sig = news_feed.get_position_news_signal(ticker, plan["direction"])
     if news_sig.get("adverse"):
         # Entry/exit consistency (2026-10-07): manage_open_positions() force-closes

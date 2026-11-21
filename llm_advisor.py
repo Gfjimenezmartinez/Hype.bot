@@ -355,6 +355,103 @@ ALL_TOOLS = [CONVICTION_TOOL, BEAR_CASE_TOOL, AUTONOMOUS_TRADE_TOOL]   # ALL alw
                                                   # token minimum).
 
 
+# Quantile / support-resistance levels from quantile_ladder.py (2026-11-21, user request:
+# "communicate with our Claude running on python" -> feed it the levels drawn on the
+# TradingView chart). Read-only context for the reviewer, same role as every other
+# llm_ctx entry: it can sharpen the opinion, it never gates or places anything.
+# Historical forward-return ranges anchored at the as-of price -- NOT forecasts, and
+# labelled that way to the model. Stale files are dropped, not shown with a warning:
+# a 1d band anchored three days ago is a range around the wrong price.
+_SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
+QUANTILE_LADDER_CSV = os.path.join(_SUITE_DIR, "quantile_ladder_multi_horizon.csv")
+SUPPORT_RESISTANCE_CSV = os.path.join(_SUITE_DIR, "support_resistance_levels.csv")
+QUANTILE_MAX_AGE_HOURS = 48
+_csv_cache = {}   # path -> (mtime, rows)
+
+
+def _read_csv_cached(path):
+    mtime = os.path.getmtime(path)
+    hit = _csv_cache.get(path)
+    if hit and hit[0] == mtime:
+        return hit[1]
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    _csv_cache[path] = (mtime, rows)
+    return rows
+
+
+def _f(row, col):
+    try:
+        v = float(row.get(col, ""))
+        return v if v == v else None
+    except (TypeError, ValueError):
+        return None
+
+
+def quantile_levels_context(coin: str, entry, now=None) -> dict:
+    """llm_ctx entries describing where `entry` sits against quantile_ladder.py's
+    levels for `coin`: the 1d band (fitted model where available), the 1w band,
+    the 1d stops, and the nearest support/resistance (pivot / density / key).
+    Returns {} -- never raises -- when the files are missing, stale
+    (> QUANTILE_MAX_AGE_HOURS), lack this coin, or `entry` is unusable."""
+    try:
+        entry = float(entry)
+        if not entry > 0:
+            return {}
+        rows = [r for r in _read_csv_cached(QUANTILE_LADDER_CSV)
+                if str(r.get("asset", "")).upper() == str(coin).upper()]
+        by_h = {r.get("horizon"): r for r in rows}
+        day = by_h.get("1 day")
+        if day is None:
+            return {}
+        as_of = datetime.strptime(day["as_of_utc"][:16], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
+        age_h = ((now or datetime.now(timezone.utc)) - as_of).total_seconds() / 3600
+        if age_h > QUANTILE_MAX_AGE_HOURS or age_h < -1:
+            return {}
+
+        def pct(p):
+            return f"{p:g} ({100 * (p / entry - 1):+.1f}% vs entry)"
+
+        out = {"quantile_levels_note": (f"historical forward-return ranges anchored at the "
+                                        f"{day['as_of_utc']} UTC price ({age_h:.0f}h old) -- "
+                                        f"ranges, not forecasts")}
+        q10 = _f(day, "model_q10_price") or _f(day, "q10_price")
+        q50 = _f(day, "model_q50_price") or _f(day, "q50_price")
+        q90 = _f(day, "model_q90_price") or _f(day, "q90_price")
+        if q10 and q90 and q90 > q10:
+            src = "fitted model" if _f(day, "model_q10_price") else "empirical"
+            where = 100 * (entry - q10) / (q90 - q10)
+            out["quantile_1d_band"] = (f"q10 {pct(q10)}, q50 {pct(q50) if q50 else 'n/a'}, q90 {pct(q90)} "
+                                       f"[{src}]; entry sits at {where:.0f}% of the q10-q90 range")
+        ls, ss = _f(day, "long_stop_beyond_dip_q10"), _f(day, "short_stop_beyond_spike_q90")
+        if ls and ss:
+            out["quantile_1d_stops"] = f"long stop {pct(ls)}, short stop {pct(ss)}"
+        week = by_h.get("1 week")
+        if week is not None and _f(week, "q10_price") and _f(week, "q90_price"):
+            out["quantile_1w_band"] = f"q10 {pct(_f(week, 'q10_price'))}, q90 {pct(_f(week, 'q90_price'))}"
+
+        try:
+            sr = next((r for r in _read_csv_cached(SUPPORT_RESISTANCE_CSV)
+                       if str(r.get("asset", "")).upper() == str(coin).upper()), None)
+        except OSError:
+            sr = None
+        if sr is not None:
+            today = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%d")
+            key_ok = str(sr.get("key_levels_valid_until") or "9999-12-31")[:10] >= today
+            srcs = ("pivot", "density", "key") if key_ok else ("pivot", "density")
+            levels = [(v, k) for k in sr if k.split("_")[0] in srcs
+                      and k.count("_") == 1 and (v := _f(sr, k))]
+            below = max((l for l in levels if l[0] < entry), default=None)
+            above = min((l for l in levels if l[0] > entry), default=None)
+            if below:
+                out["nearest_support"] = f"{pct(below[0])} [{below[1].replace('_', ' ')}]"
+            if above:
+                out["nearest_resistance"] = f"{pct(above[0])} [{above[1].replace('_', ' ')}]"
+        return out if len(out) > 1 else {}
+    except Exception:
+        return {}
+
+
 def _build_user_message(ticker: str, direction: str, context: dict, task_line: str) -> str:
     lines = [task_line, "", f"Ticker: {ticker}", f"Proposed direction: {direction}", "", "Context:"]
     for k, v in context.items():
