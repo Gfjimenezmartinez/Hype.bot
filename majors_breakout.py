@@ -259,6 +259,9 @@ DAILY_BREAKOUT_MIN_KEPT = 0.5       # live price must still hold at least this f
                                      # down) on a breakout that no longer existed.
 
 
+DAILY_BREAKOUT_MAX_INTRADAY_RETRACE = 0.5   # see the intraday-reclaim block in _compute_daily_breakout()
+
+
 def scan_daily_breakout(tickers: dict) -> list:
     """Returns RAW candidate plan dicts (same shape as scan_majors_
     breakout()'s) for every ticker in `tickers` whose most recently
@@ -292,6 +295,10 @@ def scan_daily_breakout(tickers: dict) -> list:
         if last and len(df):
             df = df.copy()
             df.iloc[-1, df.columns.get_loc("close")] = float(last)
+            # keep today's extremes consistent with the live price (cache can be ~1h old)
+            for col, fn in (("high", max), ("low", min)):
+                if col in df.columns:
+                    df.iloc[-1, df.columns.get_loc(col)] = fn(float(df[col].iloc[-1]), float(last))
         sig = _compute_daily_breakout(name, df)
         if sig is not None:
             plans.append(sig)
@@ -338,6 +345,26 @@ def _compute_daily_breakout(name: str, df: pd.DataFrame):
     base, breakout_close = float(close.iloc[-3]), float(close.iloc[-2])
     if breakout_close == base or (price - base) / (breakout_close - base) < DAILY_BREAKOUT_MIN_KEPT:
         return None   # move already given back -- see DAILY_BREAKOUT_MIN_KEPT
+    # Intraday reclaim (2026-11-21): MIN_KEPT only compares against YESTERDAY's
+    # close, so a move that extended overnight and then fully reversed inside
+    # today's bar still looked "95% kept" (ETH 11/21: closed 1621.9, flushed to
+    # 1536.7, V'd back; re-shorted at 1628 and stopped). Once today has extended
+    # at least one stop-width past yesterday's close, block if price has
+    # retraced more than DAILY_BREAKOUT_MAX_INTRADAY_RETRACE of that extension.
+    # Hand-set from the 11/21 trades (would block both re-entries at 107%/52%
+    # retraced, pass both first entries and ETH at 28%) -- re-check on more data.
+    if {"high", "low"} <= set(df.columns):
+        prov_stop = min(max(abs(latest_closed_return) * 0.5, 0.01), 0.05)
+        if direction == "SHORT":
+            ext_px = min(float(df["low"].iloc[-1]), price)
+            ext = (breakout_close - ext_px) / breakout_close
+            retr = (price - ext_px) / (breakout_close - ext_px) if breakout_close > ext_px else 0.0
+        else:
+            ext_px = max(float(df["high"].iloc[-1]), price)
+            ext = (ext_px - breakout_close) / breakout_close
+            retr = (ext_px - price) / (ext_px - breakout_close) if ext_px > breakout_close else 0.0
+        if ext >= prov_stop and retr > DAILY_BREAKOUT_MAX_INTRADAY_RETRACE:
+            return None   # today's continuation already reclaimed -- see comment above
     if direction == "LONG" and {"high", "low"} <= set(df.columns):
         bar_hi, bar_lo = float(df["high"].iloc[-2]), float(df["low"].iloc[-2])
         if bar_hi > bar_lo:

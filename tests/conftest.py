@@ -40,6 +40,18 @@ def _no_real_llm_calls(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_live_candle_guards(monkeypatch):
+    """2026-11-21: entry_guards' squeeze and chop checks fetch live 1h candles.
+    Left live, end-to-end tests pass or fail with the real market (first seen:
+    a real BTC spike at 13:00 UTC blocked test_momentum_tranche_averaging's
+    BTC short). Stubbed to pass here; tests/test_entry_guards.py exercises
+    the real logic on fixed data."""
+    import entry_guards
+    monkeypatch.setattr(entry_guards, "recent_spike", lambda *a, **k: None)
+    monkeypatch.setattr(entry_guards, "check_chop_er", lambda *a, **k: (False, ""))
+
+
+@pytest.fixture(autouse=True)
 def _alt_strategy_shadow_isolated(monkeypatch, tmp_path):
     """2026-10-20: 30_live_executor.run_once() now calls the alt-strategy
     router every cycle. Without this, any end-to-end test would hit the

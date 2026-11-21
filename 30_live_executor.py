@@ -128,6 +128,7 @@ import ma_cross_screener
 # functions keeps working unchanged -- they're still real attributes of
 # this module, just defined elsewhere now.
 from risk_guards import _check_cooldown_guard, _check_loss_streak_guard, _kelly_size_multiplier, net_pnl, KELLY_FRACTION
+import entry_guards   # 2026-11-21: one-trade-per-daily-signal, price-squeeze, chop-ER entry guards
 
 # Portfolio allocator (2026-09-13) -- LIVE, sizes every new entry this file
 # places. Ran in shadow/observe-only mode first (against real momentum
@@ -1313,6 +1314,10 @@ MOMENTUM_RATCHET_TRIGGER_PRICE_PCT = 0.008   # FIXED 2026-09-11 -- was ROE-based
                                    # own MFE data the same way (backtest: +$165.09 on the
                                    # 38 real momentum trades, from -$150.76 to +$14.33).
 MOMENTUM_RATCHET_LOCK_FRACTION = 0.40
+# 2026-11-21 momentum profit lock -- see manage_open_positions()'s momentum branch.
+MOMENTUM_PROFIT_LOCK_ARM_R = 1.0      # arm once the peak favorable move >= 1x original risk
+MOMENTUM_PROFIT_LOCK_FRACTION = 0.5   # then the stop keeps 50% of the peak move
+MOMENTUM_RUNNER_KEEP = 0.5            # after TP1 fills, the runner's stop keeps 50% of the peak (was: breakeven)
 MOMENTUM_RATCHET_MIN_STEP_PCT = 0.01
 MOMENTUM_ENTRY_PRICE_TOLERANCE = 0.004
 MOMENTUM_STALE_ENTRY_MINUTES = 45
@@ -1527,7 +1532,10 @@ LOG_COLS = ["timestamp", "mode", "ticker", "coin", "direction", "leverage",
             # manually-opened position was never opened BECAUSE of this bot's
             # signal, so that signal later disagreeing is not a real reason to
             # close it -- only its own SL/TP (and the profit ratchet) should.
-            "origin"]
+            "origin",
+            # "sl_orig" (2026-11-21): entry-time stop, kept because sl1 is overwritten
+            # whenever the stop moves -- the momentum profit lock measures R from it.
+            "sl_orig"]
 
 
 def _load_log():
@@ -4256,10 +4264,23 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
         # -- exactly the setup that runs the position over, not merely
         # "funding is a bit negative."
         squeeze_pctile = (squeeze_pctile_by_coin or {}).get(coin)
-        if (pos["side"] == "SHORT" and squeeze_pctile is not None
-                and squeeze_pctile >= _r27.SQUEEZE_CROWDING_VETO_PCTILE):
+        funding_squeeze = (pos["side"] == "SHORT" and squeeze_pctile is not None
+                           and squeeze_pctile >= _r27.SQUEEZE_CROWDING_VETO_PCTILE)
+        # Price-action squeeze (2026-11-21, user: "the squeeze should also be for
+        # live action"): a qualifying 1h up-spike (entry_guards.check_spike_squeeze)
+        # in the last 2h. Only checked for a short that is flat-or-losing -- the
+        # branch below never closes a winner anyway -- so the candle fetch is rare.
+        price_squeeze_reason = ""
+        if (not funding_squeeze and pos["side"] == "SHORT" and origin != "adopted"
+                and pos.get("unrealized_pnl", 0) <= 0 and strategy != "news"):
+            _hit = entry_guards.recent_spike(coin, 2)
+            if _hit is not None:
+                price_squeeze_reason = (f"price squeeze: 1h move {_hit[1]:+.1%} at {_hit[0]:%H:00} UTC beat the "
+                                        f"coin's own 30d q99 ({_hit[2]:+.1%}) right after a >=3% 24h drop")
+        if funding_squeeze or price_squeeze_reason:
             squeeze_reason = (f"funding in the top {(1 - _r27.SQUEEZE_CROWDING_VETO_PCTILE) * 100:.0f}% "
-                               f"most-crowded-short of today's universe (pctile={squeeze_pctile:.2f})")
+                               f"most-crowded-short of today's universe (pctile={squeeze_pctile:.2f})"
+                               if funding_squeeze else price_squeeze_reason)
             if origin == "adopted":
                 print(f"  !! {row['ticker']} ({coin}): SQUEEZE RISK while holding SHORT -- "
                       f"{squeeze_reason} -- ADOPTED position, alert only, not auto-closing.")
@@ -4678,16 +4699,37 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
             continue   # tuned on the bot's own meanrevert trades -- never trails a manual trade's stop
 
         if (strategy or "meanrevert") in PROFIT_RATCHET_DISABLED_STRATEGIES:
-            # No trailing for these, but once TP1 has filled the rest of the
-            # position goes to breakeven (2026-11-12, user request after
-            # GRAM/HYPE banked TP1 with the stop still at the entry-time level).
-            if not _tp1_filled(row, pos, open_orders):
+            # Momentum profit lock (2026-11-21, replaces "TP1 filled -> SL to
+            # breakeven" from 2026-11-12). Candle replay of the 18 clean-epoch
+            # momentum trades (5m bars, stop-first intrabar, fees+slippage):
+            # locking MOMENTUM_PROFIT_LOCK_FRACTION of the peak once the trade is
+            # up MOMENTUM_PROFIT_LOCK_ARM_R x its original risk, plus trailing the
+            # post-TP1 runner at MOMENTUM_RUNNER_KEEP of the peak instead of flat
+            # breakeven, was +0.04R/trade vs current (CI incl. 0, worse on 1/18,
+            # USELESS 11/21 +0.39R -> +0.70R). A 75% TP1 trim was worse than 50%
+            # in every cell, so the TP1/TP2 split is unchanged.
+            if pd.isna(row.get("sl_orig")) and pd.notna(row.get("sl1")) and float(row["sl1"]) != entry_px:
+                log_df.loc[idx, "sl_orig"] = float(row["sl1"])   # first sighting = entry-time stop
+                row = log_df.loc[idx]
+            orig_sl = float(row["sl_orig"]) if pd.notna(row.get("sl_orig")) else None
+            risk_pct = abs(entry_px - orig_sl) / entry_px if orig_sl else 0.0
+            peak_fav = ((peak_px - entry_px) / entry_px if is_buy else (entry_px - peak_px) / entry_px)
+            keep = None
+            reasons = []
+            if risk_pct > 0 and peak_fav >= MOMENTUM_PROFIT_LOCK_ARM_R * risk_pct:
+                keep = MOMENTUM_PROFIT_LOCK_FRACTION
+                reasons.append(f"profit lock (peak {peak_fav / risk_pct:.1f}R)")
+            if _tp1_filled(row, pos, open_orders):
+                keep = max(keep or 0.0, MOMENTUM_RUNNER_KEEP)
+                reasons.append("TP1 filled, runner trails")
+            if keep is None:
                 continue
-            target_sl = entry_px
-            min_step_pct = 0.0
+            target_sl = (entry_px + keep * (peak_px - entry_px) if is_buy
+                         else entry_px - keep * (entry_px - peak_px))
+            min_step_pct = MOMENTUM_RATCHET_MIN_STEP_PCT
             if (current_px <= target_sl) if is_buy else (current_px >= target_sl):
-                continue   # already through breakeven -- keep the original stop
-            sl_reason = "TP1 filled, SL to breakeven"
+                continue   # price already back through the lock level -- keep the current stop
+            sl_reason = " + ".join(reasons)
         else:
             trigger_price_pct, lock_fraction, min_step_pct = ratchet_params_by_strategy.get(
                 strategy, ratchet_params_by_strategy["meanrevert"])
@@ -6120,6 +6162,14 @@ def _process_ticker(plan, broker, dl, mode, args, open_positions, resting_coins,
         print(f"  {ticker} ({coin}): loss-streak guard active -- {guard_reason} -- skipping.")
         return {**base_row, "size": 0, "status": "SKIPPED", "detail": f"loss-streak guard: {guard_reason}"}
 
+    # 2026-11-21 guards (see entry_guards.py). One-per-signal is daily_breakout-only, so not here.
+    for _gname, (_blocked, _why) in (
+            ("squeeze", entry_guards.check_spike_squeeze(coin, plan["direction"])),
+            ("chop", entry_guards.check_chop_er(coin, plan["direction"]))):
+        if _blocked:
+            print(f"  {ticker} ({coin}): {_gname} guard -- {_why} -- skipping.")
+            return {**base_row, "size": 0, "status": "SKIPPED", "detail": f"{_gname} guard: {_why}"}
+
     trend_reason = _trend_skip_reason(_meanrevert_symbol(ticker, dl, coin), plan["direction"])
     if trend_reason:
         print(f"  {ticker} ({coin}): {trend_reason} -- skipping.")
@@ -7039,6 +7089,16 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
     if guard_blocked:
         print(f"  {ticker} ({coin}): loss-streak guard active -- {guard_reason} -- skipping.")
         return {**base_row, "size": 0, "status": "SKIPPED", "detail": f"loss-streak guard: {guard_reason}"}
+
+    # 2026-11-21 guards (see entry_guards.py's docstring for the evidence behind each).
+    for _gname, (_blocked, _why) in (
+            ("one-per-signal", entry_guards.check_daily_signal_once(coin, plan["direction"],
+                                                                   plan.get("signal_type"), guard_log_df)),
+            ("squeeze", entry_guards.check_spike_squeeze(coin, plan["direction"])),
+            ("chop", entry_guards.check_chop_er(coin, plan["direction"]))):
+        if _blocked:
+            print(f"  {ticker} ({coin}): {_gname} guard -- {_why} -- skipping.")
+            return {**base_row, "size": 0, "status": "SKIPPED", "detail": f"{_gname} guard: {_why}"}
 
     is_buy = plan["direction"] == "LONG"
     # Prefer leverage/shares already computed (and possibly gross-exposure-
