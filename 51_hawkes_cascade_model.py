@@ -361,9 +361,15 @@ def main():
             if fit is not None:
                 lam_now = current_intensity(fit, idx.astype(float), float(FIT_WINDOW_HOURS))
                 ratio = lam_now / fit["mu"] if fit["mu"] > 0 else float("nan")
+                # same rule validate_hawkes() uses: n >= 1 is a non-stationary
+                # (explosive) fit, so lambda(t)/mu is not interpretable -- flag it
+                # instead of printing it as a live ELEVATED reading
+                unstable = fit["branching_ratio"] >= 1.0
+                tag = ("  !! UNSTABLE FIT (branching >= 1, non-stationary) -- intensity not interpretable"
+                       if unstable else
+                       "  !! ELEVATED" if ratio >= ELEVATED_RATIO_THRESHOLD else "")
                 print(f"\n  {ticker} [{direction}]: LIVE branching_ratio={fit['branching_ratio']:.3f}  "
-                      f"lambda(t)/mu={ratio:.2f}x baseline"
-                      f"{'  !! ELEVATED' if ratio >= ELEVATED_RATIO_THRESHOLD else ''}")
+                      f"lambda(t)/mu={ratio:.2f}x baseline{tag}")
             else:
                 print(f"\n  {ticker} [{direction}]: not enough jump events to fit "
                       f"(need >= {MIN_EVENTS_TO_FIT})")
@@ -379,7 +385,7 @@ def main():
             summary.append({
                 "Ticker": ticker, "Direction": direction,
                 "BranchingRatio": f"{fit['branching_ratio']:.3f}" if fit else "n/a",
-                "LiveRatio": f"{ratio:.2f}" if fit else "n/a",
+                "LiveRatio": ("unstable" if fit["branching_ratio"] >= 1.0 else f"{ratio:.2f}") if fit else "n/a",
                 "N_Confident": val["n_confident"], "N_Scored": val["n_scored"],
                 "P_value": f"{val['p_value']:.3f}" if val["p_value"] == val["p_value"] else "n/a",
             })

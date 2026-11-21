@@ -164,7 +164,13 @@ def main():
             continue
 
         fit = fit_ols_mle(X, y)
-        asym_cov = fisher_info_asymptotic_cov(fit["Xd"], fit["sigma2_mle"])
+        try:
+            asym_cov = fisher_info_asymptotic_cov(fit["Xd"], fit["sigma2_mle"])
+        except np.linalg.LinAlgError:
+            # collinear/constant feature column (X^T X singular) -- skip this
+            # ticker instead of aborting the whole script for every other one
+            print(f"\n  {ticker}: skipped -- X^T X is singular (collinear or constant feature)")
+            continue
         boot_cov, betas = bootstrap_ols_covariance(fit["Xd"], fit["beta_hat"], fit["resid"])
 
         asym_sd = np.sqrt(np.diag(asym_cov))

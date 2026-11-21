@@ -56,3 +56,6 @@ alerts_config.json
 
 # alt-strategy API cache (2026-10-20)
 cache/alt_strategies/
+
+# research digest bundles (regenerated on schedule)
+research_digests/
