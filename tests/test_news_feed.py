@@ -532,6 +532,47 @@ def test_ticker_only_keyword_still_hits_the_named_coin(monkeypatch):
     assert nf.get_live_event_risk("ETH")["active"] is False
 
 
+@pytest.mark.parametrize("title", [
+    "Trump's Democratic SEC pick suggests tokenization policy deserves full rule process",
+    "Trump’s SEC nominee Johnson backs formal rulemaking for tokenized stock trading",
+])
+def test_routine_sec_headline_is_not_market_wide(monkeypatch, title):
+    # 2026-11-19: these two dampened all 46 coins and blocked every short scoring 65-72.
+    tag = nf._tag_headline(title)
+    assert tag["impact"] is True and tag["market_wide"] is False
+    monkeypatch.setattr(nf, "get_recent_headlines", lambda: [{"title": title, **tag}])
+    assert nf.get_live_event_risk("SOL")["active"] is False
+    assert nf.get_live_event_risk(None)["active"] is False
+
+
+@pytest.mark.parametrize("title", [
+    "SEC charges crypto exchange with fraud",
+    "SEC approves spot Solana ETF",
+    "CFTC bans prediction market contracts",
+])
+def test_sec_enforcement_or_ruling_stays_market_wide(title):
+    assert nf._tag_headline(title)["market_wide"] is True
+
+
+def test_sec_headline_naming_a_coin_still_hits_that_coin(monkeypatch):
+    title = "SEC opens formal rulemaking on Solana staking"
+    tag = nf._tag_headline(title)
+    assert "SOL" in tag["tickers"] and tag["market_wide"] is False
+    monkeypatch.setattr(nf, "get_recent_headlines", lambda: [{"title": title, **tag}])
+    assert nf.get_live_event_risk("SOL")["active"] is True
+    assert nf.get_live_event_risk("ETH")["active"] is False
+
+
+@pytest.mark.parametrize("title", [
+    "FOMC holds rates steady, signals patience",
+    "The Fed surprises with 50bp rate cut",
+    "Federal Reserve chair testifies on inflation",
+])
+def test_fed_headlines_are_market_wide_again(title):
+    tag = nf._tag_headline(title)
+    assert tag["impact"] is True and tag["market_wide"] is True
+
+
 def test_market_wide_keyword_alongside_incident_word_stays_market_wide(monkeypatch):
     title = "SEC sues major exchange after exploit"
     tag = nf._tag_headline(title)

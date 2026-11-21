@@ -51,7 +51,6 @@ test on signals from FORWARD_START on, nothing else tested:
   the mean difference is <= 0 after 8 weeks. atr_1 is printed as the
   structure-free control, not tested.
 """
-import glob
 import importlib
 import os
 import time
@@ -61,13 +60,17 @@ import pandas as pd
 import requests
 
 import daily_structure as ds
+from data_epochs import CLEAN_DATA_START
 from monte_carlo_robustness import multiple_testing_correction
 
 _r17 = importlib.import_module("17_trade_planner")
 
 SUITE_DIR = os.path.dirname(os.path.abspath(__file__))
 CACHE = os.path.join(SUITE_DIR, ".cache")
-START = "2026-07-13"
+# 2026-11-13: only the current bot's signals (after the wallet reset). The
+# archived logs mix in manual trades. The 10/31 results quoted above were
+# run on that older data.
+START = CLEAN_DATA_START
 EPISODE_GAP_H = 12
 ORDER_TTL_H = 12
 TTL_SENSITIVITY = (4, 24)
@@ -111,10 +114,9 @@ FORWARD_RULES = ["market", "high_24h", "atr_1"]
 
 
 def _signals(start=START):
-    files = [f for f in glob.glob(os.path.join(SUITE_DIR, "logs_archive", "*", "live_orders_log*.csv"))
-             if "manual" not in os.path.basename(f)] + [os.path.join(SUITE_DIR, "live_orders_log.csv")]
-    d = pd.concat([pd.read_csv(f, low_memory=False) for f in files], ignore_index=True)
+    d = pd.read_csv(os.path.join(SUITE_DIR, "live_orders_log.csv"), low_memory=False)
     d["ts"] = pd.to_datetime(d["timestamp"], format="mixed")
+    start = max(pd.Timestamp(start), pd.Timestamp(CLEAN_DATA_START))
     d["coin"] = d["coin"].fillna(d["ticker"])     # older rows left coin blank
     for c in ("entry_price", "sl1", "tp1", "tp2"):
         d[c] = pd.to_numeric(d[c], errors="coerce")

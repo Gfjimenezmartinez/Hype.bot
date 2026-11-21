@@ -115,6 +115,28 @@ def package_pnl(pkg, fills, funding):
     return {"pnl": total + fund, "fees": fees, "funding": fund}
 
 
+def closed_package_summary(profile="main"):
+    """Return exchange-fill P&L totals for completed alt packages only."""
+    packages = [p for p in alt_executor.load_state(profile)["packages"]
+                if p.get("status") == "CLOSED" and p.get("close_reason") != "never triggered"]
+    if not packages:
+        return {"n_trades": 0, "n_wins": 0, "total_pnl": 0.0, "fees": 0.0, "funding": 0.0}
+
+    address = _address(profile)
+    start = int(min(p["opened_at"] for p in packages) * 1000) - WINDOW_PAD_MS
+    fills = _fills(address, start)
+    funding = data.info({"type": "userFunding", "user": address, "startTime": start})
+    results = [package_pnl(p, fills, funding) for p in packages]
+    pnls = [r["pnl"] for r in results]
+    return {
+        "n_trades": len(pnls),
+        "n_wins": sum(pnl > 0 for pnl in pnls),
+        "total_pnl": sum(pnls),
+        "fees": sum(r["fees"] for r in results),
+        "funding": sum(r["funding"] for r in results),
+    }
+
+
 # ── trade ledger: every completed trade, main book + alt book ───────────
 
 # Main-book methods (30_live_executor + its signal modules), same idea as

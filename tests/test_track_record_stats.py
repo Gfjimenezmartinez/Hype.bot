@@ -58,6 +58,21 @@ def test_compute_track_record_breakdown_three_way_origin_split():
     assert breakdown["by_origin"]["manual/unknown"]["n_trades"] == 1
 
 
+def test_all_bot_summary_counts_main_book_and_executed_alt_packages():
+    log_df = pd.DataFrame([
+        _row(f"CORE{i}", "bot_entry", True, pnl)
+        for i, pnl in enumerate([1.0, -0.5, 0.25, -0.25, 0.5, -0.5, 1.0, -0.5, 0.75])
+    ])
+    breakdown = live_executor.compute_track_record_breakdown(log_df)
+    alt_summary = {"n_trades": 1, "n_wins": 0, "total_pnl": -1.627074}
+
+    summary = live_executor._all_bot_realized_summary(breakdown, alt_summary)
+
+    assert summary["n_trades"] == 10
+    assert summary["n_wins"] == 5
+    assert summary["total_pnl"] == pytest.approx(0.122926)
+
+
 def test_compute_track_record_breakdown_none_when_nothing_closed():
     log_df = pd.DataFrame([_row("BTC", "bot_entry", False, None, status="SL_ONLY")])
     assert live_executor.compute_track_record_breakdown(log_df) is None

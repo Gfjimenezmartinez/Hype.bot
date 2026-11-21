@@ -31,6 +31,8 @@ class ExplodingBroker:
     every WRITE (bracket_entry/stop_loss/take_profit/cancel_order/
     market_close) -- a dry-run cycle must never reach any of those."""
 
+    account_address = "0x0000000000000000000000000000000000000001"
+
     def get_equity(self):
         return 200.0
 

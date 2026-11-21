@@ -67,7 +67,9 @@ HEADLINE_MAX_AGE_HOURS = 6.0
 # Hyperliquid SEC/CFTC incident).
 IMPACT_KEYWORDS = [
     "sec", "cftc",   # was "sec " / " sec,": the space defeated _has's word-boundary lookahead
-                     # ("The SEC said" never matched); _has already rejects "second"/"secure" "fomc", "federal reserve", "the fed", "rate cut",
+                     # ("The SEC said" never matched); _has already rejects "second"/"secure"
+    # 2026-11-19: these four had slid into the comment above, so Fed headlines never dampened.
+    "fomc", "federal reserve", "the fed", "rate cut",
     "rate hike", "white house", "congress", "senate", "clarity act",
     "executive order", "lawsuit", "sues", "sued", "hack", "exploit",
     "hacked", "exchange halt", "bankrupt", "etf approv", "etf reject",
@@ -82,6 +84,19 @@ IMPACT_KEYWORDS = [
 # Still a full impact hit when the headline names the ticker being checked.
 TICKER_ONLY_IMPACT_KEYWORDS = {"hack", "hacked", "exploit", "lawsuit", "sues", "sued",
                                "indictment", "delist", "unlock"}
+
+# Regulator names alone are not market-wide: 2026-11-19, "Trump's SEC nominee Johnson
+# backs formal rulemaking for tokenized stock trading" dampened all 46 coins for ~8h
+# and blocked every short that scored 65-72. An SEC/CFTC headline that names no coin
+# counts as market-wide only with an enforcement / ruling word beside it. A headline
+# naming a coin still hits that coin either way.
+REGULATOR_NAME_KEYWORDS = {"sec", "cftc"}
+REGULATOR_ACTION_KEYWORDS = [
+    "sues", "sued", "lawsuit", "charges", "charged", "crackdown", "enforcement",
+    "subpoena", "wells notice", "ban", "bans", "banned", "halt", "halts", "emergency",
+    "etf", "approves", "approved", "approval", "rejects", "rejected", "denies", "denied",
+    "settle", "settles", "settlement", "fine", "fines", "fined", "freeze", "seize", "seized",
+]
 
 # Name -> ticker, built from data_loader's DISPLAY_NAMES (covers the
 # suite's COMMON_SYMBOLS) plus aliases/majors headlines actually use by
@@ -523,7 +538,10 @@ def _tag_headline(title: str) -> dict:
     low = title.lower()
     hits = [kw for kw in IMPACT_KEYWORDS if _has(kw, low)]
     impact = bool(hits)
-    market_wide = any(kw not in TICKER_ONLY_IMPACT_KEYWORDS for kw in hits)
+    regulator_action = any(_has(kw, low) for kw in REGULATOR_ACTION_KEYWORDS)
+    market_wide = any(kw not in TICKER_ONLY_IMPACT_KEYWORDS
+                      and (kw not in REGULATOR_NAME_KEYWORDS or regulator_action)
+                      for kw in hits)
     tickers = set()
     for word, tkr in _NAME_TO_TICKER.items():
         if re.search(r"\b" + re.escape(word) + r"\b", low):

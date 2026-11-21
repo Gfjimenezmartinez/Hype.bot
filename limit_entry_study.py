@@ -29,13 +29,13 @@ market, day-clustered bootstrap, BH across rules, split halves.
 
 Usage: python limit_entry_study.py
 """
-import glob
 import os
 
 import numpy as np
 import pandas as pd
 
 import entry_level_study as els
+from data_epochs import CLEAN_DATA_START
 from monte_carlo_robustness import multiple_testing_correction
 
 SUITE_DIR = els.SUITE_DIR
@@ -49,10 +49,10 @@ MAE_MIN_HISTORY = 30
 
 
 def _trades():
-    files = [f for f in glob.glob(os.path.join(SUITE_DIR, "logs_archive", "*", "live_orders_log*.csv"))
-             if "manual" not in os.path.basename(f)] + [os.path.join(SUITE_DIR, "live_orders_log.csv")]
-    d = pd.concat([pd.read_csv(f, low_memory=False) for f in files], ignore_index=True)
+    # 2026-11-13: current bot only (after the wallet reset); archived logs mix in manual trades.
+    d = pd.read_csv(os.path.join(SUITE_DIR, "live_orders_log.csv"), low_memory=False)
     d["ts"] = pd.to_datetime(d["timestamp"], format="mixed")
+    d = d[d["ts"] >= pd.Timestamp(CLEAN_DATA_START)]
     d["coin"] = d["coin"].fillna(d["ticker"])
     for c in ("entry_price", "sl1", "tp1", "tp2"):
         d[c] = pd.to_numeric(d[c], errors="coerce")

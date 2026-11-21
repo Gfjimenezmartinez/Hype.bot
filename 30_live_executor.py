@@ -89,6 +89,7 @@ Usage:
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -1649,6 +1650,39 @@ def _save_momentum_state(state):
         json.dump(state, f)
 
 
+def _wallet_state_key(account_address):
+    address = str(account_address or "").strip().lower()
+    if not address:
+        raise ValueError("broker account_address is required for wallet-scoped drawdown state")
+    return hashlib.sha256(address.encode("utf-8")).hexdigest()
+
+
+def _wallet_drawdown_state(state, wallet_key):
+    """Return one wallet's drawdown state, migrating legacy profile-wide peaks."""
+    if not isinstance(state, dict):
+        raise ValueError("drawdown state must be a JSON object")
+    wallets = state.get("wallets")
+    if wallets is None:
+        wallets = {}
+    elif not isinstance(wallets, dict):
+        raise ValueError("wallet-scoped drawdown state must contain a wallets object")
+
+    legacy_peak = state.pop("peak_equity", None)
+    legacy_check = state.pop("last_ledger_check_ms", None)
+    legacy_wallet_key = state.pop("wallet_key", None)
+    if legacy_peak is not None:
+        legacy_state = {"peak_equity": legacy_peak}
+        if legacy_check is not None:
+            legacy_state["last_ledger_check_ms"] = legacy_check
+        if legacy_wallet_key:
+            wallets.setdefault(legacy_wallet_key, legacy_state)
+        else:
+            state.setdefault("legacy_unscoped", legacy_state)
+
+    state["wallets"] = wallets
+    return wallets.setdefault(wallet_key, {"peak_equity": None})
+
+
 def _load_overall_state():
     """Account-wide peak-equity watermark for OVERALL_DRAWDOWN_KILL_SWITCH_PCT --
     same JSON-state pattern as _load_momentum_state() above, kept in a
@@ -1803,6 +1837,9 @@ def _save_stop_coverage_alert_state(state):
         json.dump(state, f)
 
 
+WITHDRAWAL_LEDGER_OVERLAP_MS = 6 * 3600 * 1000   # re-scan window behind the ledger bookmark
+
+
 def _withdrawal_adjusted_peak(broker, state):
     """Shifts a stored peak-equity watermark (momentum's or the overall
     account's) down by any WITHDRAWAL since this state was last checked,
@@ -1823,16 +1860,50 @@ def _withdrawal_adjusted_peak(broker, state):
     halted ALL new entries, both strategies). First run after this shipped
     (no last_ledger_check_ms yet) looks back 30 days so an existing stale
     peak self-heals from real ledger history instead of needing a manual
-    state-file reset."""
+    state-file reset.
+
+    FIXED 2026-11-13: a $324.74 withdrawal landed during a network outage
+    (Wi-Fi captive portal). The ledger fetch failed, the old code read that
+    as "$0 withdrawn" and still moved last_ledger_check_ms to now, so that
+    window was never read again. The peak stayed $600.78 against $273 equity
+    and the 30% kill switch halted all entries with no trading loss. Now:
+      * a failed fetch leaves the peak AND the bookmark untouched, so the
+        next cycle re-reads the same window;
+      * every scan re-reads WITHDRAWAL_LEDGER_OVERLAP_MS before the bookmark
+        (a ledger entry that shows up late is still caught) and remembers
+        each withdrawal's ledger hash in state["counted_withdrawals"], so
+        the overlap never subtracts the same withdrawal twice."""
     peak_equity = state.get("peak_equity")
-    if peak_equity is not None:
-        now_ms = int(time.time() * 1000)
-        last_check_ms = state.get("last_ledger_check_ms")
-        lookback_ms = last_check_ms if last_check_ms is not None else now_ms - 30 * 24 * 3600 * 1000
-        withdrawn = broker.get_total_withdrawals(lookback_ms)
-        if withdrawn:
-            peak_equity -= withdrawn
-        state["last_ledger_check_ms"] = now_ms
+    if peak_equity is None:
+        return peak_equity
+    now_ms = int(time.time() * 1000)
+    last_check_ms = state.get("last_ledger_check_ms")
+    if last_check_ms is None:
+        lookback_ms = now_ms - 30 * 24 * 3600 * 1000
+    else:
+        lookback_ms = max(0, last_check_ms - WITHDRAWAL_LEDGER_OVERLAP_MS)
+    try:
+        withdrawals = broker.get_withdrawals(lookback_ms)
+    except Exception as e:
+        print(f"  [drawdown] withdrawal ledger unreadable ({e}) -- peak left as is, "
+              f"same window re-checked next cycle")
+        return peak_equity
+    counted = state.get("counted_withdrawals")
+    if counted is None:
+        # First run on this state: withdrawals at or before the old bookmark
+        # were already subtracted by the previous logic -- record, don't re-count.
+        counted = {w["id"]: w["time"] for w in withdrawals
+                   if last_check_ms is not None and w["time"] is not None and w["time"] <= last_check_ms}
+    for w in withdrawals:
+        if w["id"] in counted:
+            continue
+        peak_equity -= w["amount"]
+        counted[w["id"]] = w["time"] if w["time"] is not None else now_ms
+        print(f"  [drawdown] withdrawal ${w['amount']:,.2f} taken off the peak "
+              f"(a cash-out is not a trading loss)")
+    keep_after = now_ms - 30 * 24 * 3600 * 1000
+    state["counted_withdrawals"] = {k: v for k, v in counted.items() if v >= keep_after}
+    state["last_ledger_check_ms"] = now_ms
     return peak_equity
 
 
@@ -5922,6 +5993,10 @@ def _liquidity_skip_reason(broker, coin):
 # live trailing stop): with-trend +0.11R/trade (n=23), against-trend -0.18R
 # (n=92, 90% CI -0.31..-0.06); held for executed and skipped, and both halves.
 # The same split on the 1h EMA50 showed nothing (slightly the wrong way).
+# Re-checked 2026-11-13 on post-reset setups only (since CLEAN_DATA_START, 53
+# setups): with-trend +0.34R/trade (n=11, 90% CI +0.26..+0.41), against-trend
+# -0.05R (n=42). The direction is the same but the sample is small, so re-check
+# once ~30 live trades have gone through the filter.
 MEANREVERT_TREND_FILTER = True
 MEANREVERT_TREND_EMA = 50
 _TREND_CACHE = {}   # symbol -> (fetched_at, side)
@@ -7582,6 +7657,31 @@ def compute_track_record_breakdown(log_df):
     return {"combined": _stats(closed), "by_origin": by_origin}
 
 
+_ALT_PNL_SUMMARY_CACHE = {}
+_ALT_PNL_SUMMARY_CACHE_TTL_S = 15 * 60
+
+
+def _cached_alt_pnl_summary(profile):
+    cached = _ALT_PNL_SUMMARY_CACHE.get(profile)
+    now = time.monotonic()
+    if cached and now - cached[0] < _ALT_PNL_SUMMARY_CACHE_TTL_S:
+        return cached[1]
+    import alt_pnl_report
+    summary = alt_pnl_report.closed_package_summary(profile)
+    _ALT_PNL_SUMMARY_CACHE[profile] = (now, summary)
+    return summary
+
+
+def _all_bot_realized_summary(breakdown, alt_summary):
+    """Combine this profile's own main-book results with its alt packages."""
+    core = (breakdown or {}).get("by_origin", {}).get("automated (this bot)", {})
+    return {
+        "n_trades": int(core.get("n_trades", 0)) + int(alt_summary.get("n_trades", 0)),
+        "n_wins": int(core.get("n_wins", 0)) + int(alt_summary.get("n_wins", 0)),
+        "total_pnl": float(core.get("total_pnl", 0.0)) + float(alt_summary.get("total_pnl", 0.0)),
+    }
+
+
 def _execute_confirmed_news_flips(broker, tickers, live_mids, live):
     """
     The execution half of the news-flip mechanism (manage_open_positions()'s
@@ -8320,29 +8420,45 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         print(f"  {t['ticker']} ({t['coin']}) closed — exit~${t['exit_px']:,.2f}  pnl=${t['pnl']:+,.2f}")
     breakdown = compute_track_record_breakdown(log_df)
     if breakdown is None:
-        print("  No closed live trades yet.")
+        print("  No closed main-book trades yet.")
     else:
         combined = breakdown["combined"]
-        print(f"  Live track record (combined): {combined['win_rate']:.1%} win rate  "
+        print(f"  Main-book track record (meanrevert/momentum/news; excludes alt packages): "
+              f"{combined['win_rate']:.1%} win rate  "
               f"({combined['n_wins']}/{combined['n_trades']} closed trades)  "
               f"total pnl=${combined['total_pnl']:+,.2f} (net of fees)")
         for label, stats in breakdown["by_origin"].items():
             print(f"    {label}: {stats['win_rate']:.1%} win rate  "
                   f"({stats['n_wins']}/{stats['n_trades']} closed trades)  "
                   f"total pnl=${stats['total_pnl']:+,.2f}")
-    # The all-time numbers above mix the user's pre-10/6 manual trades into bot
-    # rows -- this is the clean, bot-only record (see data_epochs.py).
+    if args.live and args.profile == "main":
+        try:
+            alt_summary = _cached_alt_pnl_summary(args.profile)
+        except Exception as e:
+            print(f"  [alt P&L] unavailable this cycle ({e}); main-book total above excludes alt packages.")
+        else:
+            alt_n = alt_summary["n_trades"]
+            alt_pnl = alt_summary["total_pnl"]
+            print(f"  Alt packages: {alt_summary['n_wins']}/{alt_n} winning closed trades  "
+                  f"total pnl=${alt_pnl:+,.2f} (net of fees; funding strategies include funding)")
+            all_bot = _all_bot_realized_summary(breakdown, alt_summary)
+            print(f"  All bot strategies: {all_bot['n_wins']}/{all_bot['n_trades']} winning closed trades; "
+                  f"realized pnl=${all_bot['total_pnl']:+,.2f} "
+                  "(main book + alt packages; net of fees)")
+    # Keep the clean main-book record separate from alt-package results below.
     try:
         clean = log_df[pd.to_datetime(log_df["timestamp"], format="mixed") >= pd.Timestamp(CLEAN_DATA_START)]
         clean_bd = compute_track_record_breakdown(clean) if not clean.empty else None
         if clean_bd is None:
-            print(f"  Clean record (since {CLEAN_DATA_START[:10]}): no closed trades yet.")
+            print(f"  Clean main-book record (since {CLEAN_DATA_START[:10]}): no closed trades yet.")
         else:
             c = clean_bd["by_origin"].get("automated (this bot)")
             if c is None:
-                print(f"  Clean record (since {CLEAN_DATA_START[:10]}, bot only): no closed bot trades yet.")
+                print(f"  Clean main-book record (since {CLEAN_DATA_START[:10]}, bot only): "
+                      "no closed bot trades yet.")
             else:
-                print(f"  Clean record (since {CLEAN_DATA_START[:10]}, bot only): {c['win_rate']:.1%} win rate  "
+                print(f"  Clean main-book record (since {CLEAN_DATA_START[:10]}, bot only): "
+                      f"{c['win_rate']:.1%} win rate  "
                       f"({c['n_wins']}/{c['n_trades']} closed trades)  total pnl=${c['total_pnl']:+,.2f}")
     except Exception as e:
         print(f"  Clean record unavailable ({e})")
@@ -8864,10 +8980,15 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         return
 
     ostate = _load_overall_state()
-    overall_peak_equity = _withdrawal_adjusted_peak(broker, ostate)
+    wallet_key = _wallet_state_key(broker.account_address)
+    overall_state = _wallet_drawdown_state(ostate, wallet_key)
+    if overall_state["peak_equity"] is None and ostate.get("legacy_unscoped"):
+        print("  [drawdown] Legacy peak was not tied to a wallet; preserving it but starting "
+              "this wallet's watermark from current equity.")
+    overall_peak_equity = _withdrawal_adjusted_peak(broker, overall_state)
     if overall_peak_equity is None or equity > overall_peak_equity:
         overall_peak_equity = equity
-    ostate["peak_equity"] = overall_peak_equity
+    overall_state["peak_equity"] = overall_peak_equity
     _save_overall_state(ostate)
     overall_drawdown_pct = (1 - equity / overall_peak_equity) if overall_peak_equity > 0 else 0.0
     print(f"  Account peak equity: ${overall_peak_equity:,.2f}  (current drawdown: {overall_drawdown_pct:.1%})")
@@ -9220,10 +9341,14 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         # from either one exits this whole function. Ported unchanged from
         # 48_momentum_executor.py's run_once().
         mstate = _load_momentum_state()
-        peak_equity = _withdrawal_adjusted_peak(broker, mstate)
+        momentum_state = _wallet_drawdown_state(mstate, wallet_key)
+        if momentum_state["peak_equity"] is None and mstate.get("legacy_unscoped"):
+            print("  [momentum] Legacy peak was not tied to a wallet; starting this wallet's "
+                  "momentum watermark from current equity.")
+        peak_equity = _withdrawal_adjusted_peak(broker, momentum_state)
         if peak_equity is None or equity > peak_equity:
             peak_equity = equity
-        mstate["peak_equity"] = peak_equity
+        momentum_state["peak_equity"] = peak_equity
         _save_momentum_state(mstate)
         drawdown_pct = (1 - equity / peak_equity) if peak_equity > 0 else 0.0
         print(f"\n  [momentum] Peak equity: ${peak_equity:,.2f}  (current drawdown: {drawdown_pct:.1%})")

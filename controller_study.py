@@ -238,12 +238,13 @@ def test_c(min_bars_c=120):
     from er_shadow_report import _round_trips
     import json
     address = json.load(open(os.path.join(SUITE_DIR, "config.json")))["account_address"]
-    logs = [pd.read_csv(os.path.join(SUITE_DIR, p), low_memory=False) for p in
-            ("logs_archive/fresh_start_2026-10-09/live_orders_log.csv", "live_orders_log.csv")]
-    log = pd.concat(logs, ignore_index=True)
+    # 2026-11-13: current bot only (after the wallet reset); archived logs mix in manual trades.
+    from data_epochs import CLEAN_DATA_START
+    log = pd.read_csv(os.path.join(SUITE_DIR, "live_orders_log.csv"), low_memory=False)
     log["ts"] = pd.to_datetime(log["timestamp"], format="mixed")
-    log = log[(log["origin"] == "bot_entry") & log["status"].isin(_ab.ENTRY_STATUSES)]
-    trips = _round_trips(address, int(pd.Timestamp("2026-09-16", tz="UTC").timestamp() * 1000))
+    log = log[(log["origin"] == "bot_entry") & log["status"].isin(_ab.ENTRY_STATUSES)
+              & (log["ts"] >= pd.Timestamp(CLEAN_DATA_START))]
+    trips = _round_trips(address, int(pd.Timestamp(CLEAN_DATA_START, tz="UTC").timestamp() * 1000))
     trips = trips[~trips["manual"] & (trips["coin"] != "ZEC")]
     d = _ab._match_entries(trips, log)
     d = d[~((d["coin"] == "GRIFFAIN") & (d["ts"].dt.strftime("%m-%d") == "10-07"))]  # UI cancel-all, not the bot

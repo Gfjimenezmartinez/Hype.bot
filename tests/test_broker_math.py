@@ -640,3 +640,19 @@ def test_get_frontend_open_orders_carries_order_type_unlike_plain_open_orders(br
     rich = broker.get_frontend_open_orders()
     assert "orderType" not in plain[0]
     assert rich[0]["orderType"] == "Stop Market"
+
+
+def test_get_withdrawals_returns_ids_and_raises_on_fetch_failure(broker):
+    sink = broker._WITHDRAW_SINK_ADDRESS
+    _ledger_broker(broker, [{"time": 5, "hash": "0xabc",
+                             "delta": {"type": "send", "destination": sink, "usdcValue": "324.74"}},
+                            {"time": 6, "hash": "0xdef", "delta": {"type": "deposit", "usdc": "10"}}])
+    assert broker.get_withdrawals(0) == [{"id": "0xabc", "time": 5, "amount": 324.74}]
+
+    class Boom:
+        def user_non_funding_ledger_updates(self, address, since_ms):
+            raise ValueError("bad request")   # non-retryable: raised straight through
+    broker.info = Boom()
+    with pytest.raises(ValueError):
+        broker.get_withdrawals(0)
+    assert broker.get_total_withdrawals(0) == 0.0   # the summed helper still fails open

@@ -304,6 +304,34 @@ def test_package_pnl_attributes_only_its_own_window_and_coins():
     assert r["pnl"] == pytest.approx((81 - 80) - 0.10 + (-0.90 - 0.04) + 0.30)
 
 
+def test_closed_package_summary_reports_only_executed_alt_trades(monkeypatch):
+    import alt_pnl_report as rep
+    executed = {"strategy": "short_squeeze", "opened_at": 1000.0, "closed_at": 2000.0,
+                "status": "CLOSED", "close_reason": "SL/TP hit",
+                "legs": [{"market": "JUP", "kind": "perp"}]}
+    untriggered = {"strategy": "short_squeeze", "opened_at": 1100.0, "closed_at": 2100.0,
+                   "status": "CLOSED", "close_reason": "never triggered",
+                   "legs": [{"market": "DOGE", "kind": "perp"}]}
+    monkeypatch.setattr(rep.alt_executor, "load_state",
+                        lambda profile: {"packages": [executed, untriggered]})
+    monkeypatch.setattr(rep, "_address", lambda profile: "account")
+    monkeypatch.setattr(rep, "_fills", lambda address, start: [
+        {"coin": "JUP", "time": 1_000_500, "closedPnl": "-1.59", "fee": "0.02"},
+        {"coin": "JUP", "time": 1_999_000, "closedPnl": "0", "fee": "0.016"},
+    ])
+    monkeypatch.setattr(rep.data, "info", lambda request: [])
+
+    summary = rep.closed_package_summary("main")
+
+    assert summary == {
+        "n_trades": 1,
+        "n_wins": 0,
+        "total_pnl": pytest.approx(-1.626),
+        "fees": pytest.approx(0.036),
+        "funding": 0.0,
+    }
+
+
 def test_vbo_short_fill_protection_and_retry_until_both_on():
     b = FakeBroker(MIDS)
     ax.open_from_signals(b, [_vbo()], live=True, busy_coins=set())

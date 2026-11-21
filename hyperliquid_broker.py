@@ -268,15 +268,26 @@ class HyperliquidBroker:
         (deposits, vault deposit/withdraw, internal sends to any other
         address, sub-account/accountClass transfers, liquidations, etc.)
         since none of those need this correction. Swallows errors (rate
-        limit, transient network) and returns 0.0 -- a missed withdrawal just
-        means the peak stays stale for one more cycle, not a crash of the
-        drawdown gate itself."""
+        limit, transient network) and returns 0.0. The drawdown gate itself
+        uses get_withdrawals() instead, which RAISES on a failed fetch: a
+        swallowed 0.0 there let the gate advance its ledger bookmark past a
+        real $324.74 withdrawal during a 2026-11-13 network outage and trip
+        the 30% kill switch on a cash-out."""
         try:
-            updates = _with_retry(lambda: self.info.user_non_funding_ledger_updates(
-                self.account_address, since_ms))
+            return sum(w["amount"] for w in self.get_withdrawals(since_ms))
         except Exception:
             return 0.0
-        total = 0.0
+
+    def get_withdrawals(self, since_ms: int) -> list:
+        """Each external withdrawal since `since_ms` as {"id", "time", "amount"}
+        -- same withdrawal rules as get_total_withdrawals() above. `id` is the
+        ledger entry's hash, so a caller can re-scan an overlapping window
+        and still count each withdrawal exactly once. Does NOT swallow fetch
+        errors: the caller has to know the ledger wasn't read, so it doesn't
+        mark that window as checked."""
+        updates = _with_retry(lambda: self.info.user_non_funding_ledger_updates(
+            self.account_address, since_ms))
+        out = []
         for u in updates or []:
             delta = u.get("delta", {}) if isinstance(u, dict) else {}
             kind = delta.get("type")
@@ -287,10 +298,13 @@ class HyperliquidBroker:
                 continue
             amount = delta.get("usdc") if is_withdraw else delta.get("usdcValue", delta.get("amount"))
             try:
-                total += float(amount)
+                amount = float(amount)
             except (TypeError, ValueError):
                 continue
-        return total
+            t = u.get("time")
+            wid = u.get("hash") or f"{t}:{delta.get('nonce')}:{amount}"
+            out.append({"id": wid, "time": t, "amount": amount})
+        return out
 
     def get_equity(self) -> float:
         """Spot USDC + Vault balance -- NOT Spot + Perps + Vault summed.
