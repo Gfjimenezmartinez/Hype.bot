@@ -19,6 +19,7 @@ factor, trade count.  Equity curve + drawdown plot.
 ================================================================
 """
 
+import functools
 import os
 import numpy as np
 import pandas as pd
@@ -153,6 +154,7 @@ def strat_mean_reversion(df, window=20, n_std=2.0):
     return sig
 
 
+QUANTILE_FULL_EVAL_MAX_SPAN = 500     # up to this many bars: evaluate every bar (see strat_quantile)
 QUANTILE_MAX_REFITS_PER_TICKER = 50   # same refit-cadence-with-a-ceiling idea as
                                         # TRADE_PLANNER_MAX_REFITS_PER_TICKER/ML_MAX_REFITS_
                                         # PER_TICKER above -- a fixed small refit_every on a
@@ -186,7 +188,7 @@ def _quantile_backtest_speed_guard():
         _r17.DENSITY_FIT_AVAILABLE = original
 
 
-def strat_quantile(df, lookback=60, refit_every=1):
+def strat_quantile(df, lookback=60, refit_every=1, full_eval=False):
     """Bar-agnostic backtest of Script 17's actual LIVE quantile-extreme
     mean-reversion rule (17_trade_planner.py's generate_plan(),
     regime_id==1 branch: this bar's REALIZED return at/beyond the
@@ -215,7 +217,14 @@ def strat_quantile(df, lookback=60, refit_every=1):
     current = 0.0
 
     span = n - lookback
-    if span > 0:
+    # Only thin out refits on long (intraday) histories. The rule fires on ONE
+    # bar's realized return, so sampling every k-th bar decides which extremes
+    # are even seen: on 1y of daily bars (k=6) shifting the window start by one
+    # day swung HYPE -46%..+3% and BTC -21%..+11% (2026-11-22). Every-bar
+    # evaluation is stable (BTC -3.1% all shifts) at ~50s/ticker. Opt-in via
+    # full_eval so the LIVE bot's daily timeframe selection
+    # (get_cached_quantile_timeframe, ~56 coins) keeps its old speed.
+    if span > 0 and not (full_eval and span <= QUANTILE_FULL_EVAL_MAX_SPAN):
         refit_every = max(refit_every, span // QUANTILE_MAX_REFITS_PER_TICKER)
 
     with _quantile_backtest_speed_guard():
@@ -540,7 +549,7 @@ def strat_trade_planner_fade(df, ticker=None):
 STRATEGIES = {
     "MA_Cross":   strat_ma_crossover,
     "MeanRevert": strat_mean_reversion,
-    "Quantile":   strat_quantile,
+    "Quantile":   functools.partial(strat_quantile, full_eval=True),   # research backtest: every bar
     "RegimeCond": strat_regime_conditioned,
 }
 if ML_AVAILABLE:
@@ -563,6 +572,7 @@ def backtest(df, signals, initial_cap=INITIAL_CAP,
     trades   = []
     entry_price_rec = 0.0
     entry_cost_rec = 0.0
+    entry_equity_rec = initial_cap
 
     for i in range(n):
         port_val = cash + position * close[i]
@@ -585,6 +595,7 @@ def backtest(df, signals, initial_cap=INITIAL_CAP,
                 trades.append({"pnl": pnl})
 
             if target != 0 and cash > 100:
+                entry_equity_rec = cash   # flat here, so cash == account value
                 alloc       = cash * 0.95
                 entry_price = close[i] * (1 + slippage * target)
                 shares      = (alloc / abs(entry_price)) * target
@@ -595,6 +606,16 @@ def backtest(df, signals, initial_cap=INITIAL_CAP,
                 entry_cost_rec  = cost
 
         equity[i] = cash + position * close[i]
+
+        # Liquidation: an unlevered account can't lose more than it has. A
+        # 95%-of-cash short loses everything once price roughly doubles; without
+        # this the account went negative and kept trading (ZEC -139.5%, HYPE
+        # maxDD -107% in the 2026-11-21 monthly digest). Wipe out and stop.
+        if equity[i] <= 0:
+            if position != 0:
+                trades.append({"pnl": -entry_equity_rec})   # the whole account at entry is gone
+            equity[i:] = 0.0
+            return equity, trades
 
     # Close final position
     if position != 0:

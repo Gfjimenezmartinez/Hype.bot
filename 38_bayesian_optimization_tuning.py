@@ -102,6 +102,24 @@ def build_walk_forward_signal(df, conf_threshold, min_train=WF_MIN_TRAIN,
     return sig
 
 
+PROBE_THRESHOLDS = (CONF_BOUNDS[0], sum(CONF_BOUNDS) / 2, CONF_BOUNDS[1])
+PROBE_EVERY = 30   # bars between probe refits (vs WF_RETRAIN_EVERY in the real objective)
+
+
+def _signal_ever_passes(df):
+    """Cheap pre-check before tuning: does Script 25's permutation gate pass at
+    ANY walk-forward refit, at the loose, middle or strict end of CONF_BOUNDS?
+    If not, every threshold yields an all-FLAT signal and Sharpe 0."""
+    for i in range(WF_MIN_TRAIN, len(df), PROBE_EVERY):
+        for ct in PROBE_THRESHOLDS:
+            try:
+                if get_ml_signal(df.iloc[:i + 1], conf_threshold=ct).get("perm_significant"):
+                    return True
+            except Exception:
+                continue
+    return False
+
+
 def objective_sharpe(conf_threshold, df):
     sig = build_walk_forward_signal(df, conf_threshold)
     equity, _ = backtest(df, sig)
@@ -279,6 +297,17 @@ def main():
         df = assets_data[ticker]
         if len(df) < WF_MIN_TRAIN + 60:
             print(f"\n  {ticker}: skipped -- need >= {WF_MIN_TRAIN + 60} rows for walk-forward")
+            continue
+        if not _signal_ever_passes(df):
+            # Script 25 vetoes every call to FLAT unless its held-out permutation
+            # test passes, so if that never happens the Sharpe surface is flat 0
+            # at every threshold and tuning is pure wasted compute (2026-11-21:
+            # BTC, 29 evals, all Sharpe 0.000, job killed at the 2h timeout).
+            print(f"\n  {ticker}: skipped -- Script 25's signal never passes its permutation "
+                  f"test on this history (inactive), so there is no threshold to tune")
+            bo_summary.append({"Ticker": ticker, "GridSearch_BestSharpe": "inactive",
+                               "GridSearch_Evals": 0, "BayesOpt_BestSharpe": "inactive",
+                               "BayesOpt_Evals": 0, "Gap": "-"})
             continue
         objective_fn = lambda ct, _df=df: objective_sharpe(ct, _df)
 

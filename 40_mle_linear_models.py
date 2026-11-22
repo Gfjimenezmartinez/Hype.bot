@@ -55,7 +55,13 @@ def fisher_info_asymptotic_cov(Xd, sigma2):
     """Asymptotic covariance of the MLE/OLS beta_hat: sigma^2 (X^T X)^-1,
     straight from inverting the Fisher information matrix for a linear-
     Gaussian model."""
-    return sigma2 * np.linalg.inv(Xd.T @ Xd)
+    XtX = Xd.T @ Xd
+    if np.linalg.matrix_rank(Xd) < Xd.shape[1]:
+        # rank-deficient design: the Fisher information isn't invertible, and
+        # np.linalg.inv returns garbage (negative variances -> NaN SEs) rather
+        # than raising. Raise so main() skips the ticker with a clear message.
+        raise np.linalg.LinAlgError("rank-deficient design matrix")
+    return sigma2 * np.linalg.inv(XtX)
 
 
 # ============================================================
@@ -72,7 +78,7 @@ def bootstrap_ols_covariance(Xd, beta_hat, resid, n_boot=N_BOOT, seed=42):
     rng = np.random.default_rng(seed)
     n = Xd.shape[0]
     betas = np.zeros((n_boot, len(beta_hat)))
-    XtX_inv_Xt = np.linalg.inv(Xd.T @ Xd) @ Xd.T
+    XtX_inv_Xt = np.linalg.pinv(Xd)   # == (X^T X)^-1 X^T when full rank, stable otherwise
     for b in range(n_boot):
         resid_star = rng.choice(resid, size=n, replace=True)
         y_star = Xd @ beta_hat + resid_star

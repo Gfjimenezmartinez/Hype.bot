@@ -308,11 +308,29 @@ def build_dataset(df):
     feat_cols = [c for c in feat.columns
                  if "lag" in c or c in ("vol_20", "rsi", "vol_ratio", "roll_q",
                                          "bb_pctile", "funding_rate", "funding_extreme",
-                                         "regime_trend", "regime_meanrevert", "regime_crisis",
+                                         "regime_trend", "regime_meanrevert",
                                          "bayes_p_up", "bayes_confidence", "adaptive_fc_total")]
+    # regime_crisis is deliberately left out: the three regime one-hots always
+    # sum to 1, so with an intercept they're perfectly collinear (dummy-variable
+    # trap). Crisis is the baseline the other two are measured against. This
+    # made X^T X singular on every asset and broke script 40's SE check.
     X = feat[feat_cols].copy()
     y = feat["log_return"].shift(-1).rename("target")
     data = pd.concat([X, y], axis=1).dropna()
+    # Drop columns that are constant in this window (e.g. a regime that never
+    # occurred, or funding_extreme never firing) -- also exact collinearity.
+    feat_cols = [c for c in feat_cols if data[c].std() > 1e-12]
+    # Window-dependent exact collinearity also happens: if crisis never occurs,
+    # trend + meanrevert sum to 1; if bayes_p_up stays on one side of 0.5,
+    # bayes_confidence = 2|p-0.5| is linear in it. Keep a column only if it
+    # raises the rank of [intercept, kept columns] (on standardized values).
+    Z = ((data[feat_cols] - data[feat_cols].mean()) / data[feat_cols].std()).values
+    kept, basis = [], np.ones((len(data), 1))
+    for j, c in enumerate(feat_cols):
+        trial = np.c_[basis, Z[:, j]]
+        if np.linalg.matrix_rank(trial, tol=1e-8 * len(data)) > basis.shape[1]:
+            kept.append(c); basis = trial
+    feat_cols = kept
     return data[feat_cols], data["target"], feat_cols
 
 
