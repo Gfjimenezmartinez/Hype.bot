@@ -145,6 +145,7 @@ import alt_executor   # live alt-strategy packages (vol breakout/pairs/carry/LST
 import manual_trade_guard   # manual trades: hands-off if user set SL/TP, closed at -50% ROE (2026-11-03)
 import key_levels   # weekly key S/R watch-list: alerts + shadow entry caution only (2026-11-08)
 import trade_context   # entry S/R + quantile placement, shadow log only (2026-11-14)
+import shadow_tracker   # --shadow: paper book for would-be NEW entries, candle-simulated exits (2026-11-21)
 
 _r17 = _im("17_trade_planner")
 generate_plan = _r17.generate_plan
@@ -1436,6 +1437,61 @@ _weekly_rsi_cache = {}
 KEY_LEVELS_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, "shadow_key_levels_log.csv")   # remapped per-profile in main()
 TRADE_CONTEXT_SHADOW_LOG_PATH = os.path.join(SUITE_DIR, "shadow_trade_context_log.csv")   # remapped per-profile in main()
 TOKEN_UNLOCK_SHADOW_MIN_PCT = 2.0
+
+# --shadow (2026-11-21, user request: "this week I don't want to lose further
+# money but I want the bot to collect data"). Every NEW entry (meanrevert,
+# momentum, news, alt book, Scout, news flips) is suppressed at the moment it
+# would be sent and logged with status SHADOW instead; meanrevert/momentum/news
+# shadow entries are also followed to an exit by shadow_tracker.py. Everything
+# else -- managing positions that are ALREADY open (stops, TPs, ratchet,
+# invalidation closes, adoption) -- runs exactly as the flags say, so
+# `--live --shadow` keeps protecting existing real positions while risking
+# nothing new. Status filters on the order log are whitelists
+# (PENDING/PLACED/SL_ONLY/TP_FAILED), so SHADOW rows are never reconciled as
+# real trades.
+SHADOW_ENTRY_DETAIL = "SHADOW mode (--shadow) -- order NOT sent; followed in shadow_trades_log.csv"
+
+
+def _real_entries(args):
+    """True only when a NEW entry may actually be sent to the exchange."""
+    return bool(args.live) and not getattr(args, "shadow", False)
+
+
+def _shadow_exit_rules(strategy, profile):
+    """The live exit constants shadow_tracker.simulate() mirrors -- passed at
+    record time so a later constant change can't silently rewrite old trades."""
+    preset = RISK_PROFILES[profile]
+    ratchet = {"ratchet_trigger": preset["profit_ratchet_trigger_price_pct"],
+               "ratchet_lock": preset["profit_ratchet_lock_fraction"],
+               "min_step": PROFIT_RATCHET_MIN_STEP_PCT}
+    if strategy == "momentum":
+        return {"lock_arm_r": MOMENTUM_PROFIT_LOCK_ARM_R, "lock_fraction": MOMENTUM_PROFIT_LOCK_FRACTION,
+                "runner_keep": MOMENTUM_RUNNER_KEEP, "min_step": MOMENTUM_RATCHET_MIN_STEP_PCT}
+    if strategy == "news":
+        return {**ratchet, "max_hold_hours": NEWS_MAX_HOLD_HOURS}
+    return ratchet
+
+
+def _shadow_record(row, args):
+    if row.get("status") != "SHADOW":
+        return
+    try:
+        shadow_tracker.record(row, _shadow_exit_rules(row.get("strategy") or "meanrevert", args.profile))
+    except Exception as e:
+        print(f"  [shadow] record failed for {row.get('ticker')} (non-fatal): {e}")
+
+
+def _shadow_busy_coins(args):
+    """Coins with an unresolved shadow trade count as taken, the same way a
+    resting real bracket does -- otherwise --shadow would 're-enter' the same
+    coin every cycle and the log would be one trade repeated 100 times."""
+    if not getattr(args, "shadow", False):
+        return set()
+    try:
+        return shadow_tracker.open_coins()
+    except Exception as e:
+        print(f"  [shadow] open-coin read failed (non-fatal): {e}")
+        return set()
 ORDERBOOK_IMBALANCE_LOG_PATH = os.path.join(SUITE_DIR, "orderbook_imbalance_log.csv")   # remapped per-profile in main()
 ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH = os.path.join(SUITE_DIR, "orderbook_imbalance_weighted_log.csv")
                                   # remapped per-profile in main() -- a SEPARATE file from
@@ -3050,6 +3106,16 @@ def _alert_and_print(message: str):
 ALERT_DEDUPE_PATH = os.path.join(SUITE_DIR, "alert_dedupe_state.json")
 ALERT_REPEAT_COOLDOWN_H = 4.0
 
+# 2026-11-21, explicit user decision: adverse news NEVER force-closes a
+# position -- alert only, the stop-loss / take-profit brackets decide the
+# exit. Real incident: a BTC LONG (momentum major_breakout, entry 60578) was
+# market-closed at 60293 for -$0.61 because news_feed's keyword heuristic
+# read "Bitcoin rebounds above $60,000 after $1.8 billion crypto liquidation
+# wave" as BEARISH; neither SL (59335) nor TP1 (61410) had been touched.
+# Closing on a headline second-guesses the TP/SL the trade was sized for.
+# Set True only to restore the old auto-close behavior.
+NEWS_FORCE_CLOSE_ENABLED = False
+
 
 def _alert_recently_sent(message):
     """True if the same alert already went out within ALERT_REPEAT_COOLDOWN_H.
@@ -4189,6 +4255,12 @@ def manage_open_positions(broker, plan_direction_by_coin_by_strategy, ratchet_pa
             send_alert(f"ADVERSE NEWS on ADOPTED {row['ticker']} ({pos['side']}): {news_sig['reason']} "
                        f"-- not auto-closing (adopted positions are permanently exempt from every "
                        f"automated force-close) -- review manually.")
+        elif news_sig["adverse"] and not NEWS_FORCE_CLOSE_ENABLED:
+            # See NEWS_FORCE_CLOSE_ENABLED: alert only, TP/SL stay in charge.
+            print(f"  !! {row['ticker']} ({coin}): adverse news while holding {pos['side']} -- "
+                  f"{news_sig['reason']} -- alert only, not closing (TP/SL decide the exit).")
+            send_alert(f"ADVERSE NEWS on {row['ticker']} ({pos['side']}): {news_sig['reason']} "
+                       f"-- not auto-closing, TP/SL still active.")
         elif news_sig["adverse"]:
             if not live:
                 print(f"  [DRY RUN] {row['ticker']} ({coin}): adverse news ({news_sig['reason']}) "
@@ -6430,7 +6502,10 @@ def _place_ticker_entry(base_row, ticker, coin, plan, broker, args, is_buy, sz, 
 
     status, detail = "DRY_RUN", "no order sent"
     sl_oid, tranche2_oid, tranche2_status = None, None, None
-    if args.live:
+    if getattr(args, "shadow", False):
+        status, detail = "SHADOW", SHADOW_ENTRY_DETAIL
+        print("  -> [SHADOW] entry NOT sent -- recorded in the shadow book.")
+    elif args.live:
         try:
             broker.set_leverage(coin, plan["leverage"])
             # GTC entry + reduce-only SL submitted atomically (Hyperliquid's
@@ -7327,7 +7402,10 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
 
         status, detail, sl_oid = "DRY_RUN", "no order sent", None
         tranche2_oid, tranche2_status = None, None
-        if args.live and MOMENTUM_LIVE_ENABLED:
+        if getattr(args, "shadow", False) and MOMENTUM_LIVE_ENABLED:
+            status, detail = "SHADOW", SHADOW_ENTRY_DETAIL
+            print("  -> [SHADOW] momentum entry NOT sent -- recorded in the shadow book.")
+        elif args.live and MOMENTUM_LIVE_ENABLED:
             try:
                 broker.set_leverage(coin, leverage)
                 entry_resp = _retry(lambda: broker.bracket_entry(coin, is_buy, entry_sz, tolerant_entry_px, plan["sl1"]))
@@ -7607,7 +7685,10 @@ def _process_news_ticker(plan, broker, mode, args, open_positions, resting_coins
               f"conviction={plan['conviction']:.2f} (whale={plan.get('whale_actor')!r})  [news]")
 
         status, detail, sl_oid = "DRY_RUN", "no order sent", None
-        if args.live and NEWS_LIVE_ENABLED:
+        if getattr(args, "shadow", False) and NEWS_LIVE_ENABLED:
+            status, detail = "SHADOW", SHADOW_ENTRY_DETAIL
+            print("  -> [SHADOW] news entry NOT sent -- recorded in the shadow book.")
+        elif args.live and NEWS_LIVE_ENABLED:
             try:
                 broker.set_leverage(coin, leverage)
                 entry_resp = _retry(lambda: broker.bracket_entry(coin, is_buy, sz, tolerant_entry_px, plan["sl1"]))
@@ -8431,7 +8512,10 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
     print("=" * 70)
     print(f"  SCRIPT 30 — LIVE ORDER EXECUTION  [{mode}]")
     print(f"  {datetime.now():%Y-%m-%d %H:%M}")  # naive-ok: cosmetic console header only
-    if args.live:
+    if getattr(args, "shadow", False):
+        print("  SHADOW MODE — NO new entries will be sent; would-be entries go to the shadow book."
+              + ("  Existing positions are still managed live." if args.live else ""))
+    elif args.live:
         print("  !! LIVE MODE — real orders will be sent to Hyperliquid.")
     else:
         print("  DRY RUN — no orders will be sent. Pass --live to actually trade.")
@@ -8452,7 +8536,12 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
         open_orders = broker.get_open_orders()
     except Exception:
         open_orders = []
-    resting_coins = {o.get("coin") for o in open_orders}
+    if getattr(args, "shadow", False):
+        print("\n  [shadow] refreshing the shadow book on fresh candles...")
+        shadow_tracker.update()
+        for _ln in shadow_tracker.summary_lines():
+            print(_ln)
+    resting_coins = {o.get("coin") for o in open_orders} | _shadow_busy_coins(args)
     print(f"\n  Account equity: ${equity:,.2f}")
     print(f"  Open positions on Hyperliquid: {list(open_positions.keys()) or 'none'}")
     print(f"  Resting entry brackets: {list(resting_coins) or 'none'}")
@@ -8539,14 +8628,14 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
 
     if args.confirm_news_flip is not None:
         print("\n  Executing confirmed news-flip(s)...")
-        _execute_confirmed_news_flips(broker, args.confirm_news_flip, live_mids, live=args.live)
+        _execute_confirmed_news_flips(broker, args.confirm_news_flip, live_mids, live=_real_entries(args))
         if args.live:
             open_positions = broker.get_open_positions()
             try:
                 open_orders = broker.get_open_orders()
             except Exception:
                 open_orders = []
-            resting_coins = {o.get("coin") for o in open_orders}
+            resting_coins = {o.get("coin") for o in open_orders} | _shadow_busy_coins(args)
 
     # Plans are generated unconditionally, even if the gates further down
     # are about to block NEW entries this cycle -- manage_open_positions()
@@ -8676,10 +8765,20 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                 except Exception:
                     quantile_returns_override = None
 
-            skip_walkforward = False
+            # Budget-skip turns off ONLY the components whose cache is cold
+            # (2026-11-24). It used to switch off ML + walk-forward model
+            # selection + controller selection together whenever ANY of the
+            # three was cold. Model selection runs for every ticker and its
+            # cache was warm for 49/49, but it got switched off anyway, which
+            # changed the forecast and the plan's direction (checked: ACE, DOT,
+            # TRUMP, XRP were SHORT with it on, NO TRADE with the skip). And
+            # because the ML/controller caches are only written when a plan
+            # reaches those steps (LONG/SHORT plans), NO TRADE tickers stayed
+            # cold forever and spent the budget every cycle.
+            skip_flags = {}
             try:
                 symbol = dl.SYMBOLS.get(ticker) or dl.COMMON_SYMBOLS.get(ticker)
-                ml_cached = (not ML_TIMEFRAME_PEEK_AVAILABLE) or (symbol and is_ml_timeframe_cached(symbol))
+                ml_cached = (not ML_TIMEFRAME_PEEK_AVAILABLE) or bool(symbol and is_ml_timeframe_cached(symbol))
                 model_cached = (not BEST_MODEL_PEEK_AVAILABLE) or is_best_model_cached(ticker)
                 controller_cached = (not BEST_CONTROLLER_PEEK_AVAILABLE) or is_best_controller_cached(ticker)
                 needs_cold_sweep = not (ml_cached and model_cached and controller_cached)
@@ -8688,9 +8787,15 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                         if walkforward_sweeps_this_cycle < WALKFORWARD_SWEEP_BUDGET_PER_CYCLE:
                             walkforward_sweeps_this_cycle += 1
                         else:
-                            skip_walkforward = True
+                            if not ml_cached:
+                                skip_flags["ML_AVAILABLE"] = False
+                            if not model_cached:
+                                skip_flags["WALKFORWARD_MODEL_SELECTION"] = False
+                            if not controller_cached:
+                                skip_flags["CONTROLLER_WALKFORWARD_SELECTION"] = False
             except Exception:
                 pass   # can't tell if it's cached -- don't block a plan over a peek failure
+            skip_walkforward = bool(skip_flags)
 
             ticker_plan_kwargs = plan_kwargs
             if use_exchange_max_leverage:
@@ -8707,7 +8812,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                 except Exception:
                     pass
 
-            with (_skip_uncached_walkforward_selection() if skip_walkforward else nullcontext()):
+            with (_r17.override_flags(**skip_flags) if skip_flags else nullcontext()):
                 # bigger_picture_confirm_fn (2026-09-14, explicit user request
                 # after flagging the risk of touching this shared function --
                 # "just fix it now"): reuses _weekly_fade_confirmed() verbatim,
@@ -8718,10 +8823,21 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                 # unchanged (see generate_plan()'s own docstring on this param).
                 if not MEANREVERT_FORECAST_BRANCH:
                     ticker_plan_kwargs = {**ticker_plan_kwargs, "fc_total_threshold": float("inf")}
-                return generate_plan(ticker, df, capital=equity,
-                                      quantile_returns_override=quantile_returns_override,
-                                      bigger_picture_confirm_fn=_weekly_fade_confirmed,
-                                      **ticker_plan_kwargs)
+                plan = generate_plan(ticker, df, capital=equity,
+                                     quantile_returns_override=quantile_returns_override,
+                                     bigger_picture_confirm_fn=_weekly_fade_confirmed,
+                                     **ticker_plan_kwargs)
+            # Re-plan actionable tickers with every component ON (2026-11-24):
+            # a LONG/SHORT plan made with ML or controller selection skipped
+            # for budget would trade without them (lt_ml_ran was True on 1 of
+            # 3,277 logged entries Nov 10-21). Only the few actionable tickers
+            # per cycle pay for the full sweep, and it warms their caches.
+            if skip_walkforward and plan.get("direction") in ("LONG", "SHORT"):
+                plan = generate_plan(ticker, df, capital=equity,
+                                     quantile_returns_override=quantile_returns_override,
+                                     bigger_picture_confirm_fn=_weekly_fade_confirmed,
+                                     **ticker_plan_kwargs)
+            return plan
 
         with ThreadPoolExecutor(max_workers=GENERATE_PLAN_MAX_WORKERS) as pool:
             futures = {pool.submit(_build_plan_for_ticker, ticker, df): ticker
@@ -8969,7 +9085,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
          "momentum": (MOMENTUM_RATCHET_TRIGGER_PRICE_PCT, MOMENTUM_RATCHET_LOCK_FRACTION, MOMENTUM_RATCHET_MIN_STEP_PCT)},
         open_positions, open_orders,
         skip_invalidation_coins={a["coin"] for a in adopted}, live=args.live,
-        allow_news_flip=args.allow_news_flip, squeeze_pctile_by_coin=squeeze_pctile_by_coin,
+        allow_news_flip=args.allow_news_flip and not getattr(args, "shadow", False), squeeze_pctile_by_coin=squeeze_pctile_by_coin,
         hands_off_coins=hands_off | user_stop_coins)
     if invalidated:
         # Positions/orders changed underneath the earlier snapshot -- refetch
@@ -8980,7 +9096,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
             open_orders = broker.get_open_orders()
         except Exception:
             open_orders = []
-        resting_coins = {o.get("coin") for o in open_orders}
+        resting_coins = {o.get("coin") for o in open_orders} | _shadow_busy_coins(args)
         equity = broker.get_equity()
 
     # Stop-coverage alert (2026-09-22) -- see check_stop_coverage_gaps()'s own
@@ -9384,7 +9500,8 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                     if plan.get("utilization_shrink_note") and row.get("detail"):
                         row["detail"] = f"{row['detail']} ({plan['utilization_shrink_note']})"
                     log_rows.append(row)
-                    if row.get("status") in ("PENDING", "DRY_RUN"):
+                    _shadow_record(row, args)
+                    if row.get("status") in ("PENDING", "DRY_RUN", "SHADOW"):
                         running_margin_used += abs(plan["shares"]) * plan["entry"] / plan["leverage"]
                 except Exception as e:
                     # A single ticker's failure (bad coin mapping, unexpected API
@@ -9469,7 +9586,8 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                         if plan.get("utilization_shrink_note") and row.get("detail"):
                             row["detail"] = f"{row['detail']} ({plan['utilization_shrink_note']})"
                         log_rows.append(row)
-                        if row.get("status") in ("PENDING", "DRY_RUN"):
+                        _shadow_record(row, args)
+                        if row.get("status") in ("PENDING", "DRY_RUN", "SHADOW"):
                             running_margin_used += abs(plan["shares"]) * plan["entry"] / plan["leverage"]
                     except Exception as e:
                         print(f"  {ticker}: unexpected ERROR, skipping this ticker only — {e}")
@@ -9505,7 +9623,8 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                     if plan.get("utilization_shrink_note") and row.get("detail"):
                         row["detail"] = f"{row['detail']} ({plan['utilization_shrink_note']})"
                     log_rows.append(row)
-                    if row.get("status") in ("PENDING", "DRY_RUN"):
+                    _shadow_record(row, args)
+                    if row.get("status") in ("PENDING", "DRY_RUN", "SHADOW"):
                         running_margin_used += abs(plan["shares"]) * plan["entry"] / plan["leverage"]
                 except Exception as e:
                     print(f"  {ticker}: unexpected ERROR, skipping this ticker only — {e}")
@@ -9524,7 +9643,7 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
             fresh = _im("67_alt_strategy_router").run_shadow_cycle()
             if fresh:
                 alt_executor.open_from_signals(
-                    broker, fresh, live=args.live, profile=args.profile, alert=_alert_and_print,
+                    broker, fresh, live=_real_entries(args), profile=args.profile, alert=_alert_and_print,
                     busy_coins=set(broker.get_open_positions()) | {o.get("coin") for o in broker.get_open_orders()})
         except Exception as e:
             print(f"  [alt] skipped this pass: {e}")
@@ -9660,6 +9779,17 @@ def main():
     p.add_argument("--live", action="store_true",
                     help="Actually place orders. Without this flag, runs are "
                          "dry-run only — no orders are sent.")
+    p.add_argument("--shadow", action="store_true",
+                    help="Paper-trade every NEW entry instead of sending it (meanrevert, momentum, news, "
+                         "alt book, Scout, news flips). Would-be entries are logged with status SHADOW and "
+                         "followed to an exit on real candles in shadow_trades_log.csv -- report with "
+                         "`python shadow_tracker.py`. Combine with --live (`--live --loop --shadow`) to "
+                         "keep managing positions that are ALREADY open (stops/TPs/ratchet) with zero new risk.")
+    p.add_argument("--shadow-equity", type=float, default=None, metavar="USD",
+                    help="With --shadow only: size and gate every would-be entry as if the account held "
+                         "this much equity (e.g. 600), instead of the real wallet balance. Lets the shadow "
+                         "book keep collecting trades while the wallet is empty or below the drawdown floor. "
+                         "Drawdown/peak state goes to separate *_shadow_* files so the real peak is untouched.")
     p.add_argument("--tickers", nargs="*", default=None, metavar="T",
                     help="Restrict to a subset of tickers (e.g. --tickers BTC ETH) "
                          "instead of the full dynamic universe.")
@@ -9784,6 +9914,10 @@ def main():
                          "user_fomc_trading_experience) -- loosening it is a deliberate, visible, "
                          "per-run choice, not a permanent setting.")
     args = p.parse_args()
+    if args.shadow_equity is not None and not args.shadow:
+        p.error("--shadow-equity only applies together with --shadow")
+    if args.shadow_equity is not None and args.shadow_equity <= MIN_EQUITY_FLOOR:
+        p.error(f"--shadow-equity must be above the ${MIN_EQUITY_FLOOR:,.0f} drawdown floor")
     mode = "LIVE" if args.live else "DRY_RUN"
 
     # Duplicate-process guard (2026-09-16, see _acquire_process_lock's own
@@ -9810,6 +9944,11 @@ def main():
     global EFFICIENCY_RATIO_SHADOW_LOG_PATH, TOKEN_UNLOCK_SHADOW_LOG_PATH
     global BTC_VOL_SHADOW_LOG_PATH, WEEKLY_RSI_SHADOW_LOG_PATH, KEY_LEVELS_SHADOW_LOG_PATH, TRADE_CONTEXT_SHADOW_LOG_PATH
     global BOOK_PRESSURE_LOG_PATH, ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH
+    shadow_tracker.set_profile(args.profile)
+    if args.shadow:
+        print(f"[30] SHADOW MODE: no new entries will be sent -- would-be trades go to "
+              f"{os.path.basename(shadow_tracker.LOG_PATH)}"
+              + (" (existing positions still managed live)" if args.live else ""))
     if args.profile != "main":
         LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_orders_log.csv")
         SHADOW_ALLOCATOR_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_allocator_log.csv")
@@ -9834,6 +9973,21 @@ def main():
 
     from hyperliquid_broker import HyperliquidBroker
     broker = HyperliquidBroker(profile=args.profile)
+    if args.shadow_equity is not None:
+        # Paper equity for the shadow book (2026-11-24, user request after the
+        # wallet was emptied on Nov 21 and --shadow alone still halted at the
+        # $50 floor, so 3 days produced no shadow trades). Every equity read on
+        # THIS broker -- sizing, floor, kill switch, exposure caps, tilt --
+        # sees the paper amount. Only valid with --shadow, so no real entry can
+        # ever be sized off it. Peak/drawdown state is kept in separate files:
+        # a $600 paper peak written to the real state would later make a real
+        # (smaller) balance look like a deep drawdown and trip the kill switch.
+        _paper_equity = float(args.shadow_equity)
+        broker.get_equity = lambda: _paper_equity
+        OVERALL_STATE_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_overall_gate_state.json")
+        MOMENTUM_STATE_PATH = os.path.join(SUITE_DIR, f"{args.profile}_shadow_momentum_gate_state.json")
+        print(f"[30] SHADOW EQUITY: sizing would-be trades off ${_paper_equity:,.2f} paper equity "
+              f"(real wallet untouched); drawdown state -> {os.path.basename(OVERALL_STATE_PATH)}")
     import data_loader as dl
 
     args.enable_scout = not args.no_scout

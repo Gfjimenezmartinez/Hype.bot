@@ -571,10 +571,20 @@ def get_best_ml_signal(symbol: str, ticker_df=None):
     # loop (Script 17), so this call should always be a cache hit in
     # normal use -- if it isn't, use_cache still makes this correct, just
     # slower for this one ticker.
+    # Guard (2026-11-24): funding history only covers LOOKBACK_DAYS (1 year),
+    # and add_features() drops rows where it's missing. On weekly bars that
+    # left 0 rows (XRP: 179 rows without funding, 0 with), so the model could
+    # never train there. Use funding only when the dataset still clears
+    # MIN_ROWS with it; otherwise train on the longer funding-free history.
+    # Not dropped outright: across the 7 traded assets the with/without
+    # comparison was inconclusive (mean held-out acc 51.2% vs 54.7%, neither
+    # side reliably significant).
     try:
         funding = fetch_funding_history(symbol)
         if funding is not None:
-            df = attach_funding(df, funding)
+            df_f = attach_funding(df, funding)
+            if len(build_classification_dataset(df_f)[0]) >= MIN_ROWS:
+                df = df_f
     except Exception:
         pass
 

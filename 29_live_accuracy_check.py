@@ -81,6 +81,14 @@ LOG_COLS  = ["date", "ticker", "ml_signal", "ml_confidence", "close_at_call",
                                           # the only place in the repo that logs any drift
                                           # signal at all; still just the model's OUTPUT
                                           # (a summary statistic), not raw feature values
+# ML track record (2026-11-24): ml_correct only grades LONG/SHORT calls, and the
+# permutation-test gate in Script 25 turns almost every call FLAT, so it can't
+# show whether the model is improving. These columns log the model's raw lean
+# every day for ML_TRACK_TICKERS -- even on NO TRADE days, which never reach
+# Script 17's ML block -- and grade it. ml_correct keeps its old meaning: Script
+# 17's signal_modulator_weight("ml_correct") reads it.
+LOG_COLS += ["ml_proba_up", "ml_model", "ml_test_acc", "ml_significant", "ml_interval", "ml_lean_correct"]
+ML_TRACK_TICKERS = ("BTC", "ETH", "SOL", "XRP", "HYPE", "ZEC", "PAXG")   # the 7 traded assets
 
 TRADE_LOG_PATH = os.path.join(SUITE_DIR, "trade_outcomes_log.csv")
 TRADE_LOG_COLS = ["ticker", "entry_date", "direction", "entry_price", "sl1", "sl2", "tp1", "tp2",
@@ -131,6 +139,10 @@ def grade_pending(log_df, assets_data):
     close is now available in the cached history."""
     if log_df.empty:
         return log_df
+    for c in ("ml_proba_up", "ml_lean_correct"):
+        if c not in log_df.columns:
+            log_df[c] = np.nan
+    log_df["ml_lean_correct"] = log_df["ml_lean_correct"].astype(object)
     if "bayes_correct" not in log_df.columns:
         log_df["bayes_correct"] = np.nan
     if "quantile_correct" not in log_df.columns:
@@ -158,6 +170,13 @@ def grade_pending(log_df, assets_data):
             correct = np.nan   # FLAT calls aren't directional -- not gradeable
         log_df.loc[idx, "ml_correct"] = correct
 
+        # Raw model lean (proba_up vs 0.5), graded whether or not the call
+        # cleared Script 25's confidence/permutation gate -- this is the
+        # number that shows if the model itself is getting better.
+        p_up = pd.to_numeric(row.get("ml_proba_up"), errors="coerce")
+        if pd.notna(p_up) and p_up != 0.5 and ret != 0:
+            log_df.loc[idx, "ml_lean_correct"] = bool((p_up > 0.5) == (ret > 0))
+
         bayes_signal = row.get("bayes_signal")
         if bayes_signal == "LONG":
             log_df.loc[idx, "bayes_correct"] = ret > 0
@@ -179,9 +198,9 @@ def append_todays_calls(log_df, plans_with_date):
                       if not log_df.empty else set())
     new_rows = []
     for plan, bar_date in plans_with_date:
-        ml = plan.get("ml")
+        ml = plan.get("ml") or plan.get("ml_tracked")
         if ml is None:
-            continue   # NO TRADE tickers never reach Script 17's ML block
+            continue   # NO TRADE tickers never reach Script 17's ML block (ML_TRACK_TICKERS get ml_tracked in main())
         date_str = str(pd.Timestamp(bar_date).date())
         if (date_str, plan["ticker"]) in existing_keys:
             continue
@@ -197,6 +216,9 @@ def append_todays_calls(log_df, plans_with_date):
             "quantile_signal": plan["direction"] if plan.get("quantile_signal") else np.nan,
             "quantile_correct": np.nan,
             "max_psi": ml.get("max_psi", np.nan), "drift_flag": ml.get("drift_flag", False),
+            "ml_proba_up": ml.get("proba_up", np.nan), "ml_model": ml.get("model_used"),
+            "ml_test_acc": ml.get("recent_test_acc", np.nan), "ml_significant": ml.get("perm_significant"),
+            "ml_interval": ml.get("interval_used"), "ml_lean_correct": np.nan,
         })
     if new_rows:
         log_df = pd.concat([log_df, pd.DataFrame(new_rows)], ignore_index=True)
@@ -578,6 +600,19 @@ def main():
     else:
         print("  No graded predictions yet -- run this again after the next close.")
 
+    lean_graded = (log_df.dropna(subset=["ml_lean_correct"])
+                   if not log_df.empty and "ml_lean_correct" in log_df.columns else pd.DataFrame())
+    if len(lean_graded):
+        lean = lean_graded["ml_lean_correct"].astype(bool)
+        print(f"  ML model lean (proba_up vs 50%, every tracked day, gated or not): {lean.mean():.1%}  "
+              f"({int(lean.sum())}/{len(lean)} graded)")
+        dated = lean_graded.assign(d=pd.to_datetime(lean_graded["date"]), ok=lean.values).sort_values("d")
+        last7 = dated[dated["d"] >= dated["d"].max() - pd.Timedelta(days=6)]
+        if len(last7) < len(dated):
+            print(f"    last 7 days: {last7['ok'].mean():.1%} (n={len(last7)})  vs before: "
+                  f"{dated.loc[~dated.index.isin(last7.index), 'ok'].mean():.1%} "
+                  f"(n={len(dated) - len(last7)})")
+
     bayes_graded = log_df.dropna(subset=["bayes_correct"]) if not log_df.empty else log_df
     if len(bayes_graded):
         bayes_hit_rate = bayes_graded["bayes_correct"].astype(bool).mean()
@@ -705,9 +740,14 @@ def main():
         except Exception as e:
             print(f"  {ticker}: plan error -- {e}")
             continue
+        symbol = SYMBOLS.get(ticker) or COMMON_SYMBOLS.get(ticker)
+        if ticker in ML_TRACK_TICKERS and plan.get("ml") is None and symbol:
+            try:
+                plan["ml_tracked"] = _r17.get_best_ml_signal(symbol, ticker_df=df)
+            except Exception as e:
+                print(f"  {ticker}: ML track-record call failed -- {e}")
         plans_with_date.append((plan, df.index[-1]))
 
-        symbol = SYMBOLS.get(ticker) or COMMON_SYMBOLS.get(ticker)
         live_price = fetch_live_price(symbol) if symbol else None
         if live_price is None:
             rows.append({"Ticker": ticker, "Dir": plan["direction"],

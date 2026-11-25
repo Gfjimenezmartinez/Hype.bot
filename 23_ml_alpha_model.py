@@ -74,12 +74,31 @@ try:
     ADAPTIVE_AVAILABLE = True
 except Exception:
     ADAPTIVE_AVAILABLE = False
-try:
-    _r17 = _im("17_trade_planner")
-    bayes_posterior = _r17.bayes_posterior
-    BAYES_AVAILABLE = True
-except Exception:
-    BAYES_AVAILABLE = False
+# bayes_posterior is resolved LAZILY (2026-11-24 fix). The live executor imports
+# 17_trade_planner first; 17 imports 25 -> 24 -> this module, which used to grab
+# _r17.bayes_posterior right here, while 17 was still half-initialized (its
+# bayes_posterior is defined further down the file). That raised, BAYES_AVAILABLE
+# went False for the whole process, bayes_p_up/bayes_confidence came out all-NaN,
+# and add_features()'s final dropna() deleted every row -- so inside the live bot
+# the ML model had 0 training rows and returned FLAT with no model on every call
+# since this import chain existed. Standalone runs (import 25 first) were fine,
+# which is why it never showed up in research runs. Looking it up at call time,
+# when 17 is fully loaded, makes the result independent of import order.
+bayes_posterior = None
+BAYES_AVAILABLE = False
+
+
+def _resolve_bayes_posterior():
+    """Returns 17_trade_planner.bayes_posterior, or None if it can't be loaded."""
+    global bayes_posterior, BAYES_AVAILABLE
+    if bayes_posterior is None:
+        try:
+            fn = getattr(_im("17_trade_planner"), "bayes_posterior", None)
+            if callable(fn):
+                bayes_posterior, BAYES_AVAILABLE = fn, True
+        except Exception:
+            pass
+    return bayes_posterior
 
 PLOT_STYLE   = "seaborn-v0_8-darkgrid"
 TRAIN_FRAC   = 0.70
@@ -260,11 +279,12 @@ def add_causal_ensemble_features(df, min_history=ENSEMBLE_MIN_HISTORY,
                 except Exception:
                     pass
 
-            if BAYES_AVAILABLE:
+            _bp = _resolve_bayes_posterior()
+            if _bp is not None:
                 w_returns = window["log_return"].dropna()
                 if len(w_returns) >= 60:
                     try:
-                        br = bayes_posterior(w_returns)
+                        br = _bp(w_returns)
                         bayes_vals = (br["p_up"], br["confidence"])
                     except Exception:
                         pass

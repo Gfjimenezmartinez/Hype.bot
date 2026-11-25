@@ -18,7 +18,11 @@ def test_live_plan_call_passes_infinite_threshold_when_off():
     i = src.index("if not MEANREVERT_FORECAST_BRANCH:")
     block = src[i:i + 400]
     assert '"fc_total_threshold": float("inf")' in block
-    assert "return generate_plan(" in block
+    # 2026-11-24: the call is now `plan = generate_plan(...)` followed by an
+    # optional re-plan of actionable tickers; both use the same
+    # ticker_plan_kwargs, so the inf threshold reaches every live plan call.
+    assert "plan = generate_plan(" in block
+    assert "**ticker_plan_kwargs" in block
 
 
 def test_meanrevert_stale_exit_is_three_days():
