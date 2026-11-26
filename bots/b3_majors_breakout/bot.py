@@ -54,25 +54,29 @@ def signal(df, cfg):
 
 def manage(ctx):
     cfg = ctx.cfg
-    for p in ctx.book.open_positions():
-        r0 = abs(p.entry_px - p.init_stop)
-        peak = (p.best_px - p.entry_px) * p.side
-        if r0 > 0 and peak >= cfg["lock_arm_r"] * r0:
-            ctx.book.set_stop(p, p.entry_px + p.side * cfg["lock_keep"] * peak)
+    for bk in ctx.books():
+        for p in bk.open_positions():
+            r0 = abs(p.entry_px - p.init_stop)
+            peak = (p.best_px - p.entry_px) * p.side
+            if r0 > 0 and peak >= cfg["lock_arm_r"] * r0:
+                bk.set_stop(p, p.entry_px + p.side * cfg["lock_keep"] * peak)
+
+
+def _free(bk, coin, now, cooldown_h):
+    """No open position on the coin and not inside the post-exit cooldown."""
+    if bk.holds(coin):
+        return False
+    last = bk.last_exit.get(coin)
+    return not (last and (now - datetime.fromisoformat(last)).total_seconds() < cooldown_h * 3600)
 
 
 def on_cycle(ctx):
-    cfg, book, st = ctx.cfg, ctx.book, ctx.state
+    cfg, book = ctx.cfg, ctx.book
     prices = ctx.hl.mids()
-    cool = st.setdefault("last_exit", {})
     for coin in cfg["coins"]:
-        if book.holds(coin):
-            st.setdefault("held", {})[coin] = True
-            continue
-        if st.get("held", {}).pop(coin, None):
-            cool[coin] = ctx.now.isoformat()
-        last = cool.get(coin)
-        if last and (ctx.now - datetime.fromisoformat(last)).total_seconds() < cfg["cooldown_h"] * 3600:
+        main_ok = _free(book, coin, ctx.now, cfg["cooldown_h"])
+        shadow_ok = ctx.shadow is not None and _free(ctx.shadow, coin, ctx.now, cfg["cooldown_h"])
+        if not (main_ok or shadow_ok):
             continue
         df = ctx.hl.candles(coin, "15m", cfg["hist_bars"] + cfg["ret_bars"] + cfg["persist"] + 5)
         sig = signal(df, cfg)
@@ -85,8 +89,7 @@ def on_cycle(ctx):
         stop_pct = min(max(abs(ret) * cfg["stop_mult"], cfg["stop_min"]), cfg["stop_max"])
         stop = px * (1 - side * stop_pct)
         target = px * (1 + side * stop_pct * cfg["target_r"])
-        qty = ctx.size_for_risk(px, stop, cfg["risk_pct"])
-        p = book.open(coin, side, qty, px, ctx.now, stop=stop, target=target, time_stop_h=cfg["hold_h"],
-                      tag="majors_breakout", meta={"ret_2h": round(ret, 5)})
-        st.setdefault("held", {})[coin] = True
-        ctx.log.info("OPEN %s %s ret2h=%.4f px=%.6g stop=%.6g tgt=%.6g", p.direction, coin, ret, p.entry_px, stop, target)
+        m, s = ctx.emit(coin, side, px, stop, cfg["risk_pct"], target=target, time_stop_h=cfg["hold_h"],
+                        tag="majors_breakout", meta={"ret_2h": round(ret, 5)}, main=main_ok, shadow=shadow_ok)
+        ctx.log.info("SIGNAL %s %s ret2h=%.4f px=%.6g stop=%.6g tgt=%.6g main=%s shadow=%s",
+                     "LONG" if side > 0 else "SHORT", coin, ret, px, stop, target, bool(m), bool(s))

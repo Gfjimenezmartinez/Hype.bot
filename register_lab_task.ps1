@@ -3,7 +3,7 @@
 #   CryptoBotsLabHealth   - health.py + scoreboard.py daily at 17:30
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ps = "powershell.exe"
-$start = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$root\start_lab.ps1`"" -WorkingDirectory $root
+$start = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -WindowStyle Minimized -ExecutionPolicy Bypass -File `"$root\start_lab.ps1`"" -WorkingDirectory $root
 Register-ScheduledTask -TaskName "CryptoBotsLab" -Action $start -Trigger (New-ScheduledTaskTrigger -AtLogOn) `
     -Settings (New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0) -Force
 $check = New-ScheduledTaskAction -Execute $ps -Argument "-NoProfile -WindowStyle Hidden -Command `"python health.py *> logs\health.log; python scoreboard.py *> logs\scoreboard.log`"" -WorkingDirectory $root

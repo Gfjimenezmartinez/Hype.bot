@@ -44,13 +44,10 @@ def signal(df, cfg):
 
 def on_cycle(ctx):
     cfg, book = ctx.cfg, ctx.book
-    if len(book.positions) >= cfg["max_open"]:
-        return
     prices = ctx.hl.mids()
     for coin in ctx.hl.liquid_perps(cfg["min_day_vlm"], cfg["top_n"]):
-        if len(book.positions) >= cfg["max_open"]:
-            break
-        if book.holds(coin):
+        main_ok = len(book.positions) < cfg["max_open"] and not book.holds(coin)
+        if not main_ok and (ctx.shadow is None or ctx.shadow.holds(coin)):
             continue
         df = ctx.hl.candles(coin, "4h", 120)
         sig = signal(df, cfg)
@@ -65,7 +62,7 @@ def on_cycle(ctx):
         stop = px - side * dist
         if (target - px) * side < cfg["min_target_r"] * dist:
             continue
-        qty = ctx.size_for_risk(px, stop, cfg["risk_pct"])
-        p = book.open(coin, side, qty, px, ctx.now, stop=stop, target=target, time_stop_h=cfg["hold_h"],
-                      tag="pullback", meta={"z": round(z, 3)})
-        ctx.log.info("OPEN %s %s z=%.2f px=%.6g stop=%.6g tgt=%.6g", p.direction, coin, z, p.entry_px, stop, target)
+        m, s = ctx.emit(coin, side, px, stop, cfg["risk_pct"], target=target, time_stop_h=cfg["hold_h"],
+                        tag="pullback", meta={"z": round(z, 3)}, main=main_ok)
+        ctx.log.info("SIGNAL %s %s z=%.2f px=%.6g stop=%.6g tgt=%.6g main=%s shadow=%s", "LONG" if side > 0 else "SHORT",
+                     coin, z, px, stop, target, bool(m), bool(s))

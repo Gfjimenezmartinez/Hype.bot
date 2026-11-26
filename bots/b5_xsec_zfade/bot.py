@@ -7,7 +7,7 @@
             (z > 0 -> SHORT, z < 0 -> LONG).
   Exit      24h time stop (the study's hold). Disaster stop 3 x ATR(14, 1h),
             which also defines 1R for scoring.
-  Size      0.75% equity risk, max 6 open, one per coin, top 40 liquid perps.
+  Size      1% equity risk x optimal-control multiplier, max 6 open, one per coin, top 40 liquid perps.
 
 Different from the parent's meanrevert: that faded a coin's move against its
 OWN history; this fades a move RELATIVE TO THE MARKET, so a broad rally or
@@ -18,7 +18,7 @@ import pandas as pd
 
 CONFIG = {"start_equity": 10_000, "cycle": "1h", "cycle_offset_s": 90,
           "top_n": 40, "min_day_vlm": 3_000_000, "ret_h": 24, "sd_h": 720, "z_entry": 2.5,
-          "hold_h": 24, "atr_n": 14, "atr_mult": 3.0, "risk_pct": 0.0075, "max_open": 6, "min_coins": 15}
+          "hold_h": 24, "atr_n": 14, "atr_mult": 3.0, "risk_pct": 0.01, "max_open": 6, "min_coins": 15}
 
 
 def zscores(closes, ret_h=24, sd_h=720):
@@ -53,7 +53,8 @@ def on_cycle(ctx):
     z = zscores(closes, cfg["ret_h"], cfg["sd_h"])
     prices = ctx.hl.mids()
     for coin, zv in sorted(fresh_crosses(z, cfg["z_entry"]).items(), key=lambda kv: -abs(kv[1])):
-        if len(book.positions) >= cfg["max_open"] or book.holds(coin):
+        main_ok = len(book.positions) < cfg["max_open"] and not book.holds(coin)
+        if not main_ok and (ctx.shadow is None or ctx.shadow.holds(coin)):
             continue
         side = -1 if zv > 0 else 1
         px = prices.get(coin)
@@ -61,7 +62,7 @@ def on_cycle(ctx):
         if not (px and a > 0):
             continue
         stop = px - side * cfg["atr_mult"] * a
-        qty = ctx.size_for_risk(px, stop, cfg["risk_pct"])
-        p = book.open(coin, side, qty, px, ctx.now, stop=stop, time_stop_h=cfg["hold_h"], tag="zfade",
-                      meta={"z": round(zv, 3)})
-        ctx.log.info("OPEN %s %s z=%.2f px=%.6g stop=%.6g", p.direction, coin, zv, p.entry_px, stop)
+        m, s = ctx.emit(coin, side, px, stop, cfg["risk_pct"], time_stop_h=cfg["hold_h"], tag="zfade",
+                        meta={"z": round(zv, 3)}, main=main_ok)
+        ctx.log.info("SIGNAL %s %s z=%.2f px=%.6g stop=%.6g main=%s shadow=%s", "LONG" if side > 0 else "SHORT",
+                     coin, zv, px, stop, bool(m), bool(s))

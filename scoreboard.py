@@ -10,6 +10,10 @@ Per bot:
   Sharpe      annualised, from daily equity returns
   n for 0.1R  roughly how many trades it takes for a 0.1R edge to be
               distinguishable from zero at this bot's R volatility
+  ml          the bot's own shadow ML: WAITING (< 40 graded signals), FLAT
+              (not better than a permutation test) or SIGNAL; ml_live_auc grades
+              the probabilities it logged BEFORE each outcome was known
+Each bot has a main row and a shadow row (every signal, no position caps).
 A bot has shown an edge only when its CI is above zero AND it beats random.
 Before that, the numbers are noise -- do not change rules on them.
 """
@@ -29,8 +33,8 @@ def data_dir(name):
     return os.path.join(root, name) if root else os.path.join(ROOT, "bots", name, "data")
 
 
-def load(name):
-    d = data_dir(name)
+def load(name, sub=""):
+    d = os.path.join(data_dir(name), sub) if sub else data_dir(name)
     tr = pd.read_csv(os.path.join(d, "trades.csv")) if os.path.exists(os.path.join(d, "trades.csv")) else pd.DataFrame()
     eq = pd.read_csv(os.path.join(d, "equity.csv"), parse_dates=["time"]) if os.path.exists(os.path.join(d, "equity.csv")) else pd.DataFrame()
     st = json.load(open(os.path.join(d, "state.json"))) if os.path.exists(os.path.join(d, "state.json")) else {}
@@ -79,44 +83,70 @@ def equity_stats(eq, start):
     return float(e.iloc[-1]), dd, sharpe, days
 
 
+def ml_cols(name):
+    import sys
+    sys.path.insert(0, ROOT)
+    from core import ml
+    d = data_dir(name)
+    rep_path = os.path.join(d, "ml", "report.json")
+    rep = json.load(open(rep_path)) if os.path.exists(rep_path) else {}
+    trades = [os.path.join(d, "trades.csv"), os.path.join(d, "shadow", "trades.csv")]
+    lab = ml.labelled(os.path.join(d, "signals.csv"), trades)
+    auc, n = np.nan, 0
+    if not lab.empty and "proba" in lab:
+        live = lab[pd.to_numeric(lab["proba"], errors="coerce").notna()]
+        n = len(live)
+        if n >= 10 and live["y"].nunique() == 2:
+            auc = ml._auc(live["y"].values, live["proba"].astype(float).values)
+    return {"ml": rep.get("status", "WAITING"), "ml_graded": len(lab), "ml_live_auc": round(auc, 3) if auc == auc else np.nan,
+            "ml_live_n": n}
+
+
+def row(n, cfg, sub, base_r):
+    tr, eq, st = load(n, sub)
+    score_by = cfg.get("score_by", "trade")
+    u = units(tr, score_by)
+    start = st.get("start_equity", cfg.get("start_equity", 10_000))
+    last_eq, dd, sharpe, days = equity_stats(eq, start)
+    m, lo, hi, sd = mean_ci(u["r"]) if score_by == "trade" else (np.nan,) * 4
+    vs = np.nan
+    if score_by == "trade" and base_r is not None and n != BASELINE and len(u["r"].dropna()) > 1 and len(base_r) > 1:
+        vs = m - base_r.mean()
+    n_needed = math.ceil((1.96 * sd / 0.1) ** 2) if sd == sd and sd > 0 else np.nan
+    return {"bot": n + (" (shadow)" if sub else ""), "days": round(days, 1), "open": len(st.get("positions", [])),
+            "trades": len(u), "win%": round(100 * (u["net_pnl"] > 0).mean(), 1) if len(u) else np.nan,
+            "mean_R": round(m, 3) if m == m else np.nan, "R_95ci": f"[{lo:+.2f}, {hi:+.2f}]" if lo == lo else "",
+            "vs_random_R": round(vs, 3) if vs == vs else np.nan,
+            "net_$": round(float(u["net_pnl"].sum()), 2) if len(u) else 0.0,
+            "equity": round(last_eq, 2) if last_eq == last_eq else start,
+            "return%": round(100 * (last_eq / start - 1), 2) if last_eq == last_eq else 0.0,
+            "max_dd%": round(100 * dd, 2) if dd == dd else np.nan,
+            "sharpe": round(sharpe, 2) if sharpe == sharpe else np.nan, "n_for_0.1R": n_needed}
+
+
 def main():
     names = sorted(d for d in os.listdir(os.path.join(ROOT, "bots"))
                    if os.path.exists(os.path.join(ROOT, "bots", d, "bot.py")))
-    base_r = None
-    if BASELINE in names:
-        tr, _, _ = load(BASELINE)
-        base_r = units(tr, "trade")["r"].dropna()
+    base = {}
+    for sub in ("", "shadow"):
+        tr, _, _ = load(BASELINE, sub)
+        base[sub] = units(tr, "trade")["r"].dropna()
     rows = []
     for n in names:
         cfg = bot_config(n)
-        tr, eq, st = load(n)
-        score_by = cfg.get("score_by", "trade")
-        u = units(tr, score_by)
-        start = st.get("start_equity", cfg.get("start_equity", 10_000))
-        last_eq, dd, sharpe, days = equity_stats(eq, start)
-        m, lo, hi, sd = mean_ci(u["r"]) if score_by == "trade" else (np.nan,) * 4
-        vs = np.nan
-        if score_by == "trade" and base_r is not None and n != BASELINE and len(u["r"].dropna()) > 1 and len(base_r) > 1:
-            vs = m - base_r.mean()
-        n_needed = math.ceil((1.96 * sd / 0.1) ** 2) if sd == sd and sd > 0 else np.nan
-        rows.append({"bot": n, "days": round(days, 1), "open": len(st.get("positions", [])), "trades": len(u),
-                     "win%": round(100 * (u["net_pnl"] > 0).mean(), 1) if len(u) else np.nan,
-                     "mean_R": round(m, 3) if m == m else np.nan,
-                     "R_95ci": f"[{lo:+.2f}, {hi:+.2f}]" if lo == lo else "",
-                     "vs_random_R": round(vs, 3) if vs == vs else np.nan,
-                     "net_$": round(float(u["net_pnl"].sum()), 2) if len(u) else 0.0,
-                     "equity": round(last_eq, 2) if last_eq == last_eq else start,
-                     "return%": round(100 * (last_eq / start - 1), 2) if last_eq == last_eq else 0.0,
-                     "max_dd%": round(100 * dd, 2) if dd == dd else np.nan,
-                     "sharpe": round(sharpe, 2) if sharpe == sharpe else np.nan,
-                     "n_for_0.1R": n_needed})
+        mlc = ml_cols(n)
+        for sub in ("",) + (("shadow",) if cfg.get("shadow", True) else ()):
+            r = row(n, cfg, sub, base[sub])
+            r.update(mlc if not sub else {k: "" for k in mlc})
+            rows.append(r)
     df = pd.DataFrame(rows)
-    pd.set_option("display.width", 200)
+    pd.set_option("display.width", 250)
     print(df.to_string(index=False))
     with open(os.path.join(ROOT, "scoreboard.md"), "w", encoding="utf-8") as f:
         f.write("# Bot scoreboard\n\n" + df.to_markdown(index=False) + "\n\n"
                 "An edge counts only when the R 95% CI is above zero AND vs_random_R > 0. "
-                "Portfolio bots (b4, b6) are judged on Sharpe/drawdown over months.\n")
+                "Portfolio bots (b4, b6) are judged on Sharpe/drawdown over months. "
+                "ML is shadow-only: it never blocks or sizes a trade.\n")
 
 
 if __name__ == "__main__":

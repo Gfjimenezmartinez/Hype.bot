@@ -79,6 +79,8 @@ class Book:
         self.cash, self.positions, self.strategy_state = float(start_equity), {}, {}
         self.start_equity, self.created = float(start_equity), iso(utcnow())
         self.last_equity_log = None
+        self.last_exit = {}          # coin -> iso time of its last close (cooldowns)
+        self.peak_equity, self.halted = float(start_equity), None   # risk.BREAKER_DRAWDOWN
         if os.path.exists(self.state_path):
             with open(self.state_path, encoding="utf-8") as f:
                 s = json.load(f)
@@ -86,6 +88,8 @@ class Book:
             self.positions = {p["id"]: Position(**p) for p in s["positions"]}
             self.strategy_state = s.get("strategy_state", {})
             self.last_equity_log = s.get("last_equity_log")
+            self.last_exit = s.get("last_exit", {})
+            self.peak_equity, self.halted = s.get("peak_equity", self.start_equity), s.get("halted")
 
     # ---- persistence -------------------------------------------------
     def save(self):
@@ -93,7 +97,9 @@ class Book:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"bot": self.bot, "cash": self.cash, "start_equity": self.start_equity, "created": self.created,
                        "positions": [asdict(p) for p in self.positions.values()],
-                       "strategy_state": self.strategy_state, "last_equity_log": self.last_equity_log},
+                       "strategy_state": self.strategy_state, "last_equity_log": self.last_equity_log,
+                       "last_exit": self.last_exit, "peak_equity": self.peak_equity,
+                       "halted": self.halted},
                       f, indent=1, default=str)
         os.replace(tmp, self.state_path)
 
@@ -160,6 +166,7 @@ class Book:
                "init_stop": p.init_stop or "", "target": p.target or "", "tag": p.tag, "meta": json.dumps(p.meta)}
         self._append(self.trades_path, TRADE_COLS, row)
         del self.positions[p.id]
+        self.last_exit[p.coin] = iso(now)
         if p.group:
             for other in [q for q in self.positions.values() if q.group == p.group]:
                 self.close(other, now, f"group leg closed ({reason})")
@@ -242,6 +249,7 @@ class Book:
             return
         prices = hl.mids()
         unr = self.unrealized(prices)
+        self.peak_equity = max(self.peak_equity, self.cash + unr)
         gross = sum(p.qty * prices.get(p.coin, p.entry_px) for p in self.positions.values())
         self._append(self.equity_path, EQUITY_COLS,
                      {"time": iso(now), "equity": round(self.cash + unr, 4), "cash": round(self.cash, 4),

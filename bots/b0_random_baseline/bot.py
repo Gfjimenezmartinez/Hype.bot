@@ -21,14 +21,13 @@ CONFIG = {"start_equity": 10_000, "cycle": "4h", "cycle_offset_s": 90,
 
 def on_cycle(ctx):
     cfg, book = ctx.cfg, ctx.book
-    if len(book.positions) >= cfg["max_open"]:
-        return
     live = set(ctx.hl.perp_ctx())
-    coins = [c for c in cfg["universe"] if c in live and not book.holds(c)]
+    coins = [c for c in cfg["universe"] if c in live and not book.holds(c)]   # same draw as before shadow existed
     rng = random.Random(f"{cfg['seed']}-{ctx.state.get('_last_cycle', 0) + 1}")
     if not coins or rng.random() >= cfg["p_trade"]:
         return
     coin, side = rng.choice(sorted(coins)), rng.choice([1, -1])
+    main_ok = len(book.positions) < cfg["max_open"]
     df = ctx.hl.candles(coin, "4h", 60)
     a = float(ctx.ind.atr(df).iloc[-1])
     px = ctx.hl.mids().get(coin)
@@ -36,6 +35,7 @@ def on_cycle(ctx):
         return
     stop = px - side * cfg["atr_mult"] * a
     target = px + side * cfg["target_r"] * cfg["atr_mult"] * a
-    qty = ctx.size_for_risk(px, stop, cfg["risk_pct"])
-    p = book.open(coin, side, qty, px, ctx.now, stop=stop, target=target, time_stop_h=cfg["hold_h"], tag="random")
-    ctx.log.info("OPEN %s %s qty=%.6g px=%.6g stop=%.6g tgt=%.6g", p.direction, coin, qty, p.entry_px, stop, target)
+    m, s = ctx.emit(coin, side, px, stop, cfg["risk_pct"], target=target, time_stop_h=cfg["hold_h"], tag="random",
+                    main=main_ok)
+    ctx.log.info("SIGNAL %s %s px=%.6g stop=%.6g tgt=%.6g main=%s shadow=%s", "LONG" if side > 0 else "SHORT",
+                 coin, px, stop, target, bool(m), bool(s))

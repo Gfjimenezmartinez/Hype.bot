@@ -1,0 +1,10 @@
+{
+ "bot": "b0_random_baseline",
+ "last_tick": "2026-11-26T05:35:35",
+ "status": "ok",
+ "error": null,
+ "last_cycle": "2026-11-26T04:41:23",
+ "cycle": "4h",
+ "equity": 10006.33,
+ "open_positions": 1
+}

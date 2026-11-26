@@ -1,0 +1,10 @@
+{
+ "bot": "b1_trend_donchian",
+ "last_tick": "2026-11-26T05:35:35",
+ "status": "ok",
+ "error": null,
+ "last_cycle": "2026-11-26T04:41:25",
+ "cycle": "1d",
+ "equity": 10000.0,
+ "open_positions": 0
+}

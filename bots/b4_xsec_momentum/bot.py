@@ -4,7 +4,7 @@ The parent's cross_section_study.py design A (rot_ret7_buf), run live:
 
   Daily at 00:10 UTC, on the 60 most liquid perps (>= $3M/day, >= 60 days of
   history): rank by 7-day return. Long the top 5, short the bottom 5, equal
-  notional, 1x gross in total (10% of equity per leg).
+  notional, 1.5x gross in total (15% of equity per leg; moderate-plus).
   Turnover buffer: a held long is kept while it stays in the top 10 (short:
   bottom 10), so the book only trades names that have really changed rank.
   Disaster stop 25% per leg (a short squeezed 25% is closed, not averaged).
@@ -13,9 +13,9 @@ No stops/targets beyond that -- it is a portfolio, so judge it on daily
 equity (Sharpe, drawdown, correlation to BTC), not per-trade R.
 """
 
-CONFIG = {"start_equity": 10_000, "cycle": "1d", "cycle_offset_s": 600, "score_by": "equity",
+CONFIG = {"start_equity": 10_000, "cycle": "1d", "cycle_offset_s": 600, "score_by": "equity", "shadow": False,
           "top_n": 60, "min_day_vlm": 3_000_000, "min_history_d": 60, "lookback_d": 7, "k": 5, "buffer_k": 10,
-          "gross": 1.0, "disaster_stop": 0.25}
+          "gross": 1.5, "disaster_stop": 0.25}
 
 
 def rank(scores, k, buffer_k, held_long, held_short):
@@ -52,6 +52,8 @@ def on_cycle(ctx):
         if (p.side > 0 and p.coin in close_l) or (p.side < 0 and p.coin in close_s):
             book.close(p, ctx.now, "rebalance", ref_px=prices.get(p.coin))
             ctx.log.info("CLOSE %s %s (rank %s)", p.direction, p.coin, round(scores.get(p.coin, float("nan")), 4))
+    if ctx.main_halted():
+        return
     leg = book.equity(prices) * cfg["gross"] / (2 * cfg["k"])
     for side, coins in ((1, open_l), (-1, open_s)):
         for coin in coins:
@@ -60,4 +62,5 @@ def on_cycle(ctx):
                 continue
             p = book.open(coin, side, leg / px, px, ctx.now, stop=px * (1 - side * cfg["disaster_stop"]),
                           tag="xsec_mom", meta={"ret7": round(scores[coin], 4)})
+            ctx.record_signal(coin, side, px, p.stop, None, "xsec_mom", None, main_p=p)
             ctx.log.info("OPEN %s %s ret7=%.4f notional=%.0f", p.direction, coin, scores[coin], leg)

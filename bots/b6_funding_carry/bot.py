@@ -10,7 +10,7 @@ others even if its edge is thin.
           bridged tokens carry a U prefix: UBTC, UETH, USOL...).
   Entry   current funding AND its 24h mean >= 15% APY, and the 24h mean
           repays the round trip within 168h. Buy spot, short the same number
-          of coins on the perp, 20% of equity per leg, max 3 packages.
+          of coins on the perp, 25% of equity per leg, max 3 packages.
   Exit    24h mean funding falls below the ~11% APY baseline, or 14 days held,
           or the perp rallies 40% (liquidation guard on the short leg; the
           spot leg is closed with it -- legs never stay half open).
@@ -19,9 +19,9 @@ Score it per PACKAGE (both legs together), in dollars and on daily equity.
 """
 import uuid
 
-CONFIG = {"start_equity": 10_000, "cycle": "1h", "cycle_offset_s": 150, "score_by": "group",
+CONFIG = {"start_equity": 10_000, "cycle": "1h", "cycle_offset_s": 150, "score_by": "group", "shadow": False,
           "min_apy": 0.15, "exit_apy": 0.11, "min_spot_vlm": 1_000_000, "max_breakeven_h": 168,
-          "round_trip": 2 * (0.0007 + 0.00045 + 2 * 0.0002), "leg_pct": 0.20, "max_packages": 3,
+          "round_trip": 2 * (0.0007 + 0.00045 + 2 * 0.0002), "leg_pct": 0.25, "max_packages": 3,
           "max_hold_h": 336, "perp_guard": 0.40}
 H_PER_YEAR = 24 * 365
 
@@ -73,7 +73,7 @@ def on_cycle(ctx):
         if reason:
             book.close(perp_leg, ctx.now, reason)      # closes the spot leg too (same group)
             ctx.log.info("EXIT carry %s: %s (24h APY %.1f%%)", perp_leg.coin, reason, 100 * apy)
-    if len({p.group for p in book.open_positions()}) >= cfg["max_packages"]:
+    if len({p.group for p in book.open_positions()}) >= cfg["max_packages"] or ctx.main_halted():
         return
     twins = spot_twins(perps, ctx.hl.spot_markets(), cfg["min_spot_vlm"])
     cands = sorted(twins, key=lambda c: -perps[c]["funding"])
@@ -95,7 +95,8 @@ def on_cycle(ctx):
         meta = {"apy_now": round(perps[coin]["funding"] * H_PER_YEAR, 4), "apy_24h": round(apy24, 4),
                 "spot": spot["pair_id"], "basis": round(perp_px / spot_px - 1, 5)}
         book.open(spot["pair_id"], 1, qty, spot_px, ctx.now, kind="spot", group=gid, tag="carry_spot", meta=meta)
-        book.open(coin, -1, qty, perp_px, ctx.now, kind="perp", group=gid, tag="carry_perp",
-                  stop=perp_px * (1 + cfg["perp_guard"]), meta=meta)
+        perp = book.open(coin, -1, qty, perp_px, ctx.now, kind="perp", group=gid, tag="carry_perp",
+                         stop=perp_px * (1 + cfg["perp_guard"]), meta=meta)
+        ctx.record_signal(coin, -1, perp_px, perp.stop, None, "carry", None, main_p=perp)   # labelled by package
         ctx.log.info("OPEN carry %s: spot %s + perp short, qty=%.6g, APY now %.1f%% / 24h %.1f%%",
                      coin, spot["pair_id"], qty, 100 * meta["apy_now"], 100 * apy24)

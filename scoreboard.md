@@ -1,13 +1,30 @@
 # Bot scoreboard
 
-| bot                  |   days |   open |   trades |   win% |   mean_R | R_95ci   |   vs_random_R |   net_$ |   equity |   return% |   max_dd% |   sharpe |   n_for_0.1R |
-|:---------------------|-------:|-------:|---------:|-------:|---------:|:---------|--------------:|--------:|---------:|----------:|----------:|---------:|-------------:|
-| b0_random_baseline   |      0 |      1 |        0 |    nan |      nan |          |           nan |       0 |  9998.43 |     -0.02 |         0 |      nan |          nan |
-| b1_trend_donchian    |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan |
-| b2_pullback_in_trend |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan |
-| b3_majors_breakout   |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan |
-| b4_xsec_momentum     |      0 |     10 |        0 |    nan |      nan |          |           nan |       0 |  9993.5  |     -0.07 |         0 |      nan |          nan |
-| b5_xsec_zfade        |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan |
-| b6_funding_carry     |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan |
+| bot                                |   days |   open |   trades |   win% |   mean_R | R_95ci   |   vs_random_R |   net_$ |   equity |   return% |   max_dd% |   sharpe |   n_for_0.1R | ml      |   ml_graded |   ml_live_auc |   ml_live_n |
+|:-----------------------------------|-------:|-------:|---------:|-------:|---------:|:---------|--------------:|--------:|---------:|----------:|----------:|---------:|-------------:|:--------|------------:|--------------:|------------:|
+| b0_random_baseline                 |      0 |      1 |        0 |    nan |      nan |          |           nan |       0 |  9998.8  |     -0.01 |         0 |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b0_random_baseline (shadow)        |      0 |      1 |        0 |    nan |      nan |          |           nan |       0 |  9998.43 |     -0.02 |         0 |      nan |          nan |         |             |               |             |
+| b10_vol_target_tsmom               |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |       nan |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b11_low_vol_factor                 |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |       nan |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b12_funding_carry_xsec             |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |       nan |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b13_capitulation_reversal          |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |       nan |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b13_capitulation_reversal (shadow) |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |       nan |      nan |          nan |         |             |               |             |
+| b14_regime_switching               |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |       nan |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b1_trend_donchian                  |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b1_trend_donchian (shadow)         |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan |         |             |               |             |
+| b2_pullback_in_trend               |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b2_pullback_in_trend (shadow)      |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan |         |             |               |             |
+| b3_majors_breakout                 |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b3_majors_breakout (shadow)        |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan |         |             |               |             |
+| b4_xsec_momentum                   |      0 |     10 |        0 |    nan |      nan |          |           nan |       0 |  9998.71 |     -0.01 |         0 |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b5_xsec_zfade                      |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b5_xsec_zfade (shadow)             |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan |         |             |               |             |
+| b6_funding_carry                   |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b7_momentum                        |      0 |      5 |        0 |    nan |      nan |          |           nan |       0 |  9971.14 |     -0.29 |         0 |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b7_momentum (shadow)               |      0 |      6 |        0 |    nan |      nan |          |           nan |       0 |  9975.73 |     -0.24 |         0 |      nan |          nan |         |             |               |             |
+| b8_meanrevert                      |      0 |      2 |        0 |    nan |      nan |          |           nan |       0 |  9990.17 |     -0.1  |         0 |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b8_meanrevert (shadow)             |      0 |      2 |        0 |    nan |      nan |          |           nan |       0 |  9993.21 |     -0.07 |         0 |      nan |          nan |         |             |               |             |
+| b9_short_squeeze                   |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan | WAITING |           0 |           nan |           0 |
+| b9_short_squeeze (shadow)          |      0 |      0 |        0 |    nan |      nan |          |           nan |       0 | 10000    |      0    |         0 |      nan |          nan |         |             |               |             |
 
-An edge counts only when the R 95% CI is above zero AND vs_random_R > 0. Portfolio bots (b4, b6) are judged on Sharpe/drawdown over months.
+An edge counts only when the R 95% CI is above zero AND vs_random_R > 0. Portfolio bots (b4, b6) are judged on Sharpe/drawdown over months. ML is shadow-only: it never blocks or sizes a trade.

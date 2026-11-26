@@ -10,7 +10,7 @@ documented trend premium across asset classes, never tested in the parent:
   Exit   trailing channel: a LONG closes when the daily close falls below the
          prior 10-day low (SHORT: above the prior 10-day high). The stop is
          also ratcheted to that channel each day, never loosened.
-  Size   0.75% equity risk, max 6 open, one per coin, no profit target.
+  Size   1% equity risk x optimal-control multiplier (0.5-1.5), max 6 open, one per coin, no profit target.
 
 Trend systems win rarely and big: expect a ~35-40% win rate and long flat
 stretches. Judge it on mean R and drawdown over months, not on win rate.
@@ -19,7 +19,7 @@ stretches. Judge it on mean R and drawdown over months, not on win rate.
 CONFIG = {"start_equity": 10_000, "cycle": "1d", "cycle_offset_s": 300,
           "universe": ["BTC", "ETH", "SOL", "XRP", "BNB", "DOGE", "ADA", "AVAX", "LINK", "LTC", "BCH", "SUI",
                        "HYPE", "TRX", "DOT", "NEAR", "AAVE", "UNI"],
-          "entry_n": 20, "exit_n": 10, "atr_n": 20, "atr_mult": 2.0, "risk_pct": 0.0075, "max_open": 6}
+          "entry_n": 20, "exit_n": 10, "atr_n": 20, "atr_mult": 2.0, "risk_pct": 0.01, "max_open": 6}
 
 
 def signal(df, entry_n=20):
@@ -51,16 +51,20 @@ def on_cycle(ctx):
         df = ctx.hl.candles(coin, "1d", 80)
         if len(df) < cfg["entry_n"] + 2:
             continue
-        held = book.open_positions(coin=coin)
         close = float(df["c"].iloc[-1])
-        for p in held:
-            lvl = exit_level(df, p.side, cfg["exit_n"])
-            if (close - lvl) * p.side < 0:
-                book.close(p, ctx.now, "channel exit", ref_px=prices.get(coin))
-                ctx.log.info("EXIT %s %s channel %.6g", p.direction, coin, lvl)
-            else:
-                book.set_stop(p, lvl)
-        if held or len(book.positions) >= cfg["max_open"]:
+        held = {}
+        for bk in ctx.books():
+            held[bk.bot] = bool(bk.open_positions(coin=coin))
+            for p in bk.open_positions(coin=coin):
+                lvl = exit_level(df, p.side, cfg["exit_n"])
+                if (close - lvl) * p.side < 0:
+                    bk.close(p, ctx.now, "channel exit", ref_px=prices.get(coin))
+                    ctx.log.info("EXIT [%s] %s %s channel %.6g", bk.bot, p.direction, coin, lvl)
+                else:
+                    bk.set_stop(p, lvl)
+        main_ok = not held[book.bot] and len(book.positions) < cfg["max_open"]
+        shadow_ok = ctx.shadow is not None and not held[ctx.shadow.bot]
+        if not (main_ok or shadow_ok):
             continue
         side = signal(df, cfg["entry_n"])
         if not side:
@@ -70,7 +74,7 @@ def on_cycle(ctx):
         if not (px and a > 0):
             continue
         stop = px - side * cfg["atr_mult"] * a
-        qty = ctx.size_for_risk(px, stop, cfg["risk_pct"])
-        p = book.open(coin, side, qty, px, ctx.now, stop=stop, tag="donchian",
-                      meta={"close": close, "atr": a})
-        ctx.log.info("OPEN %s %s qty=%.6g px=%.6g stop=%.6g", p.direction, coin, qty, p.entry_px, stop)
+        m, s = ctx.emit(coin, side, px, stop, cfg["risk_pct"], tag="donchian", main=main_ok, shadow=shadow_ok,
+                        meta={"atr_pct": a / px, "breakout_pct": close / exit_level(df, -side, cfg["entry_n"]) - 1})
+        ctx.log.info("SIGNAL %s %s px=%.6g stop=%.6g main=%s shadow=%s", "LONG" if side > 0 else "SHORT",
+                     coin, px, stop, bool(m), bool(s))

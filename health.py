@@ -41,11 +41,14 @@ def main():
                 problems.append(f"last cycle {cage / 3600:.1f}h ago")
         else:
             problems.append("no decision cycle yet")
+        if hb.get("halted"):
+            problems.append(f"CIRCUIT BREAKER: {hb['halted']}")
         if hb.get("status") != "ok":
             problems.append(f"error: {hb.get('error')}")
         bad += bool(problems)
-        print(f"{'PROBLEM' if problems else 'ok':10s} {name:22s} equity={hb.get('equity')} "
-              f"open={hb.get('open_positions')} {'; '.join(problems)}")
+        shadow = f" shadow={hb.get('shadow_equity')}/{hb.get('shadow_open')}" if hb.get("shadow_equity") is not None else ""
+        print(f"{'PROBLEM' if problems else 'ok':10s} {name:22s} equity={hb.get('equity')} open={hb.get('open_positions')}"
+              f"{shadow} ml={hb.get('ml_status')}({hb.get('ml_labeled')}) {'; '.join(problems)}")
     sys.exit(1 if bad else 0)
 
 
