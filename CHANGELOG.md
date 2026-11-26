@@ -57,3 +57,12 @@ Any parameter change goes in a new bot folder instead.
   disaster stops > 8% away with no target are bar-checked hourly, and the live mid updates MFE/MAE in between.
 - health.py: "warming" for 30 min after a restart instead of false PROBLEMs.
 - 6 regression tests (tests/test_debug_fixes.py); 44 total pass.
+
+## 2026-11-26 — formula audit (bug fix)
+- **b8 stop/target conversion fixed.** Log-return quantiles were turned into price moves with the same
+  formula on both sides: SHORT stops came out too tight (q98 = 10% gave 9.5%, should be 10.5%),
+  SHORT targets too far, and abs() could flip a quantile on the wrong side of zero. Signed, side-aware
+  conversions now; regression test added. The 2 open b8 shorts keep the stops they were opened with.
+- New `audit.py`: independent recomputation of accounting, risk limits, control multipliers, funding,
+  stop monitoring, portfolio decisions (b4/b10/b11/b12), signal logging and liveness. 541/541 pass.
+- Exit replay on 20h of real BTC/ETH 5m candles: 8/8 stop/target fills match a hand calculation.

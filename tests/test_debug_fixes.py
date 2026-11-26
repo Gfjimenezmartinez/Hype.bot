@@ -97,3 +97,19 @@ def test_funding_only_fetched_after_hour_boundary(book, monkeypatch):
     p.last_funding_ms = hl.now_ms() - 2 * 3_600_000                   # two hours ago
     book.accrue_funding(NOW)
     assert len(calls) == 1
+
+
+def test_meanrevert_short_stop_uses_up_move():
+    """b8 SHORT stop must be e^q98 - 1 (an up-move), not 1 - e^-q98 (fixed 2026-11-26)."""
+    import numpy as np
+    from scipy import stats
+    from test_strategies import load
+    m = load("b8_meanrevert")
+    rng = np.random.default_rng(7)
+    dn = list(100 * np.exp(np.cumsum(-0.004 + rng.normal(0, 0.03, 90))))
+    closes = pd.Series(dn + [dn[-1] * 1.12])
+    side, *_, stop_pct, target_pct = m.signal(closes, m.CONFIG)
+    params = stats.t.fit(np.log(closes).diff().dropna().iloc[-60:].values)
+    assert side == -1
+    assert stop_pct == pytest.approx(min(max(np.exp(stats.t.ppf(0.98, *params)) - 1, 0.01), 0.10))
+    assert target_pct == pytest.approx(max(1 - np.exp(min(stats.t.ppf(0.25, *params), 0)), 0.5 * stop_pct))

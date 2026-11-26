@@ -49,10 +49,18 @@ def signal(daily_close, cfg):
         side = -1
     else:
         return None
-    tail = abs(q(cfg["stop_q"]) if side > 0 else q(1 - cfg["stop_q"]))
-    stop_pct = min(max(1 - np.exp(-tail), cfg["min_stop"]), cfg["max_stop"])
-    rev = abs(q(cfg["target_q"]) if side > 0 else q(1 - cfg["target_q"]))
-    target_pct = max(np.exp(rev) - 1, cfg["min_target_r"] * stop_pct)
+    # Signed log-return quantiles -> price moves, per side (fixed 2026-11-26: the
+    # first version used 1-e^-|q| for both stops and e^|q|-1 for both targets,
+    # which made SHORT stops too tight and SHORT targets too far, and abs() could
+    # flip a quantile that sat on the wrong side of zero).
+    if side > 0:
+        stop_pct = 1 - np.exp(min(q(cfg["stop_q"]), 0.0))            # adverse = down move
+        target_pct = np.exp(max(q(cfg["target_q"]), 0.0)) - 1        # favourable = up move
+    else:
+        stop_pct = np.exp(max(q(1 - cfg["stop_q"]), 0.0)) - 1        # adverse = up move
+        target_pct = 1 - np.exp(min(q(1 - cfg["target_q"]), 0.0))    # favourable = down move
+    stop_pct = min(max(stop_pct, cfg["min_stop"]), cfg["max_stop"])
+    target_pct = max(target_pct, cfg["min_target_r"] * stop_pct)
     return side, last, lo, hi, float(stop_pct), float(target_pct)
 
 
