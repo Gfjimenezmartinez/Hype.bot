@@ -20,7 +20,7 @@
 # ================================================================
 
 $SuiteDir = $PSScriptRoot
-$PaperEquity = 600
+$PaperEquity = 10000   # 2026-11-25: raised from 600 (user request). Shadow trades opened before 2026-11-26 02:10 UTC were sized off $600 -- compare across the change in R, not dollars.
 $BotArgs = @("-u", "30_live_executor.py", "--profile", "main",
              "--shadow", "--shadow-equity", "$PaperEquity",
              "--enable-momentum", "--no-scout", "--loop")
