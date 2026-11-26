@@ -125,7 +125,5 @@ class Attribution:
 
 
 def save_state(path, **parts):
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({k: v.to_dict() if hasattr(v, "to_dict") else v for k, v in parts.items()}, f, indent=1)
-    os.replace(tmp, path)
+    from core.paths import atomic_write
+    atomic_write(path, json.dumps({k: v.to_dict() if hasattr(v, "to_dict") else v for k, v in parts.items()}, indent=1))

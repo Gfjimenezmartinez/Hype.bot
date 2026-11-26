@@ -32,7 +32,11 @@ def main():
     while True:
         t0 = time.time()
         for b in bots:
-            status = b.tick(force_cycle=a.force)
+            try:
+                status = b.tick(force_cycle=a.force)
+            except Exception as e:                    # never let one bot take the lab down
+                status, b.last_error = "error", f"{type(e).__name__}: {e}"
+                print(f"{time.strftime('%H:%M:%S')} {b.name}: UNCAUGHT {b.last_error}", flush=True)
             if status != "ok" or a.once:
                 print(f"{time.strftime('%H:%M:%S')} {b.name}: {status} {b.last_error or ''} "
                       f"open={len(b.book.positions)}", flush=True)

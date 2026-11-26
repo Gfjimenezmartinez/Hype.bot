@@ -37,6 +37,7 @@ from logging.handlers import RotatingFileHandler
 from . import control, features, hl, indicators, portfolio, risk
 from .ml import BotML
 from .paper import Book, iso, utcnow
+from .paths import atomic_write, bot_data_dir
 
 EXIT_CHECK_S = 300
 CYCLE_SECONDS = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
@@ -163,9 +164,7 @@ class Bot:
         self.mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.mod)
         self.cfg = dict(self.mod.CONFIG)
-        # LAB_DATA_ROOT redirects all state/logs (used for dry runs and tests).
-        root = os.environ.get("LAB_DATA_ROOT")
-        self.data_dir = os.path.join(root, self.name) if root else os.path.join(folder, "data")
+        self.data_dir = bot_data_dir(self.name)       # outside OneDrive -- see core/paths.py
         eq = self.cfg.get("start_equity", 10_000)
         self.book = Book(self.name, self.data_dir, eq)
         self.shadow = Book(f"{self.name}:shadow", os.path.join(self.data_dir, "shadow"), eq) \
@@ -220,11 +219,22 @@ class Bot:
             self.last_error = f"{type(e).__name__}: {e}"
             self.log.error("tick failed: %s\n%s", self.last_error, traceback.format_exc())
         finally:
-            for b in self.books:
-                b.save()
+            status = self._save_all(status)
         self._maybe_retrain(ctx)
-        self.book.save()
+        status = self._save_all(status)
         self._heartbeat(ctx, status)
+        return status
+
+    def _save_all(self, status):
+        """A failed save is logged, never raised: the state stays in memory and
+        the next tick saves it again."""
+        for b in self.books:
+            try:
+                b.save()
+            except OSError as e:
+                self.last_error = f"save failed: {e}"
+                self.log.error("state save failed (kept in memory, retried next tick): %s", e)
+                status = "error"
         return status
 
     def _maybe_retrain(self, ctx):
@@ -253,10 +263,10 @@ class Bot:
               "shadow_open": len(self.shadow.positions) if self.shadow else None,
               "ml_status": self.ml.report.get("status"), "ml_labeled": self.ml.report.get("n_labeled"),
               "api": dict(hl.stats), "fetch_skips": ctx.fetch_errors}
-        tmp = os.path.join(self.data_dir, "heartbeat.json.tmp")
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(hb, f, indent=1)
-        os.replace(tmp, os.path.join(self.data_dir, "heartbeat.json"))
+        try:
+            atomic_write(os.path.join(self.data_dir, "heartbeat.json"), json.dumps(hb, indent=1))
+        except OSError as e:
+            self.log.error("heartbeat write failed: %s", e)
 
 
 def discover(root):

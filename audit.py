@@ -27,6 +27,7 @@ import pandas as pd
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, ROOT)
 from core import hl  # noqa: E402
+from core.paths import bot_data_dir  # noqa: E402
 
 results = []
 
@@ -42,7 +43,7 @@ def warn(group, name, detail):
 
 def books():
     for b in sorted(os.listdir(os.path.join(ROOT, "bots"))):
-        d = os.path.join(ROOT, "bots", b, "data")
+        d = bot_data_dir(b)
         for sub, label in (("", b), ("shadow", f"{b}:shadow")):
             p = os.path.join(d, sub, "state.json")
             if os.path.exists(p):
@@ -102,9 +103,11 @@ def main():
         # F monitoring
         for p in pos:
             age_min = (now_ms - p["last_check_ms"]) / 60000
-            far = p["target"] is None and p["stop"] and abs(mids.get(p["coin"], p["entry_px"]) - p["stop"]) / mids.get(p["coin"], p["entry_px"]) > 0.08
             if p["stop"] is not None or p["target"] is not None:
-                check("F", f"{label} {p['coin']} checked", age_min < (75 if far else 12), f"last bar check {age_min:.0f} min ago")
+                px = mids.get(p["coin"], p["entry_px"])
+                dist = min(abs(px - x) / px for x in (p["stop"], p["target"]) if x is not None)
+                allowed = 12 if dist < 0.03 else 40 if dist < 0.08 else 75     # paper.CHECK_EVERY_S + slack
+                check("F", f"{label} {p['coin']} checked", age_min < allowed, f"last bar check {age_min:.0f} min ago (nearest level {dist:.1%} away)")
             if p["time_stop_h"]:
                 held = (now - datetime.fromisoformat(p["entry_time"])).total_seconds() / 3600
                 check("F", f"{label} {p['coin']} time stop", held < p["time_stop_h"] + 0.25, f"held {held:.1f}h / {p['time_stop_h']}h")
@@ -129,7 +132,7 @@ def main():
 
     # G portfolio decisions, recomputed independently
     def held(bot):
-        st = json.load(open(os.path.join(ROOT, "bots", bot, "data", "state.json")))
+        st = json.load(open(os.path.join(bot_data_dir(bot), "state.json")))
         return {p["coin"]: p["side"] for p in st["positions"]}, st
 
     def daily(coin, n):
@@ -180,7 +183,7 @@ def main():
 
     # H signals rows + event-bot entry rules
     for bot, label, is_shadow, st, tr in all_books:
-        sig_path = os.path.join(ROOT, "bots", bot, "data", "signals.csv")
+        sig_path = os.path.join(bot_data_dir(bot), "signals.csv")
         ids = set()
         if os.path.exists(sig_path):
             s = pd.read_csv(sig_path)
@@ -200,7 +203,7 @@ def main():
 
     # I liveness
     for b in sorted(os.listdir(os.path.join(ROOT, "bots"))):
-        hp = os.path.join(ROOT, "bots", b, "data", "heartbeat.json")
+        hp = os.path.join(bot_data_dir(b), "heartbeat.json")
         if not os.path.exists(hp):
             check("I", b, False, "no heartbeat")
             continue

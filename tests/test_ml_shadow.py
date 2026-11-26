@@ -55,7 +55,7 @@ def lab(tmp_path, monkeypatch):
         "def on_cycle(ctx):\n"
         "    for coin in ('AAA', 'BBB'):\n"
         "        ctx.emit(coin, 1, 100.0, 95.0, 0.01, target=110.0, main=len(ctx.book.positions) < ctx.cfg['max_open'])\n")
-    monkeypatch.delenv("LAB_DATA_ROOT", raising=False)
+    monkeypatch.setenv("LAB_DATA_ROOT", str(tmp_path / "data"))
     monkeypatch.setattr(paper.hl, "mids", lambda: {"AAA": 100.0, "BBB": 100.0})
     monkeypatch.setattr(runner.features, "generic", lambda *a, **k: {"side": 1.0, "x": 0.5})
     monkeypatch.setattr(runner.control, "evaluate", lambda coin, side, now: {"ctrl_mult": 1.0})

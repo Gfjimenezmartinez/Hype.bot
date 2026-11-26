@@ -71,7 +71,7 @@ def ctx(tmp_path, monkeypatch):
     bot_dir.mkdir(parents=True)
     (bot_dir / "bot.py").write_text("CONFIG = {'start_equity': 10000, 'cycle': '1d', 'shadow': False}\n"
                                     "def on_cycle(ctx):\n    pass\n")
-    monkeypatch.delenv("LAB_DATA_ROOT", raising=False)
+    monkeypatch.setenv("LAB_DATA_ROOT", str(tmp_path / "data"))
     prices = {"A": 100.0, "B": 50.0}
     monkeypatch.setattr(paper.hl, "mids", lambda: prices)
     monkeypatch.setattr(runner.features, "generic", lambda *a, **k: {"side": 1.0})

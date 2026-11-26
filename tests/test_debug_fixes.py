@@ -74,6 +74,9 @@ def test_first_check_uses_1m_then_5m(book, monkeypatch):
     monkeypatch.setattr(paper.hl, "candles_since", lambda coin, iv, since: seen.append(iv) or pd.DataFrame(columns=["o", "h", "l", "c"]))
     p = book.open("BTC", 1, 1, 100.0, datetime.utcnow(), stop=99.0, target=105.0)
     book.check_exits(datetime.utcnow())
+    book.check_exits(datetime.utcnow())             # within 5 min of the last check: skipped (stop 1% away)
+    assert seen == ["1m"]
+    p.last_check_ms -= 6 * 60_000                   # 6 minutes later
     book.check_exits(datetime.utcnow())
     assert seen == ["1m", "5m"] and p.checked
 
@@ -113,3 +116,32 @@ def test_meanrevert_short_stop_uses_up_move():
     assert side == -1
     assert stop_pct == pytest.approx(min(max(np.exp(stats.t.ppf(0.98, *params)) - 1, 0.01), 0.10))
     assert target_pct == pytest.approx(max(1 - np.exp(min(stats.t.ppf(0.25, *params), 0)), 0.5 * stop_pct))
+
+
+def test_atomic_write_retries_while_file_is_locked(tmp_path, monkeypatch):
+    """OneDrive/antivirus can hold a file mid-sync: os.replace raises PermissionError (5 lab crashes, 2026-11-25)."""
+    from core import paths
+    real = paths.os.replace
+    fails = iter([True, True, False])
+    def flaky(a, b):
+        if next(fails):
+            raise PermissionError(5, "Access is denied")
+        real(a, b)
+    monkeypatch.setattr(paths.os, "replace", flaky)
+    monkeypatch.setattr(paths.time, "sleep", lambda s: None)
+    target = tmp_path / "state.json"
+    paths.atomic_write(str(target), '{"ok": 1}')
+    assert target.read_text() == '{"ok": 1}'
+
+
+def test_tick_survives_a_save_that_keeps_failing(tmp_path, monkeypatch):
+    from core import runner
+    bot_dir = tmp_path / "bots" / "bx_save"
+    bot_dir.mkdir(parents=True)
+    (bot_dir / "bot.py").write_text("CONFIG = {'start_equity': 10000, 'cycle': '1h', 'shadow': False}\ndef on_cycle(ctx):\n    pass\n")
+    monkeypatch.setenv("LAB_DATA_ROOT", str(tmp_path / "data"))
+    monkeypatch.setattr(paper.hl, "mids", lambda: {})
+    bot = runner.discover(str(tmp_path))[0]
+    monkeypatch.setattr(bot.book, "save", lambda: (_ for _ in ()).throw(PermissionError(5, "Access is denied")))
+    assert bot.tick(force_cycle=True) == "error"        # reported, not raised
+    assert "save failed" in bot.last_error

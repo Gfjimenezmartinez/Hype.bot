@@ -29,8 +29,10 @@ BASELINE = "b0_random_baseline"
 
 
 def data_dir(name):
-    root = os.environ.get("LAB_DATA_ROOT")
-    return os.path.join(root, name) if root else os.path.join(ROOT, "bots", name, "data")
+    import sys
+    sys.path.insert(0, ROOT)
+    from core.paths import bot_data_dir
+    return bot_data_dir(name)
 
 
 def load(name, sub=""):

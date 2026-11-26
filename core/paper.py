@@ -20,10 +20,14 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 
 from . import hl
+from .paths import atomic_write
 
 PERP_TAKER, SPOT_TAKER, SLIPPAGE = 0.00045, 0.0007, 0.0002
-FAR_STOP_PCT = 0.08        # stop this far from price (and no target): bar-check hourly, not every 5 min
-FAR_CHECK_S = 3600
+# How often a position is bar-checked, by distance from price to its nearest
+# stop/target. Fills are always computed by replaying EVERY bar since the last
+# check, so a longer interval only delays noticing a fill -- it never changes
+# the fill price. (API budget: 52+ positions across 15 bots.)
+CHECK_EVERY_S = ((0.03, 300), (0.08, 1800), (float("inf"), 3600))
 
 TRADE_COLS = ["trade_id", "bot", "group", "coin", "kind", "direction", "qty", "entry_time", "entry_px",
               "exit_time", "exit_px", "exit_reason", "hours", "gross_pnl", "fees", "funding", "net_pnl",
@@ -96,16 +100,13 @@ class Book:
 
     # ---- persistence -------------------------------------------------
     def save(self):
-        tmp = self.state_path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"bot": self.bot, "cash": self.cash, "start_equity": self.start_equity, "created": self.created,
+        atomic_write(self.state_path, json.dumps({"bot": self.bot, "cash": self.cash, "start_equity": self.start_equity, "created": self.created,
                        "positions": [asdict(p) for p in self.positions.values()],
                        "strategy_state": self.strategy_state, "last_equity_log": self.last_equity_log,
                        "last_exit": self.last_exit, "peak_equity": self.peak_equity,
                        "halted": self.halted},
-                      f, indent=1, default=str)
-        os.replace(tmp, self.state_path)
-
+                      indent=1, default=str))
+        
     def _append(self, path, cols, row):
         new = not os.path.exists(path)
         with open(path, "a", newline="", encoding="utf-8") as f:
@@ -186,8 +187,8 @@ class Book:
         """Stops/targets against real bars since the last check, then time stops.
         The first check after an entry uses 1m bars, so prices from before the
         entry (earlier in the same 5m bar) can't trigger a false stop. A stop
-        far from price with no target is bar-checked hourly; in between, the
-        live mid updates its MFE/MAE, and the hourly check covers the whole gap."""
+        far from price is bar-checked less often (CHECK_EVERY_S); in between, the
+        live mid updates its MFE/MAE, and the next check replays the whole gap."""
         now_ms = hl.now_ms()
         try:
             mids = hl.mids()
@@ -198,8 +199,10 @@ class Book:
                 continue
             if p.stop is not None or p.target is not None:
                 px = mids.get(p.coin)
-                far = (px and p.target is None and p.stop is not None and abs(px - p.stop) / px > FAR_STOP_PCT)
-                if far and p.checked and now_ms - p.last_check_ms < FAR_CHECK_S * 1000:
+                levels = [x for x in (p.stop, p.target) if x is not None]
+                dist = min(abs(px - x) / px for x in levels) if px else 0.0
+                every = next(s for d, s in CHECK_EVERY_S if dist < d)
+                if p.checked and now_ms - p.last_check_ms < every * 1000:
                     if (px - p.best_px) * p.side > 0:
                         p.best_px = px
                     if (px - p.worst_px) * p.side < 0:

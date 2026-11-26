@@ -66,3 +66,15 @@ Any parameter change goes in a new bot folder instead.
 - New `audit.py`: independent recomputation of accounting, risk limits, control multipliers, funding,
   stop monitoring, portfolio decisions (b4/b10/b11/b12), signal logging and liveness. 541/541 pass.
 - Exit replay on 20h of real BTC/ETH 5m candles: 8/8 stop/target fills match a hand calculation.
+
+## 2026-11-26 — crash fix + check scheduling (bug fixes)
+- **The lab process crashed 5 times in ~1 hour** (22:19–22:58): OneDrive held state.json mid-sync,
+  os.replace() raised PermissionError, and it escaped the per-bot error handling. The wrapper restarted
+  it each time, so the heartbeats still looked healthy. Fixes:
+  runtime data moved out of OneDrive to ~/.cryptobotslab/data/<bot>/ (core/paths.py);
+  atomic writes retry on locks; a failed save is logged and retried next tick; run_all.py catches anything
+  that escapes a bot; health.py reports wrapper crash-restarts from the last 24h.
+- Bar checks are scheduled by distance to the nearest stop/target (≤3%: 5 min, ≤8%: 30 min, else hourly).
+  Fills still replay every bar since the last check, so fill prices are unchanged; this only frees API budget
+  (ticks were lagging up to 14 min).
+- Regression tests for the lock retry and the save-failure path; 47 pass.

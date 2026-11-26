@@ -26,14 +26,33 @@ def lab_started():
         return None
 
 
+def recent_crashes():
+    """Wrapper restarts after a non-zero exit in the last 24h (local time)."""
+    out = []
+    try:
+        for line in open(os.path.join(ROOT, "logs", "lab_wrapper.log"), encoding="utf-8"):
+            if "exited with code" in line and "code 0" not in line:
+                t = datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S")
+                if (datetime.now() - t).total_seconds() < 86400:
+                    out.append(line[:19])
+    except Exception:
+        pass
+    return out
+
+
 def main():
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     started = lab_started()
     warming = started is not None and (datetime.now() - started).total_seconds() < 30 * 60
-    root = os.environ.get("LAB_DATA_ROOT")
+    sys.path.insert(0, ROOT)
+    from core.paths import bot_data_dir
     bad = 0
+    crashes = recent_crashes()
+    if crashes:
+        print(f"PROBLEM    lab process crashed {len(crashes)}x in the last 24h (last: {crashes[-1]}) -- see logs/lab.log")
+        bad += 1
     for name in sorted(os.listdir(os.path.join(ROOT, "bots"))):
-        d = os.path.join(root, name) if root else os.path.join(ROOT, "bots", name, "data")
+        d = bot_data_dir(name)
         path = os.path.join(d, "heartbeat.json")
         if not os.path.exists(os.path.join(ROOT, "bots", name, "bot.py")):
             continue

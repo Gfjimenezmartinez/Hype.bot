@@ -68,7 +68,8 @@ def main():
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--interval", type=int, default=60)
     a = ap.parse_args()
-    data = os.path.join(ROOT, "firm", "demo_data" if a.demo else "data")
+    from core.paths import data_root
+    data = os.path.join(data_root(), "_firm_demo" if a.demo else "_firm")
     os.makedirs(data, exist_ok=True)
     bus = Bus(os.path.join(data, "bus.sqlite"))
     state = os.path.join(data, "firm_state.json")
