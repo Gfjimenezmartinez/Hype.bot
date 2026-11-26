@@ -1,0 +1,30 @@
+calls: 4590 coin-days, 51 coins, 2026-08-27 -> 2026-11-24, errors 0
+signal mix: {'FLAT': 4428, 'LONG': 84, 'SHORT': 78} | perm-significant: 276
+
+== ML overlay on every coin-day (edge = what the layer adds per unit of position, in bp) ==
+   gate  days_on  calls_acted  pct_coin_days_changed  hit_rate  edge_bp_per_coin_day  t_stat_by_date  edge_bp_3d
+    OFF        0            0                   0.00       NaN                 0.000             NaN       0.000
+     ON       90          162                   3.53     0.531                 0.208            0.96       1.216
+ EVENTS       21           31                   0.68     0.484                 0.013            0.13       0.213
+HIGHVOL       19           25                   0.54     0.520                 0.088            1.13       0.447
+  SHOCK        8            9                   0.20     0.556                -0.087           -1.00      -0.034
+ ALTDAY       45           79                   1.72     0.544                 0.214            1.50       0.872
+ RAW_ON       90         2013                  43.86     0.504                -0.370           -0.36       1.353
+
+== Applied to the bot's real trades since CLEAN_DATA_START (42 of 50 have an ML replay row) ==
+   gate  trades  trades_resized  total_pnl_usd
+    OFF      50               0         -9.152
+     ON      50               0         -9.152
+ EVENTS      50               0         -9.152
+HIGHVOL      50               0         -9.152
+  SHOCK      50               0         -9.152
+ ALTDAY      50               0         -9.152
+ RAW_ON      50              19        -11.269
+
+== Drift flag (live calibration: top 10% max_psi per day) vs raw-lean hit rate ==
+          n  lean_hit_rate  median_psi
+flag                                  
+False  4050          0.498       4.437
+True    540          0.498       7.522
+
+feature most often behind max_psi: {'vol_lag10': 1138, 'adaptive_fc_total': 821, 'vol_20': 739, 'bayes_p_up': 729, 'bayes_confidence': 342, 'vol_lag1': 255}
