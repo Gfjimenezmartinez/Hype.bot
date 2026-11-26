@@ -39,10 +39,7 @@ def on_cycle(ctx):
     start = ctx.hl.now_ms() - cfg["funding_h"] * 3_600_000
     f72 = {}
     for coin in ctx.hl.liquid_perps(cfg["min_day_vlm"], cfg["top_n"]):
-        try:
-            rates = [r for _, r in ctx.hl.funding_history(coin, start)]
-        except Exception:
-            continue
+        rates = [r for _, r in ctx.hl.funding_history(coin, start)]   # raises -> cycle retried next tick
         if len(rates) >= cfg["funding_h"] * 0.8:
             f72[coin] = float(np.mean(rates))
     if len(f72) < 4 * cfg["k"]:

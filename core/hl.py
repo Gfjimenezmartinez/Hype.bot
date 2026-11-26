@@ -6,6 +6,8 @@ after the first fetch only the newest bars are requested. A weight-based
 rate limiter keeps the whole lab well under Hyperliquid's per-IP budget
 (1200 weight/min), leaving room for the old bot on the same machine.
 """
+import os
+import pickle
 import threading
 import time
 from collections import deque
@@ -16,13 +18,21 @@ import requests
 INFO_URL = "https://api.hyperliquid.xyz/info"
 INTERVAL_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000,
                "4h": 14_400_000, "1d": 86_400_000}
-WEIGHT_BUDGET_PER_MIN = 500
+# Hyperliquid allows 1200 weight/min per IP, shared with the parent bot on this
+# machine. 2026-11-25: 500 still hit HTTP 429 during a 15-bot warm-up, so the
+# lab takes 350 and backs off globally (all bots) whenever a 429 comes back.
+WEIGHT_BUDGET_PER_MIN = 350
+# Candle history survives restarts here (outside OneDrive: sync would churn).
+CACHE_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "CryptoBotsLab", "candles")
+PERSIST_INTERVALS = {"15m", "1h", "4h", "1d"}
 
 _session = requests.Session()
 _lock = threading.Lock()
 _spent = deque()            # (time, weight)
 _memo = {}                  # key -> (fetched_at, value)
-_candles = {}               # (coin, interval) -> DataFrame
+_candles = {}               # (coin, interval) -> (fetched_at, df, bars_kept)
+_cooldown_until = 0.0       # global pause after a 429
+stats = {"requests": 0, "http_429": 0, "failures": 0}
 
 
 def now_ms():
@@ -33,6 +43,9 @@ def _throttle(weight):
     with _lock:
         while True:
             t = time.time()
+            if t < _cooldown_until:
+                time.sleep(_cooldown_until - t)
+                continue
             while _spent and t - _spent[0][0] > 60:
                 _spent.popleft()
             if sum(w for _, w in _spent) + weight <= WEIGHT_BUDGET_PER_MIN:
@@ -41,13 +54,24 @@ def _throttle(weight):
             time.sleep(1.0)
 
 
-def info(body, weight=20, attempts=6):
-    _throttle(weight)
+def info(body, weight=20, attempts=8):
+    """POST to the info API. A 429 pauses EVERY caller (global cooldown, growing
+    15s -> 2min) rather than failing one bot's cycle; other errors retry with
+    backoff. Raises only after `attempts` failures (~6 min of trying)."""
+    global _cooldown_until
     err = None
     for i in range(attempts):
+        _throttle(weight)
+        stats["requests"] += 1
         try:
             r = _session.post(INFO_URL, json=body, timeout=20)
-            if r.status_code == 429 or r.status_code >= 500:
+            if r.status_code == 429:
+                stats["http_429"] += 1
+                err = RuntimeError("HTTP 429")
+                with _lock:
+                    _cooldown_until = max(_cooldown_until, time.time() + min(120, 15 * 2 ** i))
+                continue
+            if r.status_code >= 500:
                 err = RuntimeError(f"HTTP {r.status_code}")
             else:
                 r.raise_for_status()
@@ -55,6 +79,7 @@ def info(body, weight=20, attempts=6):
         except requests.RequestException as e:
             err = e
         time.sleep(min(30, 2 * 2 ** i))
+    stats["failures"] += 1
     raise RuntimeError(f"info API failed ({body.get('type')}): {err}")
 
 
@@ -79,28 +104,57 @@ def _fetch_candles(coin, interval, start_ms, end_ms):
     return df.set_index("t")[["o", "h", "l", "c", "v"]].astype(float)
 
 
+def _disk_path(coin, interval):
+    return os.path.join(CACHE_DIR, f"{coin.replace('@', 'spot').replace('/', '_')}_{interval}.pkl")
+
+
+def _disk_load(coin, interval):
+    try:
+        with open(_disk_path(coin, interval), "rb") as f:
+            df, kept = pickle.load(f)
+        return (0.0, df, kept)            # fetched_at 0 -> refreshed incrementally on first use
+    except Exception:
+        return None
+
+
+def _disk_save(coin, interval, df, kept):
+    if interval not in PERSIST_INTERVALS:
+        return
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        tmp = _disk_path(coin, interval) + ".tmp"
+        with open(tmp, "wb") as f:
+            pickle.dump((df, kept), f)
+        os.replace(tmp, _disk_path(coin, interval))
+    except Exception:
+        pass
+
+
 def candles(coin, interval, bars, include_forming=False, max_age_s=50):
     """Last `bars` bars for a perp (ETH) or spot pair (@107), indexed by
     naive-UTC bar open time. By default only CLOSED bars are returned, so a
-    signal never sees the still-forming bar. After the first fetch only the
-    bars since the last one are requested."""
+    signal never sees the still-forming bar. After the first fetch (or a disk
+    load after a restart) only the bars since the last one are requested."""
     step = INTERVAL_MS[interval]
     end = now_ms()
     key = (coin, interval)
     need = bars + 2
-    ent = _candles.get(key)                       # (fetched_at, df, bars_kept)
-    if ent is None or ent[2] < need or ent[1].empty or             (end - ent[1].index[-1].value // 1_000_000) // step > 3000:
+    ent = _candles.get(key) or _disk_load(coin, interval)
+    fresh = ent is not None and time.time() - ent[0] < max_age_s
+    if ent is None or ent[2] < need or (ent[1].empty and not fresh) or             (not ent[1].empty and (end - ent[1].index[-1].value // 1_000_000) // step > 3000):
         df = _fetch_candles(coin, interval, end - need * step, end)
         ent = (time.time(), df, need)
-    elif time.time() - ent[0] >= max_age_s:
+        _disk_save(coin, interval, df, need)
+    elif not fresh and not ent[1].empty:
         old = ent[1]
         last_open = int(old.index[-1].value // 1_000_000)
         new = _fetch_candles(coin, interval, last_open, end)
         df = pd.concat([old[old.index < new.index[0]], new]) if len(new) else old
         ent = (time.time(), df.iloc[-ent[2]:], ent[2])
+        _disk_save(coin, interval, ent[1], ent[2])
     _candles[key] = ent
     df = ent[1]
-    if not include_forming:
+    if not include_forming and not df.empty:
         df = df[df.index < pd.Timestamp(end // step * step, unit="ms")]
     return df.iloc[-bars:]
 

@@ -79,17 +79,14 @@ def on_cycle(ctx):
     for coin in cfg["universe"]:
         if coin not in perps:
             continue
-        try:
-            rates = [r for _, r in ctx.hl.funding_history(coin, start)]
-        except Exception:
-            continue
+        rates = [r for _, r in ctx.hl.funding_history(coin, start)]   # partial data would skew the ranking
         if len(rates) >= 24:
             f24[coin], f72[coin] = float(np.mean(rates[-24:])), float(np.mean(rates))
     pct = crowding(f24)
     for coin in [c for c in f24 if f24[c] < 0 and pct.get(c, 0) >= cfg["crowded_pctile"]]:
         if coin in pend or (ctx.book.holds(coin) and (ctx.shadow is None or ctx.shadow.holds(coin))):
             continue
-        df = ctx.hl.candles(coin, "1h", cfg["box_bars"] + 2)
+        df = ctx.candles(coin, "1h", cfg["box_bars"] + 2)
         o = arm(df, f24[coin], pct[coin], perps[coin]["day_vlm"], cfg)
         if o is None:
             continue

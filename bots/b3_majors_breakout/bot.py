@@ -78,7 +78,7 @@ def on_cycle(ctx):
         shadow_ok = ctx.shadow is not None and _free(ctx.shadow, coin, ctx.now, cfg["cooldown_h"])
         if not (main_ok or shadow_ok):
             continue
-        df = ctx.hl.candles(coin, "15m", cfg["hist_bars"] + cfg["ret_bars"] + cfg["persist"] + 5)
+        df = ctx.candles(coin, "15m", cfg["hist_bars"] + cfg["ret_bars"] + cfg["persist"] + 5)
         sig = signal(df, cfg)
         if sig is None:
             continue

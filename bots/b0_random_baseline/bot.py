@@ -28,7 +28,9 @@ def on_cycle(ctx):
         return
     coin, side = rng.choice(sorted(coins)), rng.choice([1, -1])
     main_ok = len(book.positions) < cfg["max_open"]
-    df = ctx.hl.candles(coin, "4h", 60)
+    df = ctx.candles(coin, "4h", 60)
+    if len(df) < 20:
+        return
     a = float(ctx.ind.atr(df).iloc[-1])
     px = ctx.hl.mids().get(coin)
     if not (a > 0 and px):

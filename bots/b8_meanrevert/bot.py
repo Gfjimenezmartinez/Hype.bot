@@ -72,12 +72,12 @@ def on_cycle(ctx):
         main_ok = len(book.positions) < cfg["max_open"] and not book.holds(coin)
         if not main_ok and (ctx.shadow is None or ctx.shadow.holds(coin)):
             continue
-        d = ctx.hl.candles(coin, "1d", cfg["lookback"] + 40)
+        d = ctx.candles(coin, "1d", cfg["lookback"] + 40)
         sig = signal(d["c"], cfg)
         if sig is None:
             continue
         side, last, lo, hi, stop_pct, target_pct = sig
-        h4 = ctx.hl.candles(coin, "4h", 2 * cfg["ema_4h"] + 10)
+        h4 = ctx.candles(coin, "4h", 2 * cfg["ema_4h"] + 10)
         if len(h4) >= 2 * cfg["ema_4h"]:
             e = float(ctx.ind.ema(h4["c"], cfg["ema_4h"]).iloc[-1])
             c4 = float(h4["c"].iloc[-1])

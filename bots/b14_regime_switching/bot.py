@@ -57,6 +57,8 @@ def regime(close, cfg):
 def on_cycle(ctx):
     cfg = ctx.cfg
     btc = ctx.hl.candles("BTC", "1d", cfg["fit_days"] + 80)
+    if len(btc) < 300:
+        raise RuntimeError(f"only {len(btc)} BTC daily bars -- not rebalancing on thin data")
     label, post, stats = regime(btc["c"], cfg)
     state = label if post >= cfg["min_post"] else "NEUTRAL"
     ctx.state["regime"] = {"label": label, "posterior": round(post, 3), "acting_on": state}

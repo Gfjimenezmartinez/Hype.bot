@@ -87,7 +87,7 @@ def on_cycle(ctx):
     perps = ctx.hl.perp_ctx()
     frames, now_rows, prev_rows = {}, {}, {}
     for coin in ctx.hl.liquid_perps(cfg["min_day_vlm"], cfg["top_n"]):
-        df = ctx.hl.candles(coin, "15m", cfg["bars"])
+        df = ctx.candles(coin, "15m", cfg["bars"])
         f_now = features(df, perps[coin]["funding"], cfg)
         f_prev = features(df, perps[coin]["funding"], cfg, end=len(df) - 1)
         if f_now and f_prev:

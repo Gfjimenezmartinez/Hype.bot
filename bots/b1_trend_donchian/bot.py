@@ -48,7 +48,7 @@ def on_cycle(ctx):
     for coin in cfg["universe"]:
         if coin not in live:
             continue
-        df = ctx.hl.candles(coin, "1d", 80)
+        df = ctx.candles(coin, "1d", 80)
         if len(df) < cfg["entry_n"] + 2:
             continue
         close = float(df["c"].iloc[-1])

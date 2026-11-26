@@ -39,3 +39,21 @@ Any parameter change goes in a new bot folder instead.
   not connected to any bot.
 - Stopped the original 7-bot process; its data and logs are in data_archive/2026-11-25_launch/.
   All 15 books started fresh at $10,000 (main and shadow).
+
+## 2026-11-25 22:00 — debugging pass (bug fixes only; strategy rules unchanged)
+- **HTTP 429 took b7 down for its first cycle.** A 429 now pauses every caller
+  (global cooldown 15s → 2min) instead of failing a bot; the lab budget dropped from 500 to 350
+  weight/min (the parent bot shares the IP); API stats and 429 counts are in each heartbeat.
+- **~20 min warm-up on every restart.** Candle history now persists to
+  %LOCALAPPDATA%\CryptoBotsLab\candles (outside OneDrive), so a restart only fetches new bars.
+  A coin with no data is no longer re-requested on every call.
+- **Pre-entry prices could trigger a false stop.** The first check used the 5m bar that contains
+  the entry; it now uses 1m bars.
+- **Partial data could close good positions.** A failed fetch for one coin made portfolio bots
+  (b4, b10, b12) read it as target 0, b14 read thin history as "no regime" and flattened,
+  and b9/b12 ranked on partial funding data. Event bots now skip the coin; portfolio bots
+  abort the cycle and retry next tick.
+- **Load:** funding is fetched once per hour after it is paid (was ~every 5 min per coin);
+  disaster stops > 8% away with no target are bar-checked hourly, and the live mid updates MFE/MAE in between.
+- health.py: "warming" for 30 min after a restart instead of false PROBLEMs.
+- 6 regression tests (tests/test_debug_fixes.py); 44 total pass.

@@ -49,7 +49,7 @@ def on_cycle(ctx):
         main_ok = len(book.positions) < cfg["max_open"] and not book.holds(coin)
         if not main_ok and (ctx.shadow is None or ctx.shadow.holds(coin)):
             continue
-        df = ctx.hl.candles(coin, "4h", 120)
+        df = ctx.candles(coin, "4h", 120)
         sig = signal(df, cfg)
         if sig is None:
             continue

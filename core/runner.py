@@ -50,6 +50,20 @@ class Ctx:
         self.cfg, self.state, self.now = bot.cfg, bot.book.strategy_state, utcnow()
         self.log = bot.log
         self.portfolio = portfolio
+        self.fetch_errors = 0
+
+    def candles(self, coin, interval, bars, **kw):
+        """For EVENT bots: a coin whose data can't be fetched is skipped this cycle
+        (empty frame; every bot length-checks) instead of failing the whole cycle.
+        Portfolio bots call ctx.hl.candles directly: a failure there must abort
+        the cycle (retried next tick), or a missing coin would read as target 0."""
+        try:
+            return hl.candles(coin, interval, bars, **kw)
+        except Exception as e:
+            self.fetch_errors += 1
+            self.log.warning("skip %s %s: %s", coin, interval, e)
+            import pandas as pd
+            return pd.DataFrame(columns=["o", "h", "l", "c", "v"])
 
     def books(self):
         """[main] or [main, shadow] -- for logic that manages open positions."""
@@ -237,7 +251,8 @@ class Bot:
               "equity": eq(self.book), "open_positions": len(self.book.positions),
               "shadow_equity": eq(self.shadow) if self.shadow else None,
               "shadow_open": len(self.shadow.positions) if self.shadow else None,
-              "ml_status": self.ml.report.get("status"), "ml_labeled": self.ml.report.get("n_labeled")}
+              "ml_status": self.ml.report.get("status"), "ml_labeled": self.ml.report.get("n_labeled"),
+              "api": dict(hl.stats), "fetch_skips": ctx.fetch_errors}
         tmp = os.path.join(self.data_dir, "heartbeat.json.tmp")
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(hb, f, indent=1)

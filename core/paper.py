@@ -22,6 +22,8 @@ from datetime import datetime, timezone
 from . import hl
 
 PERP_TAKER, SPOT_TAKER, SLIPPAGE = 0.00045, 0.0007, 0.0002
+FAR_STOP_PCT = 0.08        # stop this far from price (and no target): bar-check hourly, not every 5 min
+FAR_CHECK_S = 3600
 
 TRADE_COLS = ["trade_id", "bot", "group", "coin", "kind", "direction", "qty", "entry_time", "entry_px",
               "exit_time", "exit_px", "exit_reason", "hours", "gross_pnl", "fees", "funding", "net_pnl",
@@ -60,6 +62,7 @@ class Position:
     worst_px: float = None   # most adverse price seen
     last_check_ms: int = 0
     last_funding_ms: int = 0
+    checked: bool = False    # False until the first bar check (that one uses 1m bars)
 
     @property
     def direction(self):
@@ -180,21 +183,38 @@ class Book:
 
     # ---- per-tick maintenance ---------------------------------------
     def check_exits(self, now, interval="5m"):
-        """Stops/targets against real bars since the last check, then time stops."""
+        """Stops/targets against real bars since the last check, then time stops.
+        The first check after an entry uses 1m bars, so prices from before the
+        entry (earlier in the same 5m bar) can't trigger a false stop. A stop
+        far from price with no target is bar-checked hourly; in between, the
+        live mid updates its MFE/MAE, and the hourly check covers the whole gap."""
         now_ms = hl.now_ms()
+        try:
+            mids = hl.mids()
+        except Exception:
+            mids = {}
         for p in list(self.positions.values()):
             if p.id not in self.positions:      # closed as a group leg this pass
                 continue
             if p.stop is not None or p.target is not None:
-                try:
-                    bars = hl.candles_since(p.coin, interval, p.last_check_ms)
-                except Exception:
-                    bars = None
-                if bars is not None:
-                    self._walk_bars(p, bars, now)
-                    if p.id not in self.positions:
-                        continue
-                    p.last_check_ms = now_ms
+                px = mids.get(p.coin)
+                far = (px and p.target is None and p.stop is not None and abs(px - p.stop) / px > FAR_STOP_PCT)
+                if far and p.checked and now_ms - p.last_check_ms < FAR_CHECK_S * 1000:
+                    if (px - p.best_px) * p.side > 0:
+                        p.best_px = px
+                    if (px - p.worst_px) * p.side < 0:
+                        p.worst_px = px
+                else:
+                    iv = "1m" if not p.checked and now_ms - p.last_check_ms < 4 * 3_600_000 else interval
+                    try:
+                        bars = hl.candles_since(p.coin, iv, p.last_check_ms)
+                    except Exception:
+                        bars = None
+                    if bars is not None:
+                        self._walk_bars(p, bars, now)
+                        if p.id not in self.positions:
+                            continue
+                        p.last_check_ms, p.checked = now_ms, True
             if p.time_stop_h is not None and p.hours_open(now) >= p.time_stop_h:
                 self.close(p, now, "time stop")
 
@@ -224,6 +244,13 @@ class Book:
         for p in self.positions.values():
             if p.kind == "perp":
                 perps.setdefault(p.coin, []).append(p)
+        if not perps:
+            return
+        # Funding is paid on the hour: only look once an hour boundary has passed
+        # since a position's last booked payment (+90s for the API to publish it).
+        now_ms = hl.now_ms()
+        perps = {c: ps for c, ps in perps.items()
+                 if any(now_ms >= (p.last_funding_ms // 3_600_000 + 1) * 3_600_000 + 90_000 for p in ps)}
         if not perps:
             return
         prices = hl.mids()

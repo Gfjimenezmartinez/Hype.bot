@@ -43,7 +43,7 @@ def on_cycle(ctx):
     bars = cfg["sd_h"] + cfg["ret_h"] + 10
     frames = {}
     for coin in ctx.hl.liquid_perps(cfg["min_day_vlm"], cfg["top_n"]):
-        df = ctx.hl.candles(coin, "1h", bars)
+        df = ctx.candles(coin, "1h", bars)
         if len(df) >= bars - 5:
             frames[coin] = df
     if len(frames) < cfg["min_coins"]:
