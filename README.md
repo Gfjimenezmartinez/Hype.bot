@@ -28,12 +28,13 @@ fills; it has no keys and cannot place a real order.
 | `b12_funding_carry_xsec` | **Cross-sectional perp carry**: short highest funding, long most negative, market-neutral | 1d | top/bottom-10 buffer, 25% disaster stop | 1.5× gross | new (Koijen et al. "Carry") |
 | `b13_capitulation_reversal` | **Liquidity provision after forced flow**: fade a ≥3σ hourly candle with ≥2.5σ volume | 1h | beyond-the-wick stop, 50% retrace target, 12h | 1% × control | new (Nagel 2012 short-term reversal) |
 | `b14_regime_switching` | **Gaussian-mixture regime model** on BTC (walk-forward): risk-on long / risk-off short BTC+ETH | 1d | 30% resize band, 20% disaster stop | 60% long / 30% short per coin | parent's 15/36 regime models, used as the signal |
+| `b15_god_candle` | **God-candle ride**, long only, on the 8 report assets (BTC ETH SOL XRP HYPE ZEC PAXG PENGU): buy when price is 2 ATR above today's daily open; skip if already >1 ATR past the trigger | 1d levels, checked every 5m | 1 ATR stop, 1.5 ATR trail, exit 4 days after the trigger day's open | 1% × control | new: 2026-11-25 god-candle study (+0.46R/trade over ~2 yrs; every short and 1h/4h version lost) |
 
 ### By strategy family
 
 | Family | Bots | What differs |
 |---|---|---|
-| Momentum / trend | b7 (parent's screener), b1 (slow daily trend), b3 (BTC/ETH breakout), b4 (cross-sectional), b10 (vol-targeted TSMOM) | speed (15m → daily), absolute vs relative, events vs continuous |
+| Momentum / trend | b7 (parent's screener), b1 (slow daily trend), b3 (BTC/ETH breakout), b4 (cross-sectional), b10 (vol-targeted TSMOM), b15 (god-candle ride) | speed (15m → daily), absolute vs relative, events vs continuous |
 | Mean reversion | b8 (parent's quantile meanrevert), b2 (pullback with trend), b5 (fade vs the market), b13 (capitulation candles) | own history vs trend-aligned vs market-relative vs forced flow |
 | Squeeze | b9 (parent's crowded-short squeeze) | — |
 | Carry | b6 (spot-perp hedged), b12 (cross-sectional perps) | hedged by its own spot vs by the other side of the book |

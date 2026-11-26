@@ -78,3 +78,10 @@ Any parameter change goes in a new bot folder instead.
   Fills still replay every bar since the last check, so fill prices are unchanged; this only frees API budget
   (ticks were lagging up to 14 min).
 - Regression tests for the lock retry and the save-failure path; 47 pass.
+
+## 2026-11-26 — new bot b15_god_candle (no existing bot changed)
+- Added `bots/b15_god_candle` (fresh $10,000 books; its rules are frozen from its first cycle). Long-only daily
+  god-candle ride on the 8 report assets, from the 2026-11-25 event study: trigger at daily open + 2 ATR14,
+  1-ATR stop, 1.5-ATR trail, exit 4 days after the trigger day's open, one trigger per coin per day.
+  Triggers more than 1 ATR past the level, or on a coin already held, go to `skips.csv` instead of being traded.
+- tests/test_god_candle.py (5 tests); 52 pass.
