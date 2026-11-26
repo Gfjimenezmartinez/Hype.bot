@@ -158,6 +158,9 @@ JOBS = [
     J("key_levels", "key_levels",            "Key support/resistance levels (rebuilt)", "quick", "study",
       argv=["--refresh", "--coins", "$ASSETS_CSV"]),
     J("big_picture", "big_picture",          "Market-wide BULL/NEUTRAL/BEAR bias", "quick", "study"),
+    # gold/PAXG as the long-history proxy: elections by party outcome, CPI/PPI, FOMC
+    J("gold_macro_study", "gold_macro_study", "Gold macro & political event study (elections, CPI/PPI, FOMC)",
+      "core", "study", timeout=1800),
     # Universe-wide screeners / studies (whole liquid universe; output filtered)
     J(27, "27_momentum_screener",            "Momentum breakout / exhaustion screener", "extra", "universe"),
     J("weekly_rsi_study", "weekly_rsi_study", "Weekly RSI study", "extra", "universe", timeout=2400),

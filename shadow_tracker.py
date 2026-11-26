@@ -181,17 +181,25 @@ def simulate(bars, tr, now_ms):
     risk = abs(fill - sl)
 
     legs = [[0.5, tp1], [0.5, tp2]] if strategy in ("meanrevert", "momentum") else [[1.0, tp1]]
-    max_hold_ms = rules.get("max_hold_hours") and rules["max_hold_hours"] * 3_600_000
+    # Time-based exits are measured from the DECISION timestamp (ts_ms), as the
+    # live manager does (row["timestamp"]), and act at the first bar open past
+    # the limit -- live checks once per cycle. max_hold = close regardless;
+    # stale_hold = close only while the open part is not in profit.
+    max_hold = rules.get("max_hold_hours")
+    stale_hold = rules.get("stale_hold_hours")
     stop, peak, pnl_px, exits, outcome = sl, fill, 0.0, [], []
     tp1_done = False
     last_c, exit_t = fill, None
     for _, b in bars[bars.index >= fill_i].iterrows():
         last_c = b["c"]
-        if max_hold_ms and b["t"] >= fill_t + max_hold_ms:
+        hit_max = max_hold and b["t"] >= ts_ms + max_hold * 3_600_000
+        hit_stale = (stale_hold and b["t"] >= ts_ms + stale_hold * 3_600_000
+                     and sign * (b["o"] - fill) <= 0)
+        if hit_max or hit_stale:
             w = sum(l[0] for l in legs)
             pnl_px += w * sign * (b["o"] - fill)
             exits.append((w, b["o"]))
-            outcome.append("time_stop")
+            outcome.append("time_stop" if hit_max else "stale_thesis")
             legs, exit_t = [], int(b["t"])
             break
         if (b["l"] <= stop) if long_ else (b["h"] >= stop):

@@ -1,28 +1,353 @@
 {
-  "as_of": "2026-11-08",
-  "valid_until": "2026-11-22",
-  "source": "11/8 two-week outlook: 90/180d daily pivots (daily_structure._find_pivots, 2% clusters) + daily/weekly density zones + 365d block-bootstrap 14d ranges. Levels are descriptive, not a tested edge.",
-  "breakout_stats": {
-    "note": "Pooled over 16 coins / 365d: daily close through a 20d high/low. fake = closed back inside within 3 days. ext1 ~ reached the next level within 14d.",
-    "up":   {"n": 130, "fake_pct": 50, "ext1_if_held_3d_pct": 52, "ext1_if_fake_pct": 12},
-    "down": {"n": 139, "fake_pct": 48, "ext1_if_held_3d_pct": 46, "ext1_if_fake_pct": 30}
+ "as_of": "2026-11-22",
+ "valid_until": "2026-12-06",
+ "source": "auto weekly refresh (key_levels.refresh): 90/180d pivots + daily/weekly density zones + MA50/MA200, merged within 1.5%; 365d block-bootstrap 14d 68% range; per-coin fake-break %.",
+ "extra_coins": [],
+ "breakout_stats": {
+  "note": "Pooled over 16 coins / 365d: daily close through a 20d high/low. fake = closed back inside within 3 days. ext1 ~ reached the next level within 14d.",
+  "up": {
+   "n": 130,
+   "fake_pct": 50,
+   "ext1_if_held_3d_pct": 52,
+   "ext1_if_fake_pct": 12
   },
-  "coins": {
-    "BTC":   {"supports": [75570, 73400, 62400],          "resistances": [77600, 81900, 84850],          "range68_14d": [70500, 82100],       "fake_up_pct": 40, "fake_down_pct": 43, "note": "down-breaks followed through 71% this year"},
-    "ETH":   {"supports": [2165, 2110, 1837],             "resistances": [2272, 2490, 2547],             "range68_14d": [2025, 2484],         "fake_up_pct": 78, "fake_down_pct": 57, "note": "2155-2175 = MA200 + swing low; up-breaks 78% fake"},
-    "SOL":   {"supports": [89.0, 84.0, 74.0],             "resistances": [92.9, 102.6, 108.3],           "range68_14d": [80.5, 101.0],        "fake_up_pct": 50, "fake_down_pct": 57, "note": "89.0 = MA200"},
-    "HYPE":  {"supports": [75.18, 69.0, 58.3],            "resistances": [78.2, 82.5, 87.0],             "range68_14d": [65.4, 91.7],         "fake_up_pct": 46, "fake_down_pct": 67, "note": "75.18 tested 3x; coiled under 78-82.7"},
-    "ZEC":   {"supports": [1117, 1047, 590],              "resistances": [1295, 1400, 1695],             "range68_14d": [978, 1647],          "fake_up_pct": 45, "fake_down_pct": 60, "note": "little traded history between 1047 and ~590"},
-    "PENGU": {"supports": [0.00609, 0.00583, 0.00563],    "resistances": [0.00649, 0.00693, 0.0075],     "range68_14d": [0.00529, 0.00761],   "fake_up_pct": 38, "fake_down_pct": 50, "note": "compressed daily + weekly"},
-    "PONS":  {"supports": [0.1535],                       "resistances": [0.200, 0.221, 0.242],          "range68_14d": [0.116, 0.203],       "fake_up_pct": null, "fake_down_pct": 75, "note": "69d history, at ATL, no up-break ever"},
-    "XRP":   {"supports": [1.049, 1.00],                  "resistances": [1.174, 1.25, 1.35],            "range68_14d": [1.048, 1.279],       "fake_up_pct": 50, "fake_down_pct": 44, "note": "1.049 tested 3x"},
-    "DOGE":  {"supports": [0.0702, 0.0680, 0.060],        "resistances": [0.0736, 0.0794, 0.0838],       "range68_14d": [0.0641, 0.0795],     "fake_up_pct": 50, "fake_down_pct": 50, "note": "weekly compressed"},
-    "BNB":   {"supports": [672, 648, 599],                "resistances": [728, 753, 781],                "range68_14d": [648, 755],           "fake_up_pct": 67, "fake_down_pct": 50, "note": "753 tested 3x"},
-    "SUI":   {"supports": [0.828, 0.746, 0.673],          "resistances": [0.903, 0.956, 1.16],           "range68_14d": [0.729, 0.996],       "fake_up_pct": 29, "fake_down_pct": 44, "note": ""},
-    "LINK":  {"supports": [10.61, 10.27, 9.35],           "resistances": [11.44, 12.03, 12.73],          "range68_14d": [9.58, 12.06],        "fake_up_pct": 64, "fake_down_pct": 57, "note": "down-breaks followed through 71%"},
-    "AAVE":  {"supports": [119.7, 114.1, 89.0],           "resistances": [133.3, 140.5, 145.3],          "range68_14d": [112.5, 152.9],       "fake_up_pct": 57, "fake_down_pct": 36, "note": ""},
-    "XPL":   {"supports": [0.0538],                       "resistances": [0.075, 0.087],                 "range68_14d": [0.0438, 0.0694],     "fake_up_pct": 40, "fake_down_pct": 38, "note": "4.8% supply unlock 11/25 (pre-unlock drift -2 to -4%)"},
-    "UNI":   {"supports": [6.736, 6.24, 5.81],            "resistances": [7.505, 7.78, 10.95],           "range68_14d": [5.9, 8.4],           "fake_up_pct": 38, "fake_down_pct": 33, "note": "nothing between 7.78 and 10.95"},
-    "MET":   {"supports": [0.295, 0.282, 0.193],          "resistances": [0.331, 0.4105, 0.54],          "range68_14d": [0.24, 0.40],         "fake_up_pct": 43, "fake_down_pct": 42, "note": ""}
+  "down": {
+   "n": 139,
+   "fake_pct": 48,
+   "ext1_if_held_3d_pct": 46,
+   "ext1_if_fake_pct": 30
   }
+ },
+ "coins": {
+  "BTC": {
+   "supports": [
+    59100.0,
+    57915.0
+   ],
+   "resistances": [
+    62561.2,
+    63922.0,
+    65256.8
+   ],
+   "range68_14d": [
+    55051.4,
+    64158.1
+   ],
+   "fake_up_pct": 40,
+   "fake_down_pct": 36,
+   "price_at_build": 59583.0,
+   "rank_60d": 0.033,
+   "trend": "below MA50/below MA200",
+   "note": "10 up / 11 down breaks in 365d"
+  },
+  "ETH": {
+   "supports": [
+    1662.34,
+    1507.7
+   ],
+   "resistances": [
+    1717.29,
+    1770.55,
+    1842.73
+   ],
+   "range68_14d": [
+    1503.08,
+    1843.04
+   ],
+   "fake_up_pct": 75,
+   "fake_down_pct": 40,
+   "price_at_build": 1670.3,
+   "rank_60d": 0.033,
+   "trend": "below MA50/below MA200",
+   "note": "8 up / 10 down breaks in 365d"
+  },
+  "SOL": {
+   "supports": [
+    67.7674,
+    63.964,
+    60.062
+   ],
+   "resistances": [
+    70.3764,
+    74.6675,
+    78.341
+   ],
+   "range68_14d": [
+    62.2321,
+    77.984
+   ],
+   "fake_up_pct": 50,
+   "fake_down_pct": 50,
+   "price_at_build": 69.521,
+   "rank_60d": 0.033,
+   "trend": "below MA50/below MA200",
+   "note": "10 up / 10 down breaks in 365d"
+  },
+  "HYPE": {
+   "supports": [
+    59.663,
+    57.8263,
+    55.4796
+   ],
+   "resistances": [
+    60.7213,
+    63.8531,
+    66.5
+   ],
+   "range68_14d": [
+    51.4017,
+    71.1131
+   ],
+   "fake_up_pct": 50,
+   "fake_down_pct": 67,
+   "price_at_build": 60.545,
+   "rank_60d": 0.017,
+   "trend": "below MA50/below MA200",
+   "note": "14 up / 9 down breaks in 365d"
+  },
+  "ZEC": {
+   "supports": [
+    647.2,
+    590.406,
+    529.722
+   ],
+   "resistances": [
+    805.144,
+    889.6,
+    1047.0
+   ],
+   "range68_14d": [
+    597.939,
+    987.218
+   ],
+   "fake_up_pct": 45,
+   "fake_down_pct": 60,
+   "price_at_build": 769.34,
+   "rank_60d": 0.033,
+   "trend": "below MA50/below MA200",
+   "note": "11 up / 10 down breaks in 365d"
+  },
+  "PENGU": {
+   "supports": [],
+   "resistances": [
+    0.0057124,
+    0.00611201,
+    0.00663235
+   ],
+   "range68_14d": [
+    0.00353067,
+    0.00503349
+   ],
+   "fake_up_pct": 38,
+   "fake_down_pct": 36,
+   "price_at_build": 0.004227,
+   "rank_60d": 0.017,
+   "trend": "below MA50/below MA200",
+   "note": "8 up / 11 down breaks in 365d"
+  },
+  "PONS": {
+   "supports": [],
+   "resistances": [
+    0.114166,
+    0.125423,
+    0.147935
+   ],
+   "range68_14d": [
+    0.0633628,
+    0.108798
+   ],
+   "fake_up_pct": null,
+   "fake_down_pct": 57,
+   "price_at_build": 0.086785,
+   "rank_60d": 0.017,
+   "trend": "below MA50",
+   "note": "0 up / 7 down breaks in 365d"
+  },
+  "XRP": {
+   "supports": [
+    0.89215
+   ],
+   "resistances": [
+    1.00107,
+    1.05042,
+    1.08387
+   ],
+   "range68_14d": [
+    0.832023,
+    1.00814
+   ],
+   "fake_up_pct": 50,
+   "fake_down_pct": 42,
+   "price_at_build": 0.92262,
+   "rank_60d": 0.05,
+   "trend": "below MA50/below MA200",
+   "note": "6 up / 12 down breaks in 365d"
+  },
+  "DOGE": {
+   "supports": [],
+   "resistances": [
+    0.055384,
+    0.067992,
+    0.0713085
+   ],
+   "range68_14d": [
+    0.0490979,
+    0.0605646
+   ],
+   "fake_up_pct": 50,
+   "fake_down_pct": 50,
+   "price_at_build": 0.054583,
+   "rank_60d": 0.033,
+   "trend": "below MA50/below MA200",
+   "note": "6 up / 10 down breaks in 365d"
+  },
+  "BNB": {
+   "supports": [
+    538.645
+   ],
+   "resistances": [
+    555.93,
+    576.926,
+    594.532
+   ],
+   "range68_14d": [
+    504.15,
+    587.234
+   ],
+   "fake_up_pct": 67,
+   "fake_down_pct": 50,
+   "price_at_build": 543.36,
+   "rank_60d": 0.033,
+   "trend": "below MA50/below MA200",
+   "note": "12 up / 6 down breaks in 365d"
+  },
+  "SUI": {
+   "supports": [
+    0.63552
+   ],
+   "resistances": [
+    0.668305,
+    0.700971,
+    0.733017
+   ],
+   "range68_14d": [
+    0.552326,
+    0.744386
+   ],
+   "fake_up_pct": 29,
+   "fake_down_pct": 50,
+   "price_at_build": 0.64021,
+   "rank_60d": 0.017,
+   "trend": "below MA50/below MA200",
+   "note": "7 up / 12 down breaks in 365d"
+  },
+  "LINK": {
+   "supports": [
+    8.36052,
+    8.09856,
+    7.49532
+   ],
+   "resistances": [
+    8.5979,
+    9.04846,
+    10.2091
+   ],
+   "range68_14d": [
+    7.63925,
+    9.53616
+   ],
+   "fake_up_pct": 64,
+   "fake_down_pct": 56,
+   "price_at_build": 8.5336,
+   "rank_60d": 0.017,
+   "trend": "below MA50/below MA200",
+   "note": "11 up / 9 down breaks in 365d"
+  },
+  "AAVE": {
+   "supports": [
+    95.9267,
+    92.1213,
+    87.538
+   ],
+   "resistances": [
+    98.6589,
+    103.428,
+    108.888
+   ],
+   "range68_14d": [
+    82.7929,
+    111.575
+   ],
+   "fake_up_pct": 50,
+   "fake_down_pct": 38,
+   "price_at_build": 95.934,
+   "rank_60d": 0.017,
+   "trend": "below MA50/below MA200",
+   "note": "6 up / 13 down breaks in 365d"
+  },
+  "XPL": {
+   "supports": [
+    0.040085
+   ],
+   "resistances": [
+    0.0449042,
+    0.060077,
+    0.0685722
+   ],
+   "range68_14d": [
+    0.0351049,
+    0.0551483
+   ],
+   "fake_up_pct": 40,
+   "fake_down_pct": 21,
+   "price_at_build": 0.044072,
+   "rank_60d": 0.033,
+   "trend": "below MA50/below MA200",
+   "note": "5 up / 14 down breaks in 365d"
+  },
+  "UNI": {
+   "supports": [
+    4.5969,
+    4.31261,
+    3.98884
+   ],
+   "resistances": [
+    5.01913,
+    5.84876,
+    6.24509
+   ],
+   "range68_14d": [
+    3.96127,
+    5.57175
+   ],
+   "fake_up_pct": 38,
+   "fake_down_pct": 31,
+   "price_at_build": 4.6759,
+   "rank_60d": 0.033,
+   "trend": "below MA50/below MA200",
+   "note": "8 up / 13 down breaks in 365d"
+  }
+ },
+ "big_picture": {
+  "label": "BEARISH",
+  "score": -0.417,
+  "factors": {
+   "trend_200d": -0.847,
+   "ma_cross": 1.0,
+   "tsmom_90d": -0.822,
+   "breadth": -1.0
+  },
+  "drawdown_from_ath": -0.518
+ },
+ "events": [],
+ "unlocks": [
+  "2026-11-24 MON 33.2%",
+  "2026-11-25 ALT 3.2%",
+  "2026-11-25 XPL 4.8%",
+  "2026-11-26 RESOLV 3.3%",
+  "2026-11-29 ZORA 2.9%",
+  "2026-11-30 EIGEN 3.9%",
+  "2026-12-01 ZETA 2.6%",
+  "2026-12-03 BIGTIME 16.0%"
+ ]
 }

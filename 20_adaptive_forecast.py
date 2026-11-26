@@ -53,6 +53,12 @@ PLOT_STYLE = "seaborn-v0_8-darkgrid"
 # worth trying later.
 LTR_Q = 10.0
 
+# adaptive_forecast() dispatches to adaptive_forecast_v2() when True. See v2's
+# docstring for the four defects in v1 it fixes (2026-11-25 walk-forward,
+# 55 coins Apr 2025 - Nov 2026: v1's 5d forecast is 98% (filtered level - price),
+# innovation lag-1 autocorrelation 0.85, out-of-sample R^2 -67% vs a zero forecast).
+ADAPTIVE_FORECAST_V2 = False
+
 
 # ============================================================
 # State-Space Model (Ch 1-2)
@@ -386,6 +392,8 @@ def adaptive_forecast(df, horizon=5, mrac_dead_zone_frac=0.0, mrac_sigma=0.0, mr
     see this file's git history / conversation log for the walk-forward
     test before trusting a specific number.
     """
+    if ADAPTIVE_FORECAST_V2:
+        return adaptive_forecast_v2(df, horizon=horizon)
     log_prices = np.log(df["close"].values)
     returns = df["log_return"].dropna().values
     T = len(log_prices)
@@ -489,6 +497,202 @@ def adaptive_forecast(df, horizon=5, mrac_dead_zone_frac=0.0, mrac_sigma=0.0, mr
         "current_trend": float(x_hat[-1, 1]),
         "current_vol": current_vol,
         "P_final": P_final,
+    }
+
+
+# ============================================================
+# v2: MLE-fitted, vol-normalised, robust drift filter + RLS + shrinkage
+# ============================================================
+V2_PHI_GRID = np.array([0.80, 0.90, 0.95, 0.98, 0.99])
+V2_Q_GRID = np.array([1e-4, 3e-4, 1e-3, 3e-3, 1e-2, 3e-2])   # drift innovation var, z units
+V2_HUBER_C = 3.0          # clip standardized innovations at 3 sigma (fat tails)
+V2_RLS_LAMBDA = 0.99      # RLS forgetting factor (~100-bar memory)
+V2_BURN = 20
+
+
+def _causal_ewma_sigma(r, lam=0.94, init=20):
+    """sig[t] = EWMA vol using r[0..t] (the forecast of r[t+1]'s vol)."""
+    v = float(np.var(r[:init])) if len(r) >= init else float(np.var(r))
+    v = max(v, 1e-10)
+    sig = np.empty(len(r))
+    for t, x in enumerate(r):
+        v = lam * v + (1 - lam) * x * x
+        sig[t] = np.sqrt(v)
+    return sig
+
+
+def _drift_filter(z, phi, q, huber_c=V2_HUBER_C, burn=V2_BURN):
+    """Scalar Kalman on z_t = mu_t + eps_t, eps~N(0,1); mu_t = phi*mu_{t-1} + eta, eta~N(0,q).
+    phi and q may be arrays (vectorised grid). Huber-clipped update.
+    Returns filtered m, P, K, innovations, S, and Huber negative log-likelihood."""
+    phi = np.asarray(phi, float); q = np.asarray(q, float)
+    m = np.zeros(np.broadcast(phi, q).shape)
+    P = q / (1 - phi ** 2)
+    T = len(z)
+    ms = np.empty((T,) + m.shape); Ps = np.empty_like(ms); Ks = np.empty_like(ms)
+    nus = np.empty_like(ms); Ss = np.empty_like(ms)
+    nll = np.zeros(m.shape)
+    for t in range(T):
+        mp = phi * m
+        Pp = phi * phi * P + q
+        S = Pp + 1.0
+        nu = z[t] - mp
+        u = nu / np.sqrt(S)
+        au = np.abs(u)
+        if t >= burn:
+            rho = np.where(au <= huber_c, 0.5 * u * u, huber_c * au - 0.5 * huber_c ** 2)
+            nll += 0.5 * np.log(S) + rho
+        K = Pp / S
+        m = mp + K * np.clip(nu, -huber_c * np.sqrt(S), huber_c * np.sqrt(S))
+        P = (1 - K) * Pp
+        ms[t], Ps[t], Ks[t], nus[t], Ss[t] = m, P, K, nu, S
+    return ms, Ps, Ks, nus, Ss, nll
+
+
+def _rls_ar1(z, lam=V2_RLS_LAMBDA, huber_c=V2_HUBER_C):
+    """Recursive least squares for z_t = theta*z_{t-1} + e_t with forgetting.
+    This is the exponentially-weighted OLS AR(1) coefficient -- what v1's MIT-rule
+    MRAC was meant to track (with a_m=0 v1's update reduced to
+    theta += gamma*z_t*z_{t-1}, which never uses the prediction error)."""
+    T = len(z)
+    th, Pr = 0.0, 100.0
+    thetas = np.zeros(T); errs = np.zeros(T)
+    for t in range(1, T):
+        x = z[t - 1]
+        e = z[t] - th * x
+        errs[t] = e
+        e = float(np.clip(e, -huber_c, huber_c))
+        k = Pr * x / (lam + x * Pr * x)
+        th = float(np.clip(th + k * e, -0.5, 0.5))
+        Pr = (Pr - k * x * Pr) / lam
+        thetas[t] = th
+    return thetas, errs
+
+
+def adaptive_forecast_v2(df, horizon=5):
+    """
+    Fixes, vs adaptive_forecast() v1 (each measured 2026-11-25, see ADAPTIVE_FORECAST_V2):
+
+    1. Misspecified noise. v1 set measurement noise R = var(daily returns) and
+       price process noise 0.005*R, i.e. it modelled 90% of every daily move as
+       measurement error (price gain K=0.10). Log price is ~a random walk, so the
+       filtered level lagged price and the "forecast" was 98% (level - price): a
+       full-size bet on snapping back to a ~10-day smoothed level. Innovation
+       lag-1 autocorrelation was 0.85 (a correct filter gives ~0).
+       v2 observes price exactly (level == price) and filters the hidden DRIFT
+       of vol-normalised returns z_t = r_t / sigma_{t-1}:
+           z_t = mu_t + eps_t,  eps ~ N(0, 1)
+           mu_t = phi * mu_{t-1} + eta_t,  eta ~ N(0, q)
+       with (phi, q) chosen by maximum likelihood (prediction-error decomposition,
+       grid V2_PHI_GRID x V2_Q_GRID) on this ticker's own window.
+    2. Time-varying noise + fat tails. Normalising by causal EWMA sigma makes
+       R_t = sigma_t^2; innovations are Huber-clipped at V2_HUBER_C sigma in both
+       the update and the likelihood, so one wick can't swing the state.
+    3. MRAC -> RLS. v1's MIT rule with a_m=0 is theta += gamma*r_t*r_{t-1}
+       (no prediction error, unnormalised; theta stayed ~1e-5). v2 uses RLS with
+       forgetting V2_RLS_LAMBDA on z, which converges to the weighted OLS AR(1).
+    4. Magnitude. v1's 5d forecasts spanned -17%..+16% while realised 5d returns
+       were flat across its deciles. v2 regresses this window's own realised 5d
+       returns on its own causal raw forecasts (z units) and applies
+       positive-part James-Stein shrinkage: beta = b_ols * max(0, 1 - 1/t^2),
+       t from an overlap-adjusted (x horizon) standard error, clipped to [0, 1].
+       No demonstrated skill on this ticker -> beta ~ 0 -> forecast ~ 0.
+    Bands: sqrt(h) * sigma_t plus the drift state's own uncertainty (v1 used the
+    std of its autocorrelated innovations).
+
+    Returns the same keys as v1. x_hat columns: [log_price, drift (return/day,
+    unshrunk, causal), log EWMA vol, drift] -- column 1 keeps 21_optimal_control's
+    x_hat[:, 1] contract. Extra key "v2" holds the fitted parameters.
+    """
+    close = df["close"].astype(float).values
+    log_prices = np.log(close)
+    r = np.diff(log_prices)
+    T = len(log_prices)
+    n = len(r)
+    if n < V2_BURN + horizon + 10:
+        raise ValueError("adaptive_forecast_v2: too little history")
+    sig = _causal_ewma_sigma(r)                       # sig[t]: vol forecast for r[t+1]
+    sig_prev = np.r_[sig[0], sig[:-1]]
+    z = r / sig_prev
+
+    # 1) MLE over the (phi, q) grid, vectorised
+    PHI, Qg = np.meshgrid(V2_PHI_GRID, V2_Q_GRID, indexing="ij")
+    *_, nll = _drift_filter(z, PHI, Qg)
+    i, j = np.unravel_index(np.argmin(nll), nll.shape)
+    phi, q = float(PHI[i, j]), float(Qg[i, j])
+    m, P, K, nu, S, _ = _drift_filter(z, phi, q)
+
+    # 3) RLS AR(1) on z
+    thetas, rls_err = _rls_ar1(z)
+
+    # causal raw H-day forecast (return units) at every t
+    hs = np.arange(1, horizon + 1)
+    phi_sum = float(np.sum(phi ** hs))
+    th_sum = np.array([np.sum(th ** hs) for th in thetas])
+    raw = sig * (m * phi_sum + z * th_sum)
+
+    # 4) shrinkage from this window's own out-of-sample-in-time track record
+    cum = np.r_[0.0, np.cumsum(r)]
+    idx = np.arange(V2_BURN, n - horizon)
+    beta, b_ols, t_stat = 0.0, 0.0, 0.0
+    if len(idx) >= 30:
+        scale = sig[idx] * np.sqrt(horizon)
+        fz = raw[idx] / scale
+        yz = (cum[idx + 1 + horizon] - cum[idx + 1]) / scale
+        sxx = float(fz @ fz)
+        if sxx > 1e-12:
+            b_ols = float(fz @ yz) / sxx
+            resid = yz - b_ols * fz
+            se = np.sqrt(horizon * float(resid @ resid) / max(len(idx) - 1, 1) / sxx)
+            t_stat = b_ols / se if se > 0 else 0.0
+            beta = float(np.clip(b_ols * max(0.0, 1 - 1 / max(t_stat ** 2, 1e-12)), 0.0, 1.0))
+
+    # forecast path (per-day log returns), shrunk
+    s_now, m_now, z_now, th_now = sig[-1], m[-1], z[-1], thetas[-1]
+    fc_daily = beta * s_now * (m_now * phi ** hs + z_now * th_now ** hs)
+    fc_cum = np.cumsum(fc_daily)
+    last_price = float(close[-1])
+    fc_prices = last_price * np.exp(fc_cum)
+    drift_var = (beta * s_now) ** 2 * P[-1] * np.cumsum(phi ** hs) ** 2
+    fc_std = np.sqrt(hs * s_now ** 2 + drift_var)
+    upper = last_price * np.exp(fc_cum + 1.96 * fc_std)
+    lower = last_price * np.exp(fc_cum - 1.96 * fc_std)
+
+    drift_ret = np.r_[0.0, m * sig_prev]              # aligned to log_prices
+    log_vol = np.log(np.r_[sig[0], sig])
+    x_hat = np.column_stack([log_prices, drift_ret, log_vol, drift_ret])
+    innovations = np.r_[0.0, nu * sig_prev]
+    gains = np.zeros((T, 4)); gains[1:, 1] = K
+    a_cl = phi * (1 - K[-1])
+    u = nu[V2_BURN:] / np.sqrt(S[V2_BURN:])
+    innov_ac1 = float(np.corrcoef(u[:-1], u[1:])[0, 1]) if len(u) > 3 else np.nan
+    stability = {"eigenvalues": np.array([a_cl]), "spectral_radius": abs(a_cl),
+                 "stable": abs(a_cl) < 1, "lyapunov_pd": abs(a_cl) < 1,
+                 "P": np.array([[1 / (1 - a_cl ** 2)]]) if abs(a_cl) < 1 else None}
+    vol_series = np.r_[sig[0], sig]
+    return {
+        "x_hat": x_hat,
+        "innovations": innovations,
+        "kalman_gains": gains,
+        "x_hat_ltr": x_hat,
+        "innovations_ltr": innovations,
+        "ltr_gain": None,
+        "stability": stability,
+        "thetas": np.r_[0.0, thetas],
+        "mrac_errors": np.r_[0.0, rls_err],
+        "mrac_fc": np.r_[0.0, sig_prev * thetas * np.r_[0.0, z[:-1]]],
+        "fc_prices": fc_prices,
+        "fc_upper": upper,
+        "fc_lower": lower,
+        "fc_trend": np.full(horizon, beta * s_now * m_now) * phi ** hs,
+        "fc_vol": np.full(horizon, s_now),
+        "vol_series": vol_series,
+        "current_trend": float(drift_ret[-1]),
+        "current_vol": float(s_now),
+        "P_final": np.array([[P[-1]]]),
+        "v2": {"phi": phi, "q": q, "beta": beta, "b_ols": b_ols, "t_stat": float(t_stat),
+               "theta": float(th_now), "innov_ac1": innov_ac1,
+               "raw_fc": float(raw[-1]), "huber_clipped_pct": float(np.mean(np.abs(u) > V2_HUBER_C) * 100)},
     }
 
 

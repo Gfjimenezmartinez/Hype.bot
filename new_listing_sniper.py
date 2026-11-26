@@ -786,7 +786,13 @@ def try_enter(broker, symbol, last_price, args, log_df):
           f"initial stop ${initial_stop:,.6g}")
 
     status, detail, sl_oid, entry_price = "DRY_RUN", "no order sent", None, last_price
-    if args.live:
+    if getattr(args, "shadow", False):
+        # 30_live_executor.py --shadow (2026-11-21): log the would-be bet, send
+        # nothing. Open-bet management only acts on status OPEN, so this row
+        # is never treated as a real position.
+        status, detail = "SHADOW", "SHADOW mode (--shadow) -- order NOT sent"
+        print("  -> [SHADOW] scout entry NOT sent.")
+    elif args.live:
         try:
             entry_resp = broker.bracket_entry(coin, True, sz, chase_px, initial_stop)
             # Two distinct rejection shapes, both must raise or a rejected
@@ -844,7 +850,8 @@ def _entry_age_gate(symbol: str):
 # ============================================================
 def run_once(broker, args):
     print("=" * 70)
-    print(f"  SCOUT — NEW LISTING SNIPER  [{'LIVE' if args.live else 'DRY_RUN'}]  profile={args.profile}")
+    _mode = "SHADOW" if getattr(args, "shadow", False) else ("LIVE" if args.live else "DRY_RUN")
+    print(f"  SCOUT — NEW LISTING SNIPER  [{_mode}]  profile={args.profile}")
     print(f"  {datetime.now():%Y-%m-%d %H:%M}")  # naive-ok: cosmetic console header only
     print(f"  Bucket: ${BET_SIZE_USD:,.0f}/bet, ${BUCKET_CAP_USD:,.0f} total cap")
     print("=" * 70)
@@ -914,6 +921,8 @@ def main():
     # note -- market-wide fact, not per-wallet); only the bet log differs.
     p.add_argument("--profile", choices=["scout", "main", "aggressive", "conservative", "testnet"], default="scout")
     p.add_argument("--live", action="store_true", help="Actually place orders. Without this, dry-run only.")
+    p.add_argument("--shadow", action="store_true",
+                   help="Never open a NEW bet (logged as SHADOW instead); with --live, open bets are still managed.")
     p.add_argument("--loop", action="store_true", help="Run forever, sleeping --interval minutes between checks.")
     p.add_argument("--interval", type=int, default=5, metavar="MINUTES",
                    help="Minutes between checks in --loop mode (default 5 -- a fast-moving new "

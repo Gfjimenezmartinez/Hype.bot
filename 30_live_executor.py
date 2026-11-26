@@ -1457,26 +1457,36 @@ def _real_entries(args):
     return bool(args.live) and not getattr(args, "shadow", False)
 
 
-def _shadow_exit_rules(strategy, profile):
+def _shadow_exit_rules(strategy, profile, signal_type=None):
     """The live exit constants shadow_tracker.simulate() mirrors -- passed at
-    record time so a later constant change can't silently rewrite old trades."""
+    record time so a later constant change can't silently rewrite old trades.
+    Time-based exits (2026-11-25, found when a shadow ETH cascade trade was
+    held 1h10m to its safety-net TP): max_hold_hours = unconditional close
+    (news 48h, cascade_continuation 1h); stale_hold_hours = close only while
+    still losing (manage_open_positions()'s stale-thesis exit). Both are
+    measured from the decision timestamp, as live does."""
     preset = RISK_PROFILES[profile]
     ratchet = {"ratchet_trigger": preset["profit_ratchet_trigger_price_pct"],
                "ratchet_lock": preset["profit_ratchet_lock_fraction"],
                "min_step": PROFIT_RATCHET_MIN_STEP_PCT}
+    stale = {"stale_hold_hours": 24.0 * MAX_ADVERSE_HOLD_DAYS_BY_STRATEGY.get(strategy, MAX_ADVERSE_HOLD_DAYS)}
     if strategy == "momentum":
-        return {"lock_arm_r": MOMENTUM_PROFIT_LOCK_ARM_R, "lock_fraction": MOMENTUM_PROFIT_LOCK_FRACTION,
-                "runner_keep": MOMENTUM_RUNNER_KEEP, "min_step": MOMENTUM_RATCHET_MIN_STEP_PCT}
+        rules = {"lock_arm_r": MOMENTUM_PROFIT_LOCK_ARM_R, "lock_fraction": MOMENTUM_PROFIT_LOCK_FRACTION,
+                 "runner_keep": MOMENTUM_RUNNER_KEEP, "min_step": MOMENTUM_RATCHET_MIN_STEP_PCT, **stale}
+        if signal_type == "cascade_continuation":
+            rules["max_hold_hours"] = float(majors_breakout.CASCADE_HOLD_HOURS)
+        return rules
     if strategy == "news":
-        return {**ratchet, "max_hold_hours": NEWS_MAX_HOLD_HOURS}
-    return ratchet
+        return {**ratchet, **stale, "max_hold_hours": NEWS_MAX_HOLD_HOURS}
+    return {**ratchet, **stale}
 
 
 def _shadow_record(row, args):
     if row.get("status") != "SHADOW":
         return
     try:
-        shadow_tracker.record(row, _shadow_exit_rules(row.get("strategy") or "meanrevert", args.profile))
+        shadow_tracker.record(row, _shadow_exit_rules(row.get("strategy") or "meanrevert", args.profile,
+                                                      row.get("signal_type")))
     except Exception as e:
         print(f"  [shadow] record failed for {row.get('ticker')} (non-fatal): {e}")
 

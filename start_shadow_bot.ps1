@@ -38,7 +38,30 @@ function Write-WrapperLog($Message) {
 
 Set-Location $SuiteDir
 $env:PYTHONIOENCODING = "utf-8"
+
+# Single-instance guard (2026-11-25): a second wrapper (log-on task + a manual
+# start, or two sessions) would run two shadow bots writing the same logs and
+# state files. The mutex stops a second wrapper; the process check below also
+# covers a shadow bot started some other way (e.g. by hand, or by a wrapper
+# launched before this guard existed).
+$script:Mutex = New-Object System.Threading.Mutex($false, "Local\QuantShadowBotWrapper")
+if (-not $script:Mutex.WaitOne(0)) {
+    Write-WrapperLog "Another start_shadow_bot.ps1 is already running -- this copy exits."
+    exit 0
+}
+
+function Get-OtherShadowBot {
+    Get-CimInstance Win32_Process -Filter "Name like 'python%'" |
+        Where-Object { $_.CommandLine -like '*30_live_executor.py*' -and $_.CommandLine -like '*--shadow*' }
+}
+
 while ($true) {
+    $other = Get-OtherShadowBot
+    if ($other) {
+        Write-WrapperLog "A shadow bot is already running (PID $($other.ProcessId -join ', ')) -- not starting another; checking again in 60s."
+        Start-Sleep -Seconds 60
+        continue
+    }
     Write-WrapperLog "Starting: python $($BotArgs -join ' ')"
     # cmd does the redirection: PowerShell 5.1 would wrap every stderr line
     # of a native exe in an ErrorRecord.

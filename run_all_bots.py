@@ -137,6 +137,10 @@ def main():
                    help=f"Which profiles to launch (default: all of {ALL_PROFILES}).")
     p.add_argument("--live", action="store_true",
                    help="PLACES REAL ORDERS on EVERY launched profile's own wallet. Without this, all run dry-run.")
+    p.add_argument("--shadow", action="store_true",
+                   help="Passed to every launched profile: NO new entries are sent, would-be trades go to "
+                        "the shadow book (see 30_live_executor.py --shadow). With --live, positions that "
+                        "are already open keep being managed.")
     p.add_argument("--loop", action="store_true", help="Run forever on every launched profile.")
     p.add_argument("--interval", type=int, default=None, metavar="MINUTES",
                    help="Minutes between checks in --loop mode, applied to EVERY launched profile "
@@ -176,6 +180,8 @@ def main():
         cmd = [sys.executable, os.path.join(SUITE_DIR, SCRIPTS[profile]), "--profile", wallet_profile]
         if args.live:
             cmd.append("--live")
+        if args.shadow:
+            cmd.append("--shadow")
         if args.loop:
             cmd.append("--loop")
             if args.interval is not None:
