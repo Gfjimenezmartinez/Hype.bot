@@ -1,0 +1,33 @@
+side,filter,n,fake_pct,ret7_med,coin
+support,all,43,37.2093023255814,-1.0690742250378693,BTC
+support,volume >= 1.5x 20d avg,29,24.137931034482758,-1.076512455516021,BTC
+support,volume < 1.5x,14,64.28571428571429,0.9213041084445539,BTC
+support,close in outer 25% of bar,32,37.5,-0.6830673015076505,BTC
+support,close not in outer 25%,11,36.36363636363637,-3.2609779609746425,BTC
+support,closed >= 2% through level,24,20.833333333333336,-1.6080913734092928,BTC
+support,closed < 2% through,19,57.89473684210527,1.2518717160856285,BTC
+support,high vol + outer close,21,28.57142857142857,-1.0690742250378693,BTC
+resistance,all,24,37.5,-0.745004564589169,BTC
+resistance,volume >= 1.5x 20d avg,16,25.0,0.34397413089846673,BTC
+resistance,volume < 1.5x,8,62.5,-3.430792870142019,BTC
+resistance,close in outer 25% of bar,18,33.33333333333333,-1.903813469468424,BTC
+resistance,close not in outer 25%,6,50.0,1.0054412885537878,BTC
+resistance,closed >= 2% through level,12,25.0,-2.9857114035417243,BTC
+resistance,closed < 2% through,12,50.0,1.0054412885537878,BTC
+resistance,high vol + outer close,12,25.0,-1.903813469468424,BTC
+support,all,40,20.0,-3.2979336548508043,ETH
+support,volume >= 1.5x 20d avg,20,15.0,-2.4095072264408657,ETH
+support,volume < 1.5x,20,25.0,-3.996821719505317,ETH
+support,close in outer 25% of bar,27,18.51851851851852,-4.868409233809401,ETH
+support,close not in outer 25%,13,23.076923076923077,0.40202869866403645,ETH
+support,closed >= 2% through level,28,17.857142857142858,-3.2979336548508043,ETH
+support,closed < 2% through,12,25.0,-3.9114528377371336,ETH
+support,high vol + outer close,15,13.333333333333334,-3.4706331045003758,ETH
+resistance,all,20,40.0,-0.8289290068895616,ETH
+resistance,volume >= 1.5x 20d avg,11,18.181818181818183,2.061110106671471,ETH
+resistance,volume < 1.5x,9,66.66666666666666,-2.671320700954549,ETH
+resistance,close in outer 25% of bar,14,28.57142857142857,0.7295478238775244,ETH
+resistance,close not in outer 25%,6,66.66666666666666,-2.415787213022902,ETH
+resistance,closed >= 2% through level,10,10.0,2.057948690055267,ETH
+resistance,closed < 2% through,10,70.0,-3.1572584213649835,ETH
+resistance,high vol + outer close,8,0.0,2.2531734944972293,ETH

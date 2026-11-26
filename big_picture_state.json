@@ -1,0 +1,20 @@
+{
+  "as_of": "2026-11-21",
+  "label": "BEARISH",
+  "score": -0.417,
+  "factors": {
+    "trend_200d": -0.847,
+    "ma_cross": 1.0,
+    "tsmom_90d": -0.822,
+    "breadth": -1.0
+  },
+  "label_days": 4,
+  "context": {
+    "btc_close": 60078.34,
+    "btc_ma200": 72427.4,
+    "drawdown_from_ath": -0.518,
+    "days_since_halving": 945,
+    "btc_funding_7d_annualized": 0.09919397471428573
+  },
+  "written_at": "2026-11-22T02:43:48.085194+00:00"
+}

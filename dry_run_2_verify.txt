@@ -1,0 +1,357 @@
+C:\Users\lfjim\OneDrive\Desktop\Crypto.Quant.AI - Copy\20_adaptive_forecast.py:209: DeprecationWarning: Conversion of an array with ndim > 0 to a scalar is deprecated, and will error in future. Ensure you extract a single element from your array before performing this operation. (Deprecated NumPy 1.25.)
+  innovations[k + 1] = float(innov)
+C:\Users\lfjim\OneDrive\Desktop\Crypto.Quant.AI - Copy\20_adaptive_forecast.py:209: DeprecationWarning: Conversion of an array with ndim > 0 to a scalar is deprecated, and will error in future. Ensure you extract a single element from your array before performing this operation. (Deprecated NumPy 1.25.)
+  innovations[k + 1] = float(innov)
+C:\Users\lfjim\OneDrive\Desktop\Crypto.Quant.AI - Copy\20_adaptive_forecast.py:209: DeprecationWarning: Conversion of an array with ndim > 0 to a scalar is deprecated, and will error in future. Ensure you extract a single element from your array before performing this operation. (Deprecated NumPy 1.25.)
+  innovations[k + 1] = float(innov)
+C:\Users\lfjim\OneDrive\Desktop\Crypto.Quant.AI - Copy\20_adaptive_forecast.py:209: DeprecationWarning: Conversion of an array with ndim > 0 to a scalar is deprecated, and will error in future. Ensure you extract a single element from your array before performing this operation. (Deprecated NumPy 1.25.)
+  innovations[k + 1] = float(innov)
+C:\Users\lfjim\OneDrive\Desktop\Crypto.Quant.AI - Copy\20_adaptive_forecast.py:209: DeprecationWarning: Conversion of an array with ndim > 0 to a scalar is deprecated, and will error in future. Ensure you extract a single element from your array before performing this operation. (Deprecated NumPy 1.25.)
+  innovations[k + 1] = float(innov)
+C:\Users\lfjim\OneDrive\Desktop\Crypto.Quant.AI - Copy\20_adaptive_forecast.py:209: DeprecationWarning: Conversion of an array with ndim > 0 to a scalar is deprecated, and will error in future. Ensure you extract a single element from your array before performing this operation. (Deprecated NumPy 1.25.)
+  innovations[k + 1] = float(innov)
+C:\Users\lfjim\OneDrive\Desktop\Crypto.Quant.AI - Copy\20_adaptive_forecast.py:209: DeprecationWarning: Conversion of an array with ndim > 0 to a scalar is deprecated, and will error in future. Ensure you extract a single element from your array before performing this operation. (Deprecated NumPy 1.25.)
+  innovations[k + 1] = float(innov)
+CVXPY 1.7.5 available.
+======================================================================
+  SCRIPT 30 — LIVE ORDER EXECUTION  [DRY_RUN]
+  2026-09-17 07:11
+  DRY RUN — no orders will be sent. Pass --live to actually trade.
+======================================================================
+
+  Account equity: $85.94
+  Open positions on Hyperliquid: ['XPL', 'PONS', 'USELESS']
+  Resting entry brackets: ['USELESS', 'XPL', 'PONS', 'MORPHO']
+
+  Reconciling pending entry brackets (filled -> attach TP, expired -> stop tracking)...
+
+  Reconciling tranche-2 (add) outcomes...
+
+  Reconciling prior live orders against actual fills...
+  Live track record (combined): 33.3% win rate  (2/6 closed trades)  total pnl=$-0.79
+    automated (this bot): 33.3% win rate  (2/6 closed trades)  total pnl=$-0.79
+=================================================================
+FETCHING MARKET DATA  (Hyperliquid / ccxt)
+=================================================================
+  ✓ BTC        BTC/USDC:USDC      364d  close= $76,463.00
+  ✓ ETH        ETH/USDC:USDC      364d  close=  $2,435.40
+  ✓ SOL        SOL/USDC:USDC      364d  close=     $99.48
+  ✓ AVAX       AVAX/USDC:USDC     364d  close=      $7.54
+  ✓ BNB        BNB/USDC:USDC      364d  close=    $724.36
+  ✓ LTC        LTC/USDC:USDC      364d  close=     $52.03
+  ✓ ARB        ARB/USDC:USDC      364d  close=    $0.1665
+  ✓ DOGE       DOGE/USDC:USDC     364d  close=   $0.08093
+  ✓ INJ        INJ/USDC:USDC      364d  close=      $5.54
+  ✓ SUI        SUI/USDC:USDC      364d  close=    $0.7191
+  ✓ KPEPE      KPEPE/USDC:USDC    364d  close=  $0.003464
+  ✓ CRV        CRV/USDC:USDC      364d  close=    $0.3154
+  ✓ LINK       LINK/USDC:USDC     364d  close=     $11.11
+  ✓ XRP        XRP/USDC:USDC      364d  close=      $1.30
+  ✓ BCH        BCH/USDC:USDC      364d  close=    $220.36
+  ✓ APT        APT/USDC:USDC      364d  close=    $0.5619
+  ✓ AAVE       AAVE/USDC:USDC     364d  close=    $121.70
+  ✓ WLD        WLD/USDC:USDC      364d  close=    $0.3713
+  ✓ TRX        TRX/USDC:USDC      364d  close=    $0.3353
+  ✓ UNI        UNI/USDC:USDC      364d  close=      $6.79
+  ✓ ZRO        ZRO/USDC:USDC      364d  close=      $1.02
+  ✓ DOT        DOT/USDC:USDC      364d  close=      $1.01
+  ✓ ADA        ADA/USDC:USDC      364d  close=    $0.1961
+  ✓ PENDLE     PENDLE/USDC:USDC   364d  close=      $2.26
+  ✓ FET        FET/USDC:USDC      364d  close=    $0.1618
+  ✓ NEAR       NEAR/USDC:USDC     364d  close=      $2.68
+  ✓ ZEN        ZEN/USDC:USDC      364d  close=      $7.11
+  ✓ FIL        FIL/USDC:USDC      364d  close=    $0.7973
+  ✓ JUP        JUP/USDC:USDC      364d  close=    $0.2162
+  ✓ JTO        JTO/USDC:USDC      364d  close=    $0.4238
+  ✓ CAKE       CAKE/USDC:USDC     364d  close=      $2.37
+  ✓ ONDO       ONDO/USDC:USDC     364d  close=    $0.3487
+  ✓ TAO        TAO/USDC:USDC      364d  close=    $224.01
+  ✓ ETHFI      ETHFI/USDC:USDC    364d  close=    $0.5936
+  ✓ ENA        ENA/USDC:USDC      364d  close=    $0.1506
+  ✓ SAGA       SAGA/USDC:USDC     364d  close=   $0.02098
+  ✓ HBAR       HBAR/USDC:USDC     364d  close=   $0.07406
+  ✓ REZ        REZ/USDC:USDC      364d  close=  $0.003791
+  ✓ RENDER     RENDER/USDC:USDC   364d  close=      $1.39
+  ✓ XLM        XLM/USDC:USDC      364d  close=    $0.1826
+  ✓ HYPE       HYPE/USDC:USDC     364d  close=     $79.20
+  ✓ VIRTUAL    VIRTUAL/USDC:USDC  364d  close=    $0.6083
+  ✓ PENGU      PENGU/USDC:USDC    364d  close=  $0.007237
+  ✓ FARTCOIN   FARTCOIN/USDC:USDC 364d  close=    $0.1417
+  ✓ SPX        SPX/USDC:USDC      364d  close=    $0.4691
+  ✓ MORPHO     MORPHO/USDC:USDC   364d  close=      $2.12
+  ✓ TRUMP      TRUMP/USDC:USDC    364d  close=      $1.93
+  ✓ VVV        VVV/USDC:USDC      364d  close=     $25.07
+  ✓ PAXG       PAXG/USDC:USDC     364d  close=  $4,315.00
+  ✓ PUMP       PUMP/USDC:USDC     364d  close=  $0.003816
+  ✓ XPL        XPL/USDC:USDC      364d  close=   $0.08213
+  ✓ ASTER      ASTER/USDC:USDC    363d  close=    $0.7236
+  ✓ ZEC        ZEC/USDC:USDC      364d  close=  $1,369.90
+  ✓ MON        MON/USDC:USDC      344d  close=   $0.02261
+  ✓ CC         CC/USDC:USDC       321d  close=   $0.09954
+  ✓ AERO       AERO/USDC:USDC     364d  close=    $0.5515
+  ✓ LIT        LIT/USDC:USDC      269d  close=      $4.83
+  ✓ XMR        XMR/USDC:USDC      364d  close=    $501.21
+  ✓ DASH       DASH/USDC:USDC     364d  close=     $58.43
+  ✓ SKR        SKR/USDC:USDC      238d  close=   $0.01915
+  ✓ CHIP       CHIP/USDC:USDC     148d  close=   $0.03657
+  ✓ GRAM       GRAM/USDC:USDC      77d  close=      $1.33
+  ✓ CASHCAT    CASHCAT/USDC:USDC   68d  close=    $0.1907
+  ✗ PONS/USDC:USDC: insufficient data
+  ✗ PONS       PONS/USDC:USDC     only 0 rows — skipped
+  ✗ USELESS/USDC:USDC: insufficient data
+  ✗ USELESS    USELESS/USDC:USDC  only 0 rows — skipped
+
+  Loaded 63 / 65 assets.
+
+
+  Scanning momentum screener (swing 4h + day 15m, dual-timeframe confirm)...
+=================================================================
+MOMENTUM BREAKOUT / EXHAUSTION SCREENER — SWING TRADE
+Interval: 4h   Liquidity floor: $2,000,000 24h volume
+=================================================================
+
+  Scan universe: 51 liquid perpetuals (of the full Hyperliquid crypto book)
+  Fetching intraday (4h, limit=200) for 51 symbols across 20 workers ...
+  Loaded 51 / 51 intraday in 9.7s.
+
+
+  Scored 50 symbols in 23.8s total (fetch + compute).
+
+===============================================================================================================================
+TOP EXPLOSIVE — Early Breakout Candidates (SWING TRADE)
+===============================================================================================================================
+Name      Score         Price    24h%   VolZ   Accel%   RSI  Funding%         Entry            SL            TP   R:R
+XPL        79.0        0.0863    +7.9   0.24    +4.12  66.3   +0.0013        0.0863        0.0837        0.0909  1.79
+PUMP       77.7        0.0041   +12.5   0.45    +2.37  74.3   +0.0013        0.0041        0.0039        0.0043  1.78
+UNI        72.0        7.2866   +18.6   1.64    +3.49  67.0   -0.0000        7.2866        6.9817        7.8110  1.72
+ONDO       70.0        0.3734   +13.6   3.42    +4.29  67.9   +0.0013        0.3734        0.3618        0.3931  1.70
+AERO       68.3        0.5989   +14.8   1.24    +5.89  73.4   +0.0013        0.5989        0.5789        0.6325  1.68
+BCH        61.2      232.6100    +7.0   0.42    +3.91  70.9   +0.0013      232.6100      228.3583      239.4615  1.61
+HYPE       60.2       82.3180    +5.1   2.15    +2.13  68.5   +0.0013       82.3180       80.7521       84.8274  1.60
+ETHFI      58.9        0.6281    +7.8  -0.01    +4.17  57.6   +0.0013        0.6281        0.6115        0.6543  1.59
+TAO        53.2      228.1200    +6.0   0.96    +1.27  51.7   +0.0013      228.1200      223.5299      235.1543  1.53
+SOL        52.5      101.2400    +4.6   0.57    +0.86  53.7   +0.0012      101.2400       99.8007      103.4349  1.53
+WLD        51.9        0.3825    +5.2   0.34    +1.98  58.1   +0.0013        0.3825        0.3739        0.3955  1.52
+PONS       51.8        0.6381   +14.1   0.95    +2.20  59.4   +0.0053        0.6381        0.5950        0.7036  1.52
+PENDLE     50.3        2.3598    +8.4  -0.19    +3.14  51.8   +0.0013        2.3598        2.2768        2.4846  1.50
+AAVE       50.0      126.7300    +8.3  -0.27    +3.80  50.7   +0.0013      126.7300      123.3460      131.8076  1.50
+KPEPE      49.0        0.0036    +8.9   0.34    +3.01  69.6   +0.0033        0.0036        0.0035        0.0037  1.49
+
+===============================================================================================================================
+TOP EXHAUSTION — Short-the-Top Candidates (SWING TRADE)
+===============================================================================================================================
+Name      Score         Price    24h%   VolZ   Accel%   RSI  Funding%         Entry            SL            TP   R:R
+SKR        79.3        0.0193    +9.8  -0.75    +1.46  71.5   +0.0075        0.0193        0.0200        0.0181  1.79
+ASTER      75.9        0.7407    +9.0  -0.56    +0.57  77.0   +0.0013        0.7407        0.7540        0.7174  1.76
+NEAR       75.4        2.8825   +17.4  -0.01    +1.39  88.4   +0.0028        2.8825        3.0015        2.6738  1.75
+ENA        73.4        0.1541    +6.8  -0.06    +0.04  73.0   +0.0013        0.1541        0.1577        0.1477  1.73
+DASH       72.8       58.5470    +8.3  -0.64    -5.92  68.8   +0.0013       58.5470       60.6650       54.8881  1.73
+ARB        72.7        0.1639    +1.0  -0.74    -3.56  77.2   +0.0013        0.1639        0.1719        0.1501  1.73
+VVV        72.0       25.2300   +13.0  -0.16    -1.21  71.6   +0.0013       25.2300       26.3025       23.3858  1.72
+KPEPE      68.8        0.0036    +8.9   0.34    +3.01  69.6   +0.0033        0.0036        0.0037        0.0035  1.69
+ZRO        68.3        1.0356    +7.4   0.80    -0.54  70.5   +0.0019        1.0356        1.0657        0.9849  1.68
+ZEC        68.3    1,410.0000   +13.1  -0.04    -4.14  86.8   +0.0005    1,410.0000    1,459.2772    1,327.0664  1.68
+CASHCAT    68.0        0.1931   +23.8   1.38    -4.02  71.2   +0.0026        0.1931        0.2074        0.1691  1.68
+BNB        64.2      728.2900    +2.7  -0.31    +0.05  64.6   +0.0013      728.2900      734.6234      717.8874  1.64
+LIT        63.8        4.9055   +16.7  -0.47    -3.15  67.1   +0.0004        4.9055        5.1245        4.5468  1.64
+PUMP       63.6        0.0041   +12.5   0.45    +2.37  74.3   +0.0013        0.0041        0.0042        0.0038  1.64
+SUI        63.4        0.7330    +6.8  -0.73    +0.63  64.4   +0.0013        0.7330        0.7473        0.7097  1.63
+
+SWING TRADE screener complete in 23.9s.
+=================================================================
+MOMENTUM BREAKOUT / EXHAUSTION SCREENER — DAY TRADE
+Interval: 15m   Liquidity floor: $2,000,000 24h volume
+=================================================================
+
+  Scan universe: 51 liquid perpetuals (of the full Hyperliquid crypto book)
+  Fetching intraday (15m, limit=200) for 51 symbols across 20 workers ...
+  Loaded 51 / 51 intraday in 4.4s.
+
+
+  Scored 51 symbols in 5.3s total (fetch + compute).
+
+===============================================================================================================================
+TOP EXPLOSIVE — Early Breakout Candidates (DAY TRADE)
+===============================================================================================================================
+Name      Score         Price    24h%   VolZ   Accel%   RSI  Funding%         Entry            SL            TP   R:R
+ENA        86.6        0.1544    +6.8   0.61    +1.93  62.1   +0.0013        0.1544        0.1528        0.1572  1.87
+SAGA       70.5        0.0211    +2.0   0.50    +1.69  62.7   -0.0072        0.0211        0.0208        0.0218  1.70
+CHIP       67.8        0.0391    +8.1  -0.47    +3.05  60.6   +0.0013        0.0391        0.0386        0.0400  1.68
+BCH        67.3      232.4800    +7.0  -0.47    +2.90  72.1   +0.0013      232.4800      229.9972      236.6338  1.67
+INJ        64.0        5.7388    +6.2  -0.40    +1.82  77.9   +0.0013        5.7388        5.6897        5.8193  1.64
+AAVE       62.1      126.7900    +8.3  -0.41    +1.74  77.2   +0.0013      126.7900      125.8371      128.3347  1.62
+SPX        61.7        0.4762    +2.6  -1.03    +2.03  63.8   +0.0013        0.4762        0.4721        0.4830  1.62
+LINK       61.7       11.4020    +6.7   0.31    +1.59  70.4   +0.0013       11.4020       11.3195       11.5355  1.62
+MORPHO     57.2        2.1910    +4.8  -0.64    +2.31  61.7   +0.0013        2.1910        2.1730        2.2193  1.57
+UNI        56.1        7.2856   +18.6  -0.81    +2.16  72.4   -0.0000        7.2856        7.1633        7.4765  1.56
+JUP        55.8        0.2284    +8.3  -0.52    +1.51  61.1   +0.0013        0.2284        0.2265        0.2313  1.56
+ZEC        55.8    1,409.4000   +13.1  -0.88    +2.95  74.1   +0.0005    1,409.4000    1,389.4319    1,440.5072  1.56
+DASH       55.2       58.4840    +8.3  -0.65    +2.18  62.1   +0.0013       58.4840       57.7678       59.5958  1.55
+KPEPE      52.0        0.0036    +8.9  -0.54    +1.94  83.1   +0.0033        0.0036        0.0036        0.0037  1.52
+TRUMP      50.3        1.9573    +6.7  -0.54    +0.82  59.4   -0.0051        1.9573        1.9471        1.9726  1.50
+
+===============================================================================================================================
+TOP EXHAUSTION — Short-the-Top Candidates (DAY TRADE)
+===============================================================================================================================
+Name      Score         Price    24h%   VolZ   Accel%   RSI  Funding%         Entry            SL            TP   R:R
+WLD        73.9        0.3822    +5.2  -0.64    +0.52  75.8   +0.0013        0.3822        0.3846        0.3779  1.74
+XMR        71.3      506.8700    +2.0  -1.33    +0.70  77.0   +0.0013      506.8700      508.9434      503.3178  1.71
+KPEPE      70.6        0.0036    +8.9  -0.54    +1.94  83.1   +0.0033        0.0036        0.0037        0.0036  1.71
+PUMP       70.2        0.0041   +12.5  -1.07    +0.94  76.5   +0.0013        0.0041        0.0041        0.0040  1.70
+NEAR       67.8        2.8840   +17.4  -1.76    +0.45  71.2   +0.0028        2.8840        2.9103        2.8399  1.68
+SUI        67.2        0.7330    +6.8  -1.10    +0.87  67.2   +0.0013        0.7330        0.7376        0.7254  1.67
+AERO       65.7        0.5989   +14.8  -0.69    +0.88  86.1   +0.0013        0.5989        0.6068        0.5858  1.66
+ONDO       65.5        0.3731   +13.6  -0.53    -0.70  78.5   +0.0013        0.3731        0.3784        0.3644  1.66
+HYPE       64.7       82.3870    +5.1  -0.52    -0.54  72.3   +0.0013       82.3870       83.1633       81.1088  1.65
+DOGE       64.2        0.0820    +3.8  -0.79    +1.06  68.3   +0.0013        0.0820        0.0824        0.0813  1.64
+AAVE       60.8      126.7900    +8.3  -0.41    +1.74  77.2   +0.0013      126.7900      127.7429      125.2575  1.61
+INJ        60.7        5.7388    +6.2  -0.40    +1.82  77.9   +0.0013        5.7388        5.7879        5.6599  1.61
+ZEC        58.9    1,409.4000   +13.1  -0.88    +2.95  74.1   +0.0005    1,409.4000    1,429.3681    1,377.6664  1.59
+SPX        58.7        0.4762    +2.6  -1.03    +2.03  63.8   +0.0013        0.4762        0.4804        0.4697  1.59
+ETHFI      57.7        0.6280    +7.8  -1.15    +1.48  71.6   +0.0013        0.6280        0.6352        0.6167  1.58
+
+DAY TRADE screener complete in 5.3s.
+  BTC: macro-event caution (BTC): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (BTC): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Live updates: Bitcoin continues near $76,000 as stocks surge following Fed rate hike | Crypto rallies through the Fed's first rate increase since 2023 -- score floor +8, conviction x0.75
+  ADA: macro-event caution (ADA): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (ADA): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  PENDLE: macro-event caution (PENDLE): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (PENDLE): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  BCH: macro-event caution (BCH): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (BCH): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  ARB: macro-event caution (ARB): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (ARB): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  KPEPE: macro-event caution (KPEPE): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (KPEPE): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  KPEPE: EXHAUSTION score clears the normal floor (65) but not the macro-event-dampened floor (73) -- skipping SHORT entry.
+  SOL: macro-event caution (SOL): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (SOL): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  NEAR: macro-event caution (NEAR): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (NEAR): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  NEAR: EXHAUSTION score clears the normal floor (65) but not the macro-event-dampened floor (73) -- skipping SHORT entry.
+  WLD: macro-event caution (WLD): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (WLD): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  WLD: price is in a compressed zone (100% of peak density) during an active macro event (macro-event caution (WLD): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (WLD): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75) -- fading support/resistance here is disabled this cycle (2026-08-19 pattern).
+  TAO: macro-event caution (TAO): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (TAO): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  ENA: macro-event caution (ENA): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (ENA): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  ENA: confirmed squeeze breakout (day=True, swing=False) -- entering LONG regardless of whether both timeframes independently clear the explosion-score floor.
+  ETHFI: macro-event caution (ETHFI): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (ETHFI): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  JUP: macro-event caution (JUP): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (JUP): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  SAGA: macro-event caution (SAGA): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (SAGA): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  BNB: macro-event caution (BNB): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (BNB): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  ONDO: macro-event caution (ONDO): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (ONDO): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  ZRO: macro-event caution (ZRO): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (ZRO): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  LTC: macro-event caution (LTC): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (LTC): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  INJ: macro-event caution (INJ): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (INJ): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  AVAX: macro-event caution (AVAX): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (AVAX): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  XLM: macro-event caution (XLM): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (XLM): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  XLM: price is in a compressed zone (91% of peak density) during an active macro event (macro-event caution (XLM): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (XLM): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75) -- fading support/resistance here is disabled this cycle (2026-08-19 pattern).
+  HYPE: macro-event caution (HYPE): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (HYPE): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  MORPHO: macro-event caution (MORPHO): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (MORPHO): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  VVV: macro-event caution (VVV): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (VVV): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  TRUMP: macro-event caution (TRUMP): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (TRUMP): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  PAXG: macro-event caution (PAXG): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (PAXG): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  SPX: macro-event caution (SPX): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (SPX): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  XPL: macro-event caution (XPL): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (XPL): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  XPL: price is in a compressed zone (73% of peak density) during an active macro event (macro-event caution (XPL): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (XPL): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75) -- fading support/resistance here is disabled this cycle (2026-08-19 pattern).
+  XPL: confirmed squeeze breakout but price (0.08635) is within 2.5% of daily resistance (0.08786, 90d lookback, 1x tested) and hasn't cleared it -- would be longing the top. Skipping LONG entry.
+  FARTCOIN: macro-event caution (FARTCOIN): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (FARTCOIN): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  FARTCOIN: price is in a compressed zone (73% of peak density) during an active macro event (macro-event caution (FARTCOIN): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (FARTCOIN): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75) -- fading support/resistance here is disabled this cycle (2026-08-19 pattern).
+  PUMP: macro-event caution (PUMP): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (PUMP): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  PUMP: confirmed squeeze breakout but day exhaustion_score (70) is already at/above 50 -- already overextended, looks like chasing the top (ACE/AVAX 2026-08-14 pattern). Skipping LONG entry.
+  ZEC: macro-event caution (ZEC): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (ZEC): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  ASTER: macro-event caution (ASTER): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (ASTER): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  AERO: macro-event caution (AERO): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (AERO): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  LIT: macro-event caution (LIT): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (LIT): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  XMR: macro-event caution (XMR): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (XMR): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  MON: macro-event caution (MON): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (MON): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  SKR: macro-event caution (SKR): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (SKR): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  DASH: macro-event caution (DASH): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (DASH): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  SUI: macro-event caution (SUI): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (SUI): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  CASHCAT: macro-event caution (CASHCAT): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (CASHCAT): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  ETH: macro-event caution (ETH): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (ETH): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  CRV: macro-event caution (CRV): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (CRV): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  PONS: macro-event caution (PONS): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (PONS): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  ✗ PONS/USDC:USDC: insufficient data
+  ✗ PONS/USDC:USDC: insufficient data
+  UNI: macro-event caution (UNI): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (UNI): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  CHIP: macro-event caution (CHIP): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (CHIP): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  DOGE: macro-event caution (DOGE): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (DOGE): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  XRP: macro-event caution (XRP): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (XRP): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  DOT: macro-event caution (DOT): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (DOT): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  LINK: macro-event caution (LINK): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (LINK): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  AAVE: macro-event caution (AAVE): calendar: Bank of Japan (BOJ) policy meeting (day 1, no decision yet); Bank of England (BoE) MPC decision | live news (AAVE): SEC rolls out long-awaited 'innovation exemption' for tokenized securities venues | Crypto rallies through the Fed's first rate increase since 2023 | OG.com cleared by SEC to offer single-stock futures, says Crypto.com CEO -- score floor +8, conviction x0.75
+  ENA LONG: signal seen 1/3 consecutive scans -- waiting for persistence before entering.
+
+  Checking for untracked open positions (adopting/protecting anything opened or resized outside this bot)...
+
+  Managing open positions (profit ratchet + closing any the signal no longer supports)...
+  !! XPL (XPL): margin $7.53 is below the $15 floor (likely a manual leverage change since entry) -- alert only, no automatic action taken.
+  Account peak equity: $91.60  (current drawdown: 6.2%)
+  Portfolio margin utilization: $44.70 / $85.94 (52.0%)
+  Pre-allocator conviction floor (0.35): dropping 7 weak candidate(s) before they dilute the allocator: BNB(0.12), ETHFI(0.19), ENA(0.16), VVV(0.31), CC(0.11), DASH(0.16), CASHCAT(0.24)
+
+  ────────────────────────────────────────────────────────
+  CONCENTRATION RISK CHECK (Copula Tail Dependence)
+  ────────────────────────────────────────────────────────
+  Risk multiplier: 1.38x (informational -- portfolio_allocator applies per-PAIR tail-dependence constraints directly, not this scalar)
+  Correlated pairs (tail dep > 15%, each constrained individually):
+    DOGE/XPL: 0.341
+    XPL/FARTCOIN: 0.336
+    DOGE/FARTCOIN: 0.259
+    ZEC/KPEPE: 0.252
+    DOGE/TRX: 0.251
+    ZEC/TRX: 0.250
+    KPEPE/TRX: 0.250
+    TRX/TRUMP: 0.250
+    DOGE/KPEPE: 0.196
+    KPEPE/FARTCOIN: 0.182
+    KPEPE/XPL: 0.173
+    ZEC/DOGE: 0.170
+    DOGE/TRUMP: 0.170
+    FARTCOIN/JTO: 0.170
+    DOGE/JTO: 0.169
+    KPEPE/JTO: 0.169
+    KPEPE/TRUMP: 0.169
+    ZEC/FARTCOIN: 0.168
+    REZ/MORPHO: 0.167
+    REZ/DOGE: 0.167
+    REZ/XPL: 0.167
+    REZ/TRX: 0.167
+    MORPHO/DOGE: 0.167
+    ZEC/XPL: 0.167
+    ZEC/JTO: 0.167
+    XPL/TRX: 0.167
+    XPL/JTO: 0.167
+    XPL/TRUMP: 0.167
+    TRX/FARTCOIN: 0.167
+    TRX/JTO: 0.167
+    FARTCOIN/TRUMP: 0.167
+
+  portfolio_allocator: 8 candidate(s), raw notional $219.00 (255% of equity, pre-allocation) -> $85.94 after joint allocation (solver=cvxpy).
+    MORPHO: conviction=0.75  scale=0.00  notional=$0.00
+    ZEC: conviction=0.75  scale=0.00  notional=$0.00
+    DOGE: conviction=0.46  scale=1.00  notional=$26.46
+    XPL: conviction=0.46  scale=0.00  notional=$0.00
+    TRX: conviction=0.45  scale=0.70  notional=$59.48
+    FARTCOIN: conviction=0.45  scale=0.00  notional=$0.00
+    JTO: conviction=0.44  scale=0.00  notional=$0.00
+    TRUMP: conviction=0.41  scale=0.00  notional=$0.00
+  !! TRX: HARD per-position cap fired -- 69.2% of equity clamped to 65% (insurance against an optimizer failure/miscalibration -- not expected in normal operation, worth investigating why the allocator allowed this).
+
+  10 actionable meanrevert plan(s):
+  REZ (REZ): stop nudged $0.003503 -> $0.003492 (too close to a round-number level -- avoiding a common stop-hunt target).
+  REZ (REZ): computed size rounds to 0 — skipping.
+  MORPHO (MORPHO): already has a resting entry bracket — skipping (no duplicate order).
+  ZEC (ZEC): computed size rounds to 0 — skipping.
+  DOGE (DOGE): stop nudged $0.08489 -> $0.085145 (too close to a round-number level -- avoiding a common stop-hunt target).
+  DOGE (DOGE): loss-streak guard active -- 2 losses on DOGE (meanrevert) in the last 24h -- cooling off until 2026-09-17 17:22 -- skipping.
+  KPEPE (kPEPE): stop nudged $0.003711 -> $0.003722 (too close to a round-number level -- avoiding a common stop-hunt target).
+  KPEPE (kPEPE): computed size rounds to 0 — skipping.
+  XPL (XPL): stop nudged $0.08892 -> $0.089187 (too close to a round-number level -- avoiding a common stop-hunt target).
+  XPL (XPL): position already open on Hyperliquid — skipping (no duplicate entry).
+  TRX (TRX): stop nudged $0.3299 -> $0.32891 (too close to a round-number level -- avoiding a common stop-hunt target).
+  TRX (TRX): cooldown active -- exited TRX (meanrevert) at 13:25 -- cooling off until 14:25 -- skipping.
+  FARTCOIN (FARTCOIN): computed size rounds to 0 — skipping.
+  JTO (JTO): computed size rounds to 0 — skipping.
+  TRUMP (TRUMP): stop nudged $1.8 -> $1.7946 (too close to a round-number level -- avoiding a common stop-hunt target).
+  TRUMP (TRUMP): computed size rounds to 0 — skipping.
+
+  [momentum] Peak equity: $91.36  (current drawdown: 5.9%)
+
+  No actionable momentum trades this cycle.
+
+  Logged 10 row(s) to C:\Users\lfjim\OneDrive\Desktop\Crypto.Quant.AI - Copy\live_orders_log.csv
+
+Live executor run complete.

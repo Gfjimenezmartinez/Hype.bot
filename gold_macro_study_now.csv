@@ -1,0 +1,79 @@
+kind,series,horizon,value,note
+realized_since_2026_midterm,GOLD,so_far,-0.11412892719894774,"2026-11-03 -> 2026-11-20, 13 bars, last=3515"
+realized_since_2026_midterm,SPX,so_far,-0.09102428260788999,"2026-11-03 -> 2026-11-20, 13 bars, last=6910"
+realized_since_2026_midterm,DXY,so_far,0.018864764123515718,"2026-11-03 -> 2026-11-20, 13 bars, last=103.8"
+realized_since_2026_midterm,US10Y,so_far,-3.9999961853027344,"2026-11-03 -> 2026-11-20, 13 bars, last=4.912"
+realized_since_2026_midterm,BTC,so_far,-0.2557693415204086,"2026-11-03 -> 2026-11-21, 18 bars, last=5.989e+04"
+realized_since_2026_midterm,PAXG,so_far,-0.10632319193826804,"2026-11-03 -> 2026-11-21, 18 bars, last=3542"
+analog:midterm_WH_party_lost_both (2026 setup),GOLD,1d,-0.014974899460257941,n=1 (2006) mean=-1.50% range -1.50%..-1.50% hit=0%; all-days mean +0.04%; median applied to now -> 3463
+analog:midterm_WH_party_lost_both (2026 setup),GOLD,1w,-0.0030412579088364834,n=1 (2006) mean=-0.30% range -0.30%..-0.30% hit=0%; all-days mean +0.20%; median applied to now -> 3505
+analog:midterm_WH_party_lost_both (2026 setup),GOLD,1m,0.0006390212436762087,n=1 (2006) mean=+0.06% range +0.06%..+0.06% hit=100%; all-days mean +0.85%; median applied to now -> 3518
+analog:midterm_WH_party_lost_both (2026 setup),GOLD,3m,0.0646683477606875,n=1 (2006) mean=+6.47% range +6.47%..+6.47% hit=100%; all-days mean +2.65%; median applied to now -> 3750
+analog:midterm_WH_party_lost_both (2026 setup),GOLD,6m,0.06930175511211371,n=1 (2006) mean=+6.93% range +6.93%..+6.93% hit=100%; all-days mean +5.38%; median applied to now -> 3768
+analog:midterm_WH_party_lost_both (2026 setup),GOLD,1y,0.2888001892303555,n=1 (2006) mean=+28.88% range +28.88%..+28.88% hit=100%; all-days mean +11.18%; median applied to now -> 4692
+analog:midterm_WH_party_lost_both (2026 setup),GOLD_monthly,1m,0.026858095177610408,n=2 (1994 2006) mean=+2.69% range -1.55%..+6.92% hit=50%; all-days mean +0.70%; median applied to now -> 3611
+analog:midterm_WH_party_lost_both (2026 setup),GOLD_monthly,3m,0.022687769461467347,n=2 (1994 2006) mean=+2.27% range -2.86%..+7.40% hit=50%; all-days mean +2.12%; median applied to now -> 3596
+analog:midterm_WH_party_lost_both (2026 setup),GOLD_monthly,6m,0.07493107942167859,n=2 (1994 2006) mean=+7.49% range +0.26%..+14.73% hit=100%; all-days mean +4.24%; median applied to now -> 3789
+analog:midterm_WH_party_lost_both (2026 setup),GOLD_monthly,1y,0.11764310486448294,n=2 (1994 2006) mean=+11.76% range -1.81%..+25.34% hit=50%; all-days mean +8.55%; median applied to now -> 3954
+analog:midterm_WH_party_lost_both (2026 setup),SPX,1d,0.002080508269778957,n=3 (1954 1994 2006) mean=+0.73% range -0.05%..+2.02% hit=67%; all-days mean +0.02%; median applied to now -> 6925
+analog:midterm_WH_party_lost_both (2026 setup),SPX,1w,0.0074782630741119455,n=3 (1954 1994 2006) mean=+1.60% range -0.13%..+4.19% hit=67%; all-days mean +0.12%; median applied to now -> 6962
+analog:midterm_WH_party_lost_both (2026 setup),SPX,1m,0.017526566201850058,n=3 (1954 1994 2006) mean=+1.52% range -4.43%..+7.25% hit=67%; all-days mean +0.51%; median applied to now -> 7033
+analog:midterm_WH_party_lost_both (2026 setup),SPX,3m,0.0391556930458327,n=3 (1954 1994 2006) mean=+7.21% range +3.28%..+14.42% hit=100%; all-days mean +1.54%; median applied to now -> 7186
+analog:midterm_WH_party_lost_both (2026 setup),SPX,6m,0.1187441775336182,n=3 (1954 1994 2006) mean=+12.48% range +8.52%..+17.05% hit=100%; all-days mean +3.07%; median applied to now -> 7782
+analog:midterm_WH_party_lost_both (2026 setup),SPX,1y,0.23043146224929087,n=3 (1954 1994 2006) mean=+19.38% range +6.44%..+28.66% hit=100%; all-days mean +6.05%; median applied to now -> 8701
+analog:midterm_unified_to_divided (2026 setup),GOLD,1d,-0.007836165881451465,n=4 (2006 2010 2018 2022) mean=-0.72% range -1.50%..+0.20% hit=25%; all-days mean +0.04%; median applied to now -> 3488
+analog:midterm_unified_to_divided (2026 setup),GOLD,1w,0.015888381052204078,n=4 (2006 2010 2018 2022) mean=+1.25% range -2.03%..+3.86% hit=50%; all-days mean +0.20%; median applied to now -> 3572
+analog:midterm_unified_to_divided (2026 setup),GOLD,1m,0.021004687312464895,n=4 (2006 2010 2018 2022) mean=+2.28% range +0.06%..+4.86% hit=100%; all-days mean +0.85%; median applied to now -> 3590
+analog:midterm_unified_to_divided (2026 setup),GOLD,3m,0.06777754107026648,n=4 (2006 2010 2018 2022) mean=+5.19% range -1.85%..+9.05% hit=75%; all-days mean +2.65%; median applied to now -> 3762
+analog:midterm_unified_to_divided (2026 setup),GOLD,6m,0.08990852607085162,n=4 (2006 2010 2018 2022) mean=+9.81% range +4.93%..+16.33% hit=100%; all-days mean +5.38%; median applied to now -> 3846
+analog:midterm_unified_to_divided (2026 setup),GOLD,1y,0.205796009289442,n=4 (2006 2010 2018 2022) mean=+20.96% range +13.79%..+28.88% hit=100%; all-days mean +11.18%; median applied to now -> 4319
+analog:midterm_unified_to_divided (2026 setup),GOLD_monthly,1m,0.02064970129054354,n=5 (1994 2006 2010 2018 2022) mean=+2.31% range -1.55%..+6.92% hit=80%; all-days mean +0.70%; median applied to now -> 3589
+analog:midterm_unified_to_divided (2026 setup),GOLD_monthly,3m,0.061447328567898286,n=5 (1994 2006 2010 2018 2022) mean=+5.03% range -2.86%..+13.16% hit=80%; all-days mean +2.12%; median applied to now -> 3738
+analog:midterm_unified_to_divided (2026 setup),GOLD_monthly,6m,0.09855649673617174,n=5 (1994 2006 2010 2018 2022) mean=+9.78% range +0.26%..+18.39% hit=100%; all-days mean +4.24%; median applied to now -> 3880
+analog:midterm_unified_to_divided (2026 setup),GOLD_monthly,1y,0.20738213005013803,n=5 (1994 2006 2010 2018 2022) mean=+16.00% range -1.81%..+25.34% hit=80%; all-days mean +8.55%; median applied to now -> 4326
+analog:midterm_unified_to_divided (2026 setup),SPX,1d,0.0028759073567323516,n=6 (1954 1994 2006 2010 2018 2022) mean=+0.42% range -2.10%..+2.10% hit=67%; all-days mean +0.02%; median applied to now -> 6930
+analog:midterm_unified_to_divided (2026 setup),SPX,1w,0.011977924308776021,n=6 (1954 1994 2006 2010 2018 2022) mean=+1.57% range -1.21%..+4.19% hit=67%; all-days mean +0.12%; median applied to now -> 6994
+analog:midterm_unified_to_divided (2026 setup),SPX,1m,0.020340995231964774,n=6 (1954 1994 2006 2010 2018 2022) mean=+0.97% range -4.54%..+7.25% hit=67%; all-days mean +0.51%; median applied to now -> 7052
+analog:midterm_unified_to_divided (2026 setup),SPX,3m,0.05162451204187048,n=6 (1954 1994 2006 2010 2018 2022) mean=+5.86% range -1.74%..+14.42% hit=83%; all-days mean +1.54%; median applied to now -> 7277
+analog:midterm_unified_to_divided (2026 setup),SPX,6m,0.10198117669960982,n=6 (1954 1994 2006 2010 2018 2022) mean=+10.27% range +4.47%..+17.05% hit=100%; all-days mean +3.07%; median applied to now -> 7652
+analog:midterm_unified_to_divided (2026 setup),SPX,1y,0.12011223953201453,n=6 (1954 1994 2006 2010 2018 2022) mean=+14.03% range +2.05%..+28.66% hit=100%; all-days mean +6.05%; median applied to now -> 7792
+analog:midterm_unified_to_divided (2026 setup),BTC,1d,-0.07212338035633617,n=2 (2018 2022) mean=-7.21% range -15.49%..+1.06% hit=50%; all-days mean +0.11%; median applied to now -> 5.572e+04
+analog:midterm_unified_to_divided (2026 setup),BTC,1w,-0.0547168908219132,n=2 (2018 2022) mean=-5.47% range -9.36%..-1.58% hit=0%; all-days mean +0.79%; median applied to now -> 5.67e+04
+analog:midterm_unified_to_divided (2026 setup),BTC,1m,-0.3400785549529925,n=2 (2018 2022) mean=-34.01% range -60.70%..-7.31% hit=0%; all-days mean +3.56%; median applied to now -> 4.262e+04
+analog:midterm_unified_to_divided (2026 setup),BTC,3m,-0.19788041781158813,n=2 (2018 2022) mean=-19.79% range -62.27%..+22.69% hit=50%; all-days mean +11.18%; median applied to now -> 4.914e+04
+analog:midterm_unified_to_divided (2026 setup),BTC,6m,0.14854489091729303,n=2 (2018 2022) mean=+14.85% range -10.29%..+39.99% hit=50%; all-days mean +23.19%; median applied to now -> 6.948e+04
+analog:midterm_unified_to_divided (2026 setup),BTC,1y,0.5123258520981163,n=2 (2018 2022) mean=+51.23% range +37.08%..+65.39% hit=100%; all-days mean +50.06%; median applied to now -> 9.997e+04
+analog:midterm_unified_to_divided (2026 setup),PAXG,1d,-0.0027805478031230906,n=1 (2022) mean=-0.28% range -0.28%..-0.28% hit=0%; all-days mean +0.03%; median applied to now -> 3532
+analog:midterm_unified_to_divided (2026 setup),PAXG,1w,0.04191344636308436,n=1 (2022) mean=+4.19% range +4.19%..+4.19% hit=100%; all-days mean +0.24%; median applied to now -> 3694
+analog:midterm_unified_to_divided (2026 setup),PAXG,1m,0.05044858652715967,n=1 (2022) mean=+5.04% range +5.04%..+5.04% hit=100%; all-days mean +1.10%; median applied to now -> 3725
+analog:midterm_unified_to_divided (2026 setup),PAXG,3m,0.09004259296275471,n=1 (2022) mean=+9.00% range +9.00%..+9.00% hit=100%; all-days mean +3.69%; median applied to now -> 3876
+analog:midterm_unified_to_divided (2026 setup),PAXG,6m,0.1818870242603258,n=1 (2022) mean=+18.19% range +18.19%..+18.19% hit=100%; all-days mean +7.50%; median applied to now -> 4249
+analog:midterm_unified_to_divided (2026 setup),PAXG,1y,0.12731680228682674,n=1 (2022) mean=+12.73% range +12.73%..+12.73% hit=100%; all-days mean +15.81%; median applied to now -> 4023
+analog:midterm,GOLD,1d,-0.008266706911346549,n=6 (2002 2006 2010 2014 2018 2022) mean=-0.83% range -1.90%..+0.20% hit=17%; all-days mean +0.04%; median applied to now -> 3486
+analog:midterm,GOLD,1w,0.008282061984429647,n=6 (2002 2006 2010 2014 2018 2022) mean=+1.10% range -2.03%..+3.86% hit=50%; all-days mean +0.20%; median applied to now -> 3545
+analog:midterm,GOLD,1m,0.024263445209290274,n=6 (2002 2006 2010 2014 2018 2022) mean=+2.50% range +0.06%..+4.86% hit=100%; all-days mean +0.85%; median applied to now -> 3602
+analog:midterm,GOLD,3m,0.07440271189905984,n=6 (2002 2006 2010 2014 2018 2022) mean=+7.27% range -1.85%..+15.06% hit=83%; all-days mean +2.65%; median applied to now -> 3787
+analog:midterm,GOLD,6m,0.08027337572011795,n=6 (2002 2006 2010 2014 2018 2022) mean=+8.28% range +1.28%..+16.33% hit=100%; all-days mean +5.38%; median applied to now -> 3809
+analog:midterm,GOLD,1y,0.17920849478474885,n=6 (2002 2006 2010 2014 2018 2022) mean=+16.06% range -5.36%..+28.88% hit=83%; all-days mean +11.18%; median applied to now -> 4205
+analog:midterm,GOLD_monthly,1m,0.002621233479874287,n=13 (1974 1978 1982 1986 1990 1994 1998 2002 2006 2010 2014 2018 2022) mean=+0.28% range -9.71%..+13.51% hit=54%; all-days mean +0.70%; median applied to now -> 3525
+analog:midterm,GOLD_monthly,3m,0.023454370735370544,n=13 (1974 1978 1982 1986 1990 1994 1998 2002 2006 2010 2014 2018 2022) mean=+4.35% range -3.85%..+13.16% hit=69%; all-days mean +2.12%; median applied to now -> 3599
+analog:midterm,GOLD_monthly,6m,0.03411183450686312,n=13 (1974 1978 1982 1986 1990 1994 1998 2002 2006 2010 2014 2018 2022) mean=+4.41% range -6.23%..+18.39% hit=77%; all-days mean +4.24%; median applied to now -> 3637
+analog:midterm,GOLD_monthly,1y,0.09230395035539846,n=13 (1974 1978 1982 1986 1990 1994 1998 2002 2006 2010 2014 2018 2022) mean=+10.61% range -10.61%..+54.63% hit=62%; all-days mean +8.55%; median applied to now -> 3855
+analog:midterm,SPX,1d,0.006150721899920979,n=19 (1950 1954 1958 1962 1966 1970 1974 1978 1982 1986 1990 1994 1998 2002 2006 2010 2014 2018 2022) mean=+0.56% range -2.10%..+3.84% hit=79%; all-days mean +0.02%; median applied to now -> 6953
+analog:midterm,SPX,1w,0.013614018481759783,n=19 (1950 1954 1958 1962 1966 1970 1974 1978 1982 1986 1990 1994 1998 2002 2006 2010 2014 2018 2022) mean=+1.08% range -3.61%..+4.19% hit=74%; all-days mean +0.12%; median applied to now -> 7005
+analog:midterm,SPX,1m,0.02315542426207949,n=19 (1950 1954 1958 1962 1966 1970 1974 1978 1982 1986 1990 1994 1998 2002 2006 2010 2014 2018 2022) mean=+1.46% range -12.73%..+7.56% hit=79%; all-days mean +0.51%; median applied to now -> 7072
+analog:midterm,SPX,3m,0.06409333103790826,n=19 (1950 1954 1958 1962 1966 1970 1974 1978 1982 1986 1990 1994 1998 2002 2006 2010 2014 2018 2022) mean=+7.01% range -8.82%..+14.42% hit=89%; all-days mean +1.54%; median applied to now -> 7368
+analog:midterm,SPX,6m,0.14524555865279254,n=19 (1950 1954 1958 1962 1966 1970 1974 1978 1982 1986 1990 1994 1998 2002 2006 2010 2014 2018 2022) mean=+12.62% range +0.53%..+20.88% hit=100%; all-days mean +3.07%; median applied to now -> 7991
+analog:midterm,SPX,1y,0.12719524965541054,n=19 (1950 1954 1958 1962 1966 1970 1974 1978 1982 1986 1990 1994 1998 2002 2006 2010 2014 2018 2022) mean=+13.61% range +1.86%..+28.66% hit=100%; all-days mean +6.05%; median applied to now -> 7848
+analog:midterm,BTC,1d,0.010642787457474817,n=3 (2014 2018 2022) mean=-3.91% range -15.49%..+2.69% hit=67%; all-days mean +0.11%; median applied to now -> 6.053e+04
+analog:midterm,BTC,1w,-0.015837393735697175,n=3 (2014 2018 2022) mean=-0.09% range -9.36%..+10.67% hit=33%; all-days mean +0.79%; median applied to now -> 5.895e+04
+analog:midterm,BTC,1m,-0.07314544774017272,n=3 (2014 2018 2022) mean=-18.94% range -60.70%..+11.18% hit=33%; all-days mean +3.56%; median applied to now -> 5.567e+04
+analog:midterm,BTC,3m,-0.37445250507194605,n=3 (2014 2018 2022) mean=-25.67% range -62.27%..+22.69% hit=33%; all-days mean +11.18%; median applied to now -> 4.118e+04
+analog:midterm,BTC,6m,-0.10285413137519182,n=3 (2014 2018 2022) mean=-1.30% range -33.62%..+39.99% hit=33%; all-days mean +23.19%; median applied to now -> 5.404e+04
+analog:midterm,BTC,1y,0.37075367459776426,n=3 (2014 2018 2022) mean=+41.47% range +21.94%..+65.39% hit=100%; all-days mean +50.06%; median applied to now -> 8.677e+04
+analog:midterm,PAXG,1d,-0.0027805478031230906,n=1 (2022) mean=-0.28% range -0.28%..-0.28% hit=0%; all-days mean +0.03%; median applied to now -> 3532
+analog:midterm,PAXG,1w,0.04191344636308436,n=1 (2022) mean=+4.19% range +4.19%..+4.19% hit=100%; all-days mean +0.24%; median applied to now -> 3694
+analog:midterm,PAXG,1m,0.05044858652715967,n=1 (2022) mean=+5.04% range +5.04%..+5.04% hit=100%; all-days mean +1.10%; median applied to now -> 3725
+analog:midterm,PAXG,3m,0.09004259296275471,n=1 (2022) mean=+9.00% range +9.00%..+9.00% hit=100%; all-days mean +3.69%; median applied to now -> 3876
+analog:midterm,PAXG,6m,0.1818870242603258,n=1 (2022) mean=+18.19% range +18.19%..+18.19% hit=100%; all-days mean +7.50%; median applied to now -> 4249
+analog:midterm,PAXG,1y,0.12731680228682674,n=1 (2022) mean=+12.73% range +12.73%..+12.73% hit=100%; all-days mean +15.81%; median applied to now -> 4023

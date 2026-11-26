@@ -1,0 +1,823 @@
+series,year,type,horizon,ret,president_after,house_after,senate_after,note,president_before,house_before,senate_before,config_before,config_after,flip_president,flip_house,flip_senate,n_flips,wh_party_lost_chambers
+GOLD,2000,P,1d,0.0026450505622500524,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+GOLD,2000,P,1w,0.002267597813222478,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+GOLD,2000,P,1m,0.02945235963920907,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+GOLD,2000,P,3m,-0.0167878572606202,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+GOLD,2000,P,6m,0.013528978343777509,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+GOLD,2000,P,1y,0.049816610954473206,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+GOLD,2002,M,1d,-0.002202335933702656,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+GOLD,2002,M,1w,0.01960538187769578,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+GOLD,2002,M,1m,0.025137011922370982,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+GOLD,2002,M,3m,0.1505525280715115,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+GOLD,2002,M,6m,0.09124499632812218,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+GOLD,2002,M,1y,0.17906881663216243,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+GOLD,2004,P,1d,0.010892852366483971,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+GOLD,2004,P,1w,0.03669924986303798,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+GOLD,2004,P,1m,0.08223809823697201,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+GOLD,2004,P,3m,-0.014388737452099556,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+GOLD,2004,P,6m,0.016997604943081935,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+GOLD,2004,P,1y,0.09292637520644563,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+GOLD,2006,M,1d,-0.014974899460257941,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+GOLD,2006,M,1w,-0.0030412579088364834,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+GOLD,2006,M,1m,0.0006390212436762087,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+GOLD,2006,M,3m,0.0646683477606875,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+GOLD,2006,M,6m,0.06930175511211371,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+GOLD,2006,M,1y,0.2888001892303555,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+GOLD,2008,P,1d,-0.019635990983918654,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD,2008,P,1w,-0.032260862218221435,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD,2008,P,1m,0.010264582629909317,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD,2008,P,3m,0.18935143599928936,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD,2008,P,6m,0.19088268909598824,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD,2008,P,1y,0.3628594389567929,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD,2010,M,1d,-0.014331077888990441,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD,2010,M,1w,0.03861373572391849,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD,2010,M,1m,0.023389878496209566,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD,2010,M,3m,-0.01852802299665786,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD,2010,M,6m,0.11051529702958952,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD,2010,M,1y,0.23224384564154874,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD,2012,P,1d,-0.0005252090298398552,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+GOLD,2012,P,1w,0.005874999186599454,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+GOLD,2012,P,1m,-0.008083412489133409,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+GOLD,2012,P,3m,-0.025825013965914013,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+GOLD,2012,P,6m,-0.15444237316015716,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+GOLD,2012,P,1y,-0.26300039177429624,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+GOLD,2014,M,1d,-0.019025132408248453,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+GOLD,2014,M,1w,-0.0039481430063127545,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+GOLD,2014,M,1m,0.033773031843843435,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+GOLD,2014,M,3m,0.07791868941827419,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+GOLD,2014,M,6m,0.012767217158940653,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+GOLD,2014,M,1y,-0.05357719419177988,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+GOLD,2016,P,1d,-0.0006284751409729952,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+GOLD,2016,P,1w,-0.04005661999089235,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+GOLD,2016,P,1m,-0.09378785679213887,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+GOLD,2016,P,3m,-0.031105465928237125,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+GOLD,2016,P,6m,-0.037770591247367626,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+GOLD,2016,P,1y,0.009535008677630939,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+GOLD,2018,M,1d,0.001959104580683226,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+GOLD,2018,M,1w,-0.020306184856079667,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+GOLD,2018,M,1m,0.018619496128720225,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+GOLD,2018,M,3m,0.07088673437984547,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+GOLD,2018,M,6m,0.04934246718513214,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+GOLD,2018,M,1y,0.17934817293733527,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+GOLD,2020,P,1d,-0.007460799244494012,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+GOLD,2020,P,1w,-0.017957596512416997,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+GOLD,2020,P,1m,-0.03694945117526196,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+GOLD,2020,P,3m,-0.0644268979533008,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+GOLD,2020,P,6m,-0.05084161559339382,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+GOLD,2020,P,1y,-0.07978537651945067,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+GOLD,2022,M,1d,-0.0013412538739124894,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD,2022,M,1w,0.03481802001324464,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD,2022,M,1m,0.048623650140240296,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD,2022,M,3m,0.09047758496611602,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD,2022,M,6m,0.1633490044706208,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD,2022,M,1y,0.13793603847606092,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD,2024,P,1d,-0.02705653521057543,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+GOLD,2024,P,1w,-0.05356018729304181,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+GOLD,2024,P,1m,-0.037536149866048925,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+GOLD,2024,P,3m,0.04515198981102504,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+GOLD,2024,P,6m,0.18424720233790864,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+GOLD,2024,P,1y,0.373025962422387,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+SPX,1950,M,1d,0.010277523928257497,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1950,M,1w,0.02549857597487898,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1950,M,1m,0.002063933031040177,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1950,M,3m,0.12737868078336478,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1950,M,6m,0.15075055171179363,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1950,M,1y,0.16135603202210533,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1952,P,1d,0.0028414751886286383,R,R,R,,D,D,D,unified_D,unified_R,True,True,True,3,2
+SPX,1952,P,1w,0.002030426568037146,R,R,R,,D,D,D,unified_D,unified_R,True,True,True,3,2
+SPX,1952,P,1m,0.04062687078033454,R,R,R,,D,D,D,unified_D,unified_R,True,True,True,3,2
+SPX,1952,P,3m,0.061102717477962955,R,R,R,,D,D,D,unified_D,unified_R,True,True,True,3,2
+SPX,1952,P,6m,0.012121329705376058,R,R,R,,D,D,D,unified_D,unified_R,True,True,True,3,2
+SPX,1952,P,1y,0.0016246554493407062,R,R,R,,D,D,D,unified_D,unified_R,True,True,True,3,2
+SPX,1954,M,1d,0.02024038319201416,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+SPX,1954,M,1w,0.04189095893946464,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+SPX,1954,M,1m,0.07248888289399924,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+SPX,1954,M,3m,0.14416979527390308,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+SPX,1954,M,6m,0.17050831096915034,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+SPX,1954,M,1y,0.2865804655886546,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+SPX,1956,P,1d,-0.010347423513263414,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1956,P,1w,-0.02833891636887143,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1956,P,1m,-0.016735844531559078,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1956,P,3m,-0.08731699289443494,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1956,P,6m,-0.026395697544065348,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1956,P,1y,-0.15734205428420672,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1958,M,1d,0.009074247134886821,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1958,M,1w,0.027168270497812296,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1958,M,1m,0.019018878098806678,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1958,M,3m,0.06112647940770713,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1958,M,6m,0.09819759956758205,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1958,M,1y,0.1048560656510911,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1960,P,1d,0.004345432616529545,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1960,P,1w,0.012621890436587407,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1960,P,1m,0.018695509389204473,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1960,P,3m,0.12118454483991044,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1960,P,6m,0.18651650372627085,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1960,P,1y,0.25010393568298195,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1962,M,1d,0.006150721899920979,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1962,M,1w,0.01884446959047404,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1962,M,1m,0.07556366980617835,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1962,M,3m,0.12923774688037976,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1962,M,6m,0.18217878692021267,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1962,M,1y,0.2213939422933128,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1964,P,1d,-0.0004697148465767353,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1964,P,1w,-0.003999581546194252,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1964,P,1m,-0.011809301110082649,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1964,P,3m,0.02835670564703267,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1964,P,6m,0.05181556728799811,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1964,P,1y,0.08038578347636956,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1966,M,1d,0.008019213834301691,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1966,M,1w,0.011821330250853643,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1966,M,1m,0.01621855974082347,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1966,M,3m,0.08303964247643636,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1966,M,6m,0.14524555865279254,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1966,M,1y,0.12128648414972402,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1968,P,1d,0.0016475089540099075,R,D,D,,D,D,D,unified_D,divided,True,False,False,1,0
+SPX,1968,P,1w,0.019498277239236254,R,D,D,,D,D,D,unified_D,divided,True,False,False,1,0
+SPX,1968,P,1m,0.040767685963695635,R,D,D,,D,D,D,unified_D,divided,True,False,False,1,0
+SPX,1968,P,3m,0.005899157550954606,R,D,D,,D,D,D,unified_D,divided,True,False,False,1,0
+SPX,1968,P,6m,0.02717354293863442,R,D,D,,D,D,D,unified_D,divided,True,False,False,1,0
+SPX,1968,P,1y,-0.060267011642663085,R,D,D,,D,D,D,unified_D,divided,True,False,False,1,0
+SPX,1970,M,1d,0.0020164667093640733,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1970,M,1w,0.006745184885497257,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1970,M,1m,0.05407972245585039,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1970,M,3m,0.13745678635951725,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1970,M,6m,0.20884082494918083,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1970,M,1y,0.10110067243577114,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1972,P,1d,-0.0055426603669257914,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1972,P,1w,0.008474200801816876,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1972,P,1m,0.039733449839061026,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1972,P,3m,0.006122619817470357,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1972,P,6m,-0.052318977144172746,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1972,P,1y,-0.06300732234299601,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1974,M,1d,-0.004804501553227145,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+SPX,1974,M,1w,-0.01935807798412234,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+SPX,1974,M,1m,-0.1273312536705245,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+SPX,1974,M,3m,0.04986098822331685,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+SPX,1974,M,6m,0.17058114912031533,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+SPX,1974,M,1y,0.16416185029223254,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+SPX,1976,P,1d,-0.011511202364678848,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1976,P,1w,-0.03735241865561075,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1976,P,1m,-0.00955075695400916,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1976,P,3m,-0.005446400938880478,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1976,P,6m,-0.03624549416168994,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1976,P,1y,-0.12100111010256437,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1978,M,1d,0.006372814862870248,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1978,M,1w,-0.014597239304530676,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1978,M,1m,0.03383765294587845,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1978,M,3m,0.03466139505168562,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1978,M,6m,0.058057797307793445,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1978,M,1y,0.0754009799238365,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+SPX,1980,P,1d,0.01759087175185985,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+SPX,1980,P,1w,0.017057665408482713,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+SPX,1980,P,1m,0.05605567065109839,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+SPX,1980,P,3m,-0.0034933619842151893,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+SPX,1980,P,6m,0.013394131011506688,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+SPX,1980,P,1y,-0.03340990139908856,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+SPX,1982,M,1d,0.03838386455812321,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+SPX,1982,M,1w,0.039433283351089324,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+SPX,1982,M,1m,0.00962695552964904,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+SPX,1982,M,3m,0.03901369067209682,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+SPX,1982,M,6m,0.16614165163242917,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+SPX,1982,M,1y,0.17356754550154055,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+SPX,1984,P,1d,-0.007303203945847109,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+SPX,1984,P,1w,-0.02640026312170231,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+SPX,1984,P,1m,-0.045930630225889925,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+SPX,1984,P,3m,0.05713553071778235,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+SPX,1984,P,6m,0.058188030179739794,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+SPX,1984,P,1y,0.1232385436654122,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+SPX,1986,M,1d,0.0015422905112993442,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+SPX,1986,M,1w,0.0035679768835638523,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+SPX,1986,M,1m,0.0274033511096524,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+SPX,1986,M,3m,0.12735891267206992,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+SPX,1986,M,6m,0.182423111626204,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+SPX,1986,M,1y,0.018591378242087613,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+SPX,1988,P,1d,-0.00663657405584578,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1988,P,1w,-0.02506156180821278,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1988,P,1m,0.005219870723688645,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1988,P,3m,0.08195591741803136,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1988,P,6m,0.10561487225334698,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1988,P,1y,0.19624681813233838,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1990,M,1d,-0.01816666805034854,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1990,M,1w,0.019228669259831962,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1990,M,1m,0.05448603522859555,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1990,M,3m,0.13894403734794394,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1990,M,6m,0.19445803728785208,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1990,M,1y,0.22104906120597634,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+SPX,1992,P,1d,-0.0067143080583812135,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1992,P,1w,-0.003100673405799534,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1992,P,1m,0.023511644052623674,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1992,P,3m,0.0629417002165398,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1992,P,6m,0.05693077468147789,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1992,P,1y,0.10934378146478572,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,1994,M,1d,-0.0005370281065164162,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+SPX,1994,M,1w,-0.0013323488498350623,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+SPX,1994,M,1m,-0.04434923128967744,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+SPX,1994,M,3m,0.03282794171823986,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+SPX,1994,M,6m,0.1187441775336182,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+SPX,1994,M,1y,0.23043146224929087,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+SPX,1996,P,1d,0.014526972649003154,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+SPX,1996,P,1w,0.021362567287297175,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+SPX,1996,P,1m,0.041472621628984824,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+SPX,1996,P,3m,0.08600735218418804,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+SPX,1996,P,6m,0.13286951217535145,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+SPX,1996,P,1y,0.2756090275521655,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+SPX,1998,M,1d,0.007024063837972138,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+SPX,1998,M,1w,0.015560176509259088,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+SPX,1998,M,1m,0.03476723171645185,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+SPX,1998,M,3m,0.1168183581563747,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+SPX,1998,M,6m,0.18160269049183783,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+SPX,1998,M,1y,0.19863337700596773,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+SPX,2000,P,1d,-0.015902322423898215,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+SPX,2000,P,1w,-0.034762415452606193,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+SPX,2000,P,1m,-0.06366587793471293,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+SPX,2000,P,3m,-0.07190186602288595,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+SPX,2000,P,6m,-0.13170224749908596,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+SPX,2000,P,1y,-0.22875161086595147,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+SPX,2002,M,1d,0.00910208823907978,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+SPX,2002,M,1w,-0.03608163229171124,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+SPX,2002,M,1m,-0.009704047569677096,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+SPX,2002,M,3m,-0.08815310877032603,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+SPX,2002,M,6m,0.005316906494900709,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+SPX,2002,M,1y,0.13891760435239733,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+SPX,2004,P,1d,0.011118167905890102,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+SPX,2004,P,1w,0.029217900702941228,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+SPX,2004,P,1m,0.05151740566980989,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+SPX,2004,P,3m,0.05391720667602287,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+SPX,2004,P,6m,0.03910806988208158,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+SPX,2004,P,1y,0.06190578694615059,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+SPX,2006,M,1d,0.002080508269778957,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+SPX,2006,M,1w,0.0074782630741119455,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+SPX,2006,M,1m,0.017526566201850058,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+SPX,2006,M,3m,0.0391556930458327,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+SPX,2006,M,6m,0.08521817586560144,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+SPX,2006,M,1y,0.06436272792819878,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+SPX,2008,P,1d,-0.05411525893116383,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,2008,P,1w,-0.11226138167838322,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,2008,P,1m,-0.17389189699146138,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,2008,P,3m,-0.17314680077194475,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,2008,P,6m,-0.10291644801540109,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,2008,P,1y,0.03971773105615687,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+SPX,2010,M,1d,0.003671306443685746,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+SPX,2010,M,1w,0.016477585543440098,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+SPX,2010,M,1m,0.02315542426207949,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+SPX,2010,M,3m,0.08851072073821052,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+SPX,2010,M,6m,0.12116862320529444,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+SPX,2010,M,1y,0.020491280870395978,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+SPX,2012,P,1d,-0.023990484179204748,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+SPX,2012,P,1w,-0.038436070311088935,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+SPX,2012,P,1m,-0.010167853809439353,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+SPX,2012,P,3m,0.055157659273733034,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+SPX,2012,P,6m,0.12998706126192144,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+SPX,2012,P,1y,0.2147083927873379,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+SPX,2014,M,1d,0.005684311060804489,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+SPX,2014,M,1w,0.013614018481759783,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+SPX,2014,M,1m,0.02929673524862616,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+SPX,2014,M,3m,0.024749604960944516,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+SPX,2014,M,6m,0.03702772936235094,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+SPX,2014,M,1y,0.04385782738576414,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+SPX,2016,P,1d,0.011016119879656035,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+SPX,2016,P,1w,0.01890348281286017,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+SPX,2016,P,1m,0.048635193684836805,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+SPX,2016,P,3m,0.07572484421071275,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+SPX,2016,P,6m,0.11254913078967249,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+SPX,2016,P,1y,0.19274729409710603,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+SPX,2018,M,1d,0.020987078560774024,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+SPX,2018,M,1w,-0.012147746150731376,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+SPX,2018,M,1m,-0.045426457612794666,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+SPX,2018,M,3m,-0.01741475328336714,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+SPX,2018,M,6m,0.04469550232445988,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+SPX,2018,M,1y,0.11302922940861852,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+SPX,2020,P,1d,0.021807525655091704,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+SPX,2020,P,1w,0.05102423437189578,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+SPX,2020,P,1m,0.08463409244183376,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+SPX,2020,P,3m,0.13904058682988998,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+SPX,2020,P,6m,0.22080676405018407,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+SPX,2020,P,1y,0.32447429149000045,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+SPX,2022,M,1d,-0.020996784712303443,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+SPX,2022,M,1w,0.04185347912701429,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+SPX,2022,M,1m,0.03475876190698944,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+SPX,2022,M,3m,0.06409333103790826,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+SPX,2022,M,6m,0.07605630827034966,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+SPX,2022,M,1y,0.12719524965541054,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+SPX,2024,P,1d,0.024981280957186654,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+SPX,2024,P,1w,0.034206571880920834,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+SPX,2024,P,1m,0.04931903671995647,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+SPX,2024,P,3m,0.04120078329127618,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+SPX,2024,P,6m,-0.021473018198830733,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+SPX,2024,P,1y,0.15151575580586668,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+DXY,1972,P,1d,0.0005462963346435284,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1972,P,1w,0.0009103050233560484,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1972,P,1m,0.001819712793238925,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1972,P,3m,-0.01283120792323655,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1972,P,6m,-0.08254253823679888,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1972,P,1y,-0.10020330456181198,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1974,M,1d,-0.0013891587007142183,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+DXY,1974,M,1w,0.003760939502071736,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+DXY,1974,M,1m,-0.013778145833642457,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+DXY,1974,M,3m,-0.049494377864594485,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+DXY,1974,M,6m,-0.05870529576368739,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+DXY,1974,M,1y,0.011240499046899057,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+DXY,1976,P,1d,-0.002359048073030038,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,1976,P,1w,-0.001603529749096751,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,1976,P,1m,0.00018852391296882772,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,1976,P,3m,-0.0037771672341101225,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,1976,P,6m,-0.01605653986208603,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,1976,P,1y,-0.055020658865825786,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,1978,M,1d,-0.010457083276989791,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+DXY,1978,M,1w,-0.004306010991214368,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+DXY,1978,M,1m,0.01615103316433355,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+DXY,1978,M,3m,-0.01240136448296858,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+DXY,1978,M,6m,0.0164848271330439,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+DXY,1978,M,1y,0.006087279510256093,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+DXY,1980,P,1d,0.009543647210364051,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+DXY,1980,P,1w,0.0007893960988044057,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+DXY,1980,P,1m,0.024516460810276818,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+DXY,1980,P,3m,0.07548495765184118,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+DXY,1980,P,6m,0.14664449824761522,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+DXY,1980,P,1y,0.17108995494942164,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+DXY,1982,M,1d,0.0012054610229263565,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+DXY,1982,M,1w,0.006731844192441305,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+DXY,1982,M,1m,-0.03919497133335362,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+DXY,1982,M,3m,-0.027472710201364336,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+DXY,1982,M,6m,-0.018831722748162517,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+DXY,1982,M,1y,0.03196975362219702,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+DXY,1984,P,1d,0.00035117350840407826,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+DXY,1984,P,1w,0.010067109444035055,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+DXY,1984,P,1m,0.04196798538439593,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+DXY,1984,P,3m,0.09504177578395252,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+DXY,1984,P,6m,0.056814785476563316,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+DXY,1984,P,1y,-0.09516975992162933,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+DXY,1986,M,1d,0.0004582601256639412,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+DXY,1986,M,1w,-0.010041968915829402,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+DXY,1986,M,1m,-0.029205940129496157,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+DXY,1986,M,3m,-0.08840398485551343,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+DXY,1986,M,6m,-0.12709610679500016,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+DXY,1986,M,1y,-0.11437417548367285,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+DXY,1988,P,1d,-0.013004633366626743,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1988,P,1w,-0.019952114313525265,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1988,P,1m,-0.018863399218189712,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1988,P,3m,0.03246250012913428,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1988,P,6m,0.048154313030506816,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1988,P,1y,0.04632094205852843,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1990,M,1d,-0.0008528747903337702,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1990,M,1w,-0.0031715339792751113,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1990,M,1m,0.013307702755688908,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1990,M,3m,-0.00574048868852732,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1990,M,6m,0.11275005806049485,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1990,M,1y,0.10367844214530746,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+DXY,1992,P,1d,0.001128651040102624,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,1992,P,1w,0.014128901806223086,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,1992,P,1m,0.016575535869026922,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,1992,P,3m,0.04320870996569438,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,1992,P,6m,0.008098048894485357,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,1992,P,1y,0.06121563079704051,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,1994,M,1d,0.010275440079004088,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+DXY,1994,M,1w,0.024078192999505817,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+DXY,1994,M,1m,0.034671062660737,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+DXY,1994,M,3m,0.023171537581224654,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+DXY,1994,M,6m,-0.05842209919066762,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+DXY,1994,M,1y,-0.034113658353451266,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+DXY,1996,P,1d,-0.0003435302678530738,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+DXY,1996,P,1w,-0.0060867118479084785,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+DXY,1996,P,1m,0.016690722652129755,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+DXY,1996,P,3m,0.06322101192249205,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+DXY,1996,P,6m,0.10675642599000704,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+DXY,1996,P,1y,0.10942832288900488,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+DXY,1998,M,1d,0.0023398605680557787,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+DXY,1998,M,1w,0.01888135075764325,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+DXY,1998,M,1m,0.009643438443029086,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+DXY,1998,M,3m,0.022844281016864545,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+DXY,1998,M,6m,0.07218938928635509,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+DXY,1998,M,1y,0.046093908932058725,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+DXY,2000,P,1d,0.006127369452245789,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+DXY,2000,P,1w,0.006041311065154646,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+DXY,2000,P,1m,-0.01931624223896838,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+DXY,2000,P,3m,-0.04198769686178649,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+DXY,2000,P,6m,-0.001732775961324734,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+DXY,2000,P,1y,-0.006165079244219802,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+DXY,2002,M,1d,-0.0025535954757059764,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+DXY,2002,M,1w,-0.011494916363660164,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+DXY,2002,M,1m,0.002547019351054035,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+DXY,2002,M,3m,-0.060547890327070086,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+DXY,2002,M,6m,-0.10224833999094465,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+DXY,2002,M,1y,-0.13251987128496182,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+DXY,2004,P,1d,-0.009049885832357751,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+DXY,2004,P,1w,-0.013902206589140046,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+DXY,2004,P,1m,-0.046826535687781126,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+DXY,2004,P,3m,-0.023558329038738907,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+DXY,2004,P,6m,-0.013190660558040917,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+DXY,2004,P,1y,0.04316389416612665,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+DXY,2006,M,1d,-0.0002340979008822231,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+DXY,2006,M,1w,-0.0022265485667048415,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+DXY,2006,M,1m,-0.03163169439582671,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+DXY,2006,M,3m,-0.007991584475199617,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+DXY,2006,M,6m,-0.04073425170007903,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+DXY,2006,M,1y,-0.11643780107545548,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+DXY,2008,P,1d,-0.0020071813758968282,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,2008,P,1w,0.026652737809565716,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,2008,P,1m,0.019390908356614712,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,2008,P,3m,0.014985047515789374,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,2008,P,6m,-0.009957364535431473,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,2008,P,1y,-0.11407441580491828,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+DXY,2010,M,1d,-0.003133133850223642,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+DXY,2010,M,1w,0.009341028008416076,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+DXY,2010,M,1m,0.04560721247084241,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+DXY,2010,M,3m,0.005718789012439662,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+DXY,2010,M,6m,-0.049292147569401895,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+DXY,2010,M,1y,0.007013938401695696,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+DXY,2012,P,1d,0.0018591010290570414,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+DXY,2012,P,1w,0.005813625299937891,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+DXY,2012,P,1m,-0.004351327412022176,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+DXY,2012,P,3m,-0.005223869602962626,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+DXY,2012,P,6m,0.026684573341973328,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+DXY,2012,P,1y,-0.0016139708043403913,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+DXY,2014,M,1d,0.005274626025406656,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+DXY,2014,M,1w,0.006303332034427757,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+DXY,2014,M,1m,0.01958160914633885,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+DXY,2014,M,3m,0.08503572220269327,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+DXY,2014,M,6m,0.08419065346669385,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+DXY,2014,M,1y,0.11877886747045993,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+DXY,2016,P,1d,0.006518656080078563,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+DXY,2016,P,1w,0.025723948264940035,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+DXY,2016,P,1m,0.037210320848859404,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+DXY,2016,P,3m,0.029600493814678216,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+DXY,2016,P,6m,0.014104027469335262,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+DXY,2016,P,1y,-0.035573154029252416,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+DXY,2018,M,1d,-0.003327786924321495,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+DXY,2018,M,1w,0.010123042164218509,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+DXY,2018,M,1m,0.0019706736616962772,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+DXY,2018,M,3m,0.003316749478623086,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+DXY,2018,M,6m,0.010431306859094254,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+DXY,2018,M,1y,0.01871904605040711,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+DXY,2020,P,1d,-0.0014976402523354752,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+DXY,2020,P,1w,-0.00858838385422979,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+DXY,2020,P,1m,-0.030828490807825817,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+DXY,2020,P,3m,-0.021829311281731593,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+DXY,2020,P,6m,-0.028186213931880175,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+DXY,2020,P,1y,0.003308231527283889,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+DXY,2022,M,1d,0.008448070235228642,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+DXY,2022,M,1w,-0.02981427342494187,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+DXY,2022,M,1m,-0.04525242534956095,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+DXY,2022,M,3m,-0.06015722012664513,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+DXY,2022,M,6m,-0.0714590129589118,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+DXY,2022,M,1y,-0.03443015324031564,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+DXY,2024,P,1d,0.016018741767101052,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+DXY,2024,P,1w,0.02482937463340834,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+DXY,2024,P,1m,0.02190113785678611,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+DXY,2024,P,3m,0.04045840274843546,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+DXY,2024,P,6m,-0.02724856237561169,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+DXY,2024,P,1y,-0.031630191068941445,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+US10Y,1962,M,1d,0.0,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1962,M,1w,0.0,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1962,M,1m,0.0,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1962,M,3m,0.0,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1962,M,6m,1.9999980926513672,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1962,M,1y,24.99997615814209,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1964,P,1d,0.0,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1964,P,1w,-1.0000228881835938,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1964,P,1m,2.9999732971191406,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1964,P,3m,5.999994277954102,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1964,P,6m,4.999971389770508,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1964,P,1y,29.999971389770508,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1966,M,1d,0.9999752044677734,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1966,M,1w,10.99996566772461,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1966,M,1m,-5.999994277954102,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1966,M,3m,-57.99999237060547,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1966,M,6m,-28.999996185302734,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1966,M,1y,75.99997520446777,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1968,P,1d,-1.0000228881835938,R,D,D,,D,D,D,unified_D,divided,True,False,False,1,0
+US10Y,1968,P,1w,2.9999732971191406,R,D,D,,D,D,D,unified_D,divided,True,False,False,1,0
+US10Y,1968,P,1m,29.999971389770508,R,D,D,,D,D,D,unified_D,divided,True,False,False,1,0
+US10Y,1968,P,3m,48.00000190734863,R,D,D,,D,D,D,unified_D,divided,True,False,False,1,0
+US10Y,1968,P,6m,73.00000190734863,R,D,D,,D,D,D,unified_D,divided,True,False,False,1,0
+US10Y,1968,P,1y,167.9999828338623,R,D,D,,D,D,D,unified_D,divided,True,False,False,1,0
+US10Y,1970,M,1d,-0.9999752044677734,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1970,M,1w,-17.999982833862305,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1970,M,1m,-102.99997329711914,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1970,M,3m,-113.99998664855957,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1970,M,6m,-98.9999771118164,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1970,M,1y,-146.99997901916504,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1972,P,1d,3.000020980834961,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1972,P,1w,-0.9999752044677734,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1972,P,1m,3.9999961853027344,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1972,P,3m,36.00001335144043,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1972,P,6m,55.9999942779541,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1972,P,1y,51.99999809265137,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1974,M,1d,-3.9999961853027344,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1974,M,1w,-5.000019073486328,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1974,M,1m,-21.000003814697266,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1974,M,3m,-37.00003623962402,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1974,M,6m,27.99997329711914,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1974,M,1y,9.999990463256836,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1976,P,1d,5.999994277954102,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,1976,P,1w,7.999992370605469,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,1976,P,1m,-51.99999809265137,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,1976,P,3m,8.999967575073242,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,1976,P,6m,6.999969482421875,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,1976,P,1y,29.999971389770508,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,1978,M,1d,0.9999275207519531,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1978,M,1w,-3.0000686645507812,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1978,M,1m,3.9999961853027344,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1978,M,3m,23.999977111816406,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1978,M,6m,50.99992752075195,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1978,M,1y,177.99997329711914,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+US10Y,1980,P,1d,14.999961853027344,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+US10Y,1980,P,1w,1.0000228881835938,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+US10Y,1980,P,1m,39.00003433227539,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+US10Y,1980,P,3m,48.999977111816406,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+US10Y,1980,P,6m,176.99995040893555,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+US10Y,1980,P,1y,93.00003051757812,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+US10Y,1982,M,1d,-10.000038146972656,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+US10Y,1982,M,1w,-5.000019073486328,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+US10Y,1982,M,1m,-9.000015258789062,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+US10Y,1982,M,3m,31.999969482421875,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+US10Y,1982,M,6m,-44.00005340576172,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+US10Y,1982,M,1y,113.99993896484375,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+US10Y,1984,P,1d,11.999988555908203,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+US10Y,1984,P,1w,21.000003814697266,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+US10Y,1984,P,1m,9.999942779541016,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+US10Y,1984,P,3m,-23.000049591064453,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+US10Y,1984,P,6m,-56.00004196166992,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+US10Y,1984,P,1y,-182.00006484985352,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+US10Y,1986,M,1d,-7.000017166137695,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+US10Y,1986,M,1w,3.9999961853027344,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+US10Y,1986,M,1m,-19.0000057220459,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+US10Y,1986,M,3m,-11.999988555908203,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+US10Y,1986,M,6m,112.00003623962402,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+US10Y,1986,M,1y,145.0000286102295,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+US10Y,1988,P,1d,0.0,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1988,P,1w,9.000015258789062,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1988,P,1m,15.999984741210938,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1988,P,3m,27.99997329711914,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1988,P,6m,-9.999942779541016,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1988,P,1y,-98.9999771118164,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1990,M,1d,4.9999237060546875,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1990,M,1w,-16.000080108642578,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1990,M,1m,-49.00007247924805,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1990,M,3m,-75.00004768371582,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1990,M,6m,-40.000057220458984,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1990,M,1y,-111.00006103515625,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+US10Y,1992,P,1d,1.9999980926513672,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,1992,P,1w,3.9999961853027344,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,1992,P,1m,-2.9999732971191406,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,1992,P,3m,-54.99997138977051,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,1992,P,6m,-94.99998092651367,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,1992,P,1y,-114.19997215270996,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,1994,M,1d,-6.2000274658203125,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+US10Y,1994,M,1w,-9.200000762939453,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+US10Y,1994,M,1m,-17.500019073486328,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+US10Y,1994,M,3m,-47.39999771118164,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+US10Y,1994,M,6m,-134.89999771118164,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+US10Y,1994,M,1y,-208.20002555847168,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+US10Y,1996,P,1d,0.8000373840332031,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+US10Y,1996,P,1w,-8.499956130981445,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+US10Y,1996,P,1m,-3.1999588012695312,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+US10Y,1996,P,3m,12.000036239624023,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+US10Y,1996,P,6m,37.800025939941406,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+US10Y,1996,P,1y,-38.79995346069336,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+US10Y,1998,M,1d,13.900041580200195,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+US10Y,1998,M,1w,7.800006866455078,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+US10Y,1998,M,1m,-13.299989700317383,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+US10Y,1998,M,3m,19.20003890991211,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+US10Y,1998,M,6m,79.50000762939453,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+US10Y,1998,M,1y,116.50004386901855,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+US10Y,2000,P,1d,-0.9000301361083984,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+US10Y,2000,P,1w,-11.500024795532227,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+US10Y,2000,P,1m,-56.00004196166992,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+US10Y,2000,P,3m,-76.0000228881836,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+US10Y,2000,P,6m,-58.70003700256348,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+US10Y,2000,P,1y,-149.10001754760742,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+US10Y,2002,M,1d,-4.600000381469727,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+US10Y,2002,M,1w,-22.999978065490723,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+US10Y,2002,M,1m,3.299999237060547,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+US10Y,2002,M,3m,-13.599991798400879,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+US10Y,2002,M,6m,-40.99998474121094,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+US10Y,2002,M,1y,26.900005340576172,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+US10Y,2004,P,1d,-0.49996376037597656,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+US10Y,2004,P,1w,14.300012588500977,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+US10Y,2004,P,1m,32.200002670288086,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+US10Y,2004,P,3m,6.500005722045898,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+US10Y,2004,P,6m,11.100006103515625,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+US10Y,2004,P,1y,53.50003242492676,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+US10Y,2006,M,1d,-2.6000022888183594,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+US10Y,2006,M,1w,-9.100008010864258,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+US10Y,2006,M,1m,-17.600011825561523,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+US10Y,2006,M,3m,12.5,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+US10Y,2006,M,6m,1.100015640258789,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+US10Y,2006,M,1y,-38.60001564025879,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+US10Y,2008,P,1d,-7.100009918212891,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,2008,P,1w,-0.9999990463256836,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,2008,P,1m,-119.5000171661377,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,2008,P,3m,-86.50000095367432,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,2008,P,6m,-47.00000286102295,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,2008,P,1y,-21.900010108947754,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+US10Y,2010,M,1d,2.499985694885254,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+US10Y,2010,M,1w,6.499981880187988,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+US10Y,2010,M,1m,40.599989891052246,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+US10Y,2010,M,3m,89.49999809265137,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+US10Y,2010,M,6m,62.89999485015869,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+US10Y,2010,M,1y,-59.30001735687256,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+US10Y,2012,P,1d,-11.000001430511475,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+US10Y,2012,P,1w,-15.299999713897705,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+US10Y,2012,P,1m,-16.100001335144043,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+US10Y,2012,P,3m,20.899999141693115,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+US10Y,2012,P,6m,7.0999979972839355,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+US10Y,2012,P,1y,89.80001211166382,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+US10Y,2014,M,1d,0.7999897003173828,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+US10Y,2014,M,1w,1.7999887466430664,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+US10Y,2014,M,1m,-8.500003814697266,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+US10Y,2014,M,3m,-52.699995040893555,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+US10Y,2014,M,6m,-15.799999237060547,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+US10Y,2014,M,1y,-11.19999885559082,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+US10Y,2016,P,1d,21.000003814697266,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+US10Y,2016,P,1w,36.100006103515625,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+US10Y,2016,P,1m,60.19999980926514,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+US10Y,2016,P,3m,54.69999313354492,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+US10Y,2016,P,6m,47.300004959106445,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+US10Y,2016,P,1y,46.900010108947754,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+US10Y,2018,M,1d,-0.09999275207519531,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+US10Y,2018,M,1w,-6.90000057220459,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+US10Y,2018,M,1m,-36.40000820159912,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+US10Y,2018,M,3m,-58.20000171661377,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+US10Y,2018,M,6m,-75.90000629425049,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+US10Y,2018,M,1y,-128.7999987602234,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+US10Y,2020,P,1d,-11.400002241134644,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+US10Y,2020,P,1w,8.99999737739563,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+US10Y,2020,P,1m,3.7999987602233887,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+US10Y,2020,P,3m,25.700002908706665,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+US10Y,2020,P,6m,67.89999604225159,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+US10Y,2020,P,1y,69.69999670982361,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+US10Y,2022,M,1d,2.500009536743164,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+US10Y,2022,M,1w,-32.69999027252197,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+US10Y,2022,M,1m,-63.499999046325684,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+US10Y,2022,M,3m,-44.299983978271484,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+US10Y,2022,M,6m,-72.89998531341553,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+US10Y,2022,M,1y,50.4000186920166,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+US10Y,2024,P,1d,13.700008392333984,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+US10Y,2024,P,1w,14.300012588500977,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+US10Y,2024,P,1m,-10.900020599365234,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+US10Y,2024,P,3m,19.79999542236328,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+US10Y,2024,P,6m,8.599996566772461,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+US10Y,2024,P,1y,-19.60000991821289,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+BTC,2014,M,1d,0.02685022019464371,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+BTC,2014,M,1w,0.10667134354531894,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+BTC,2014,M,1m,0.11184970624168396,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+BTC,2014,M,3m,-0.37445250507194605,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+BTC,2014,M,6m,-0.33623807174297443,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+BTC,2014,M,1y,0.21937961179855214,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+BTC,2016,P,1d,0.018735864175560887,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+BTC,2016,P,1w,0.0024917876517604287,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+BTC,2016,P,1m,0.0823910125718644,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+BTC,2016,P,3m,0.40224604443675793,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+BTC,2016,P,6m,0.9053783404733481,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+BTC,2016,P,1y,2.352218235269017,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+BTC,2018,M,1d,0.010642787457474817,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+BTC,2018,M,1w,-0.015837393735697175,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+BTC,2018,M,1m,-0.6070116621658123,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+BTC,2018,M,3m,-0.6226813077757395,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+BTC,2018,M,6m,-0.10285413137519182,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+BTC,2018,M,1y,0.37075367459776426,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+BTC,2020,P,1d,0.013061444695718672,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+BTC,2020,P,1w,0.09175696407254746,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+BTC,2020,P,1m,0.33210938846890986,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+BTC,2020,P,3m,0.9343214178195925,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+BTC,2020,P,6m,1.3410643145652925,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+BTC,2020,P,1y,1.5071580974876109,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+BTC,2022,M,1d,-0.15488954817014716,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+BTC,2022,M,1w,-0.09359638790812923,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+BTC,2022,M,1m,-0.07314544774017272,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+BTC,2022,M,3m,0.22692047215256322,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+BTC,2022,M,6m,0.3999439132097779,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+BTC,2022,M,1y,0.6538980295984684,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+BTC,2024,P,1d,0.08666903126846402,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+BTC,2024,P,1w,0.23753053290429388,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+BTC,2024,P,1m,0.33120815430898864,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+BTC,2024,P,3m,0.34435464177237174,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+BTC,2024,P,6m,0.33336855349633915,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+BTC,2024,P,1y,0.40404629408069115,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+PAXG,2020,P,1d,-0.00010600277826333493,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+PAXG,2020,P,1w,-0.018002532266229155,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+PAXG,2020,P,1m,-0.04015994898141769,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+PAXG,2020,P,3m,-0.034507889502107945,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+PAXG,2020,P,6m,-0.07115554053918008,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+PAXG,2020,P,1y,-0.07481625163365561,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+PAXG,2022,M,1d,-0.0027805478031230906,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+PAXG,2022,M,1w,0.04191344636308436,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+PAXG,2022,M,1m,0.05044858652715967,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+PAXG,2022,M,3m,0.09004259296275471,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+PAXG,2022,M,6m,0.1818870242603258,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+PAXG,2022,M,1y,0.12731680228682674,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+PAXG,2024,P,1d,-0.029193864633578124,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+PAXG,2024,P,1w,-0.0651664089419867,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+PAXG,2024,P,1m,-0.038250230322769765,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+PAXG,2024,P,3m,0.04221075510833221,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+PAXG,2024,P,6m,0.22008226278589613,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+PAXG,2024,P,1y,0.37281736144032573,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+GOLD_monthly,1972,P,1m,-0.031252543504104426,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1972,P,3m,0.0,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1972,P,6m,0.3364722366212129,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1972,P,1y,0.43078291609245434,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1974,M,1m,0.1351024848565638,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1974,M,3m,0.10157979281792023,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1974,M,6m,0.06689423483003022,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1974,M,1y,-0.10605957196032421,R,D,D,Ford (R) after Nixon resignation,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1976,P,1m,0.11394425934921769,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD_monthly,1976,P,3m,0.12921173148000625,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD_monthly,1976,P,6m,0.25035611483909453,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD_monthly,1976,P,1y,0.3153140111138668,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD_monthly,1978,M,1m,-0.09707384869182166,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+GOLD_monthly,1978,M,3m,0.0,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+GOLD_monthly,1978,M,6m,0.05151353445010796,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+GOLD_monthly,1978,M,1y,0.54631182230906,D,D,D,,D,D,D,unified_D,unified_D,False,False,False,0,0
+GOLD_monthly,1980,P,1m,-0.05600219011528476,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+GOLD_monthly,1980,P,3m,-0.17118859992440225,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+GOLD_monthly,1980,P,6m,-0.2871779131267588,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+GOLD_monthly,1980,P,1y,-0.4115349294752401,R,D,R,,D,D,D,unified_D,divided,True,False,True,2,1
+GOLD_monthly,1982,M,1m,-0.01672679380531351,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1982,M,3m,0.13086195606974943,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1982,M,6m,0.025732413966478032,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1982,M,1y,-0.068654404738078,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1984,P,1m,0.0029282597790883597,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1984,P,3m,-0.11814967177414766,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1984,P,6m,-0.04192230638626336,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1984,P,1y,-0.044985095916809104,R,D,R,,R,D,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1986,M,1m,-0.06328144994752011,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+GOLD_monthly,1986,M,3m,-0.03846628082779605,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+GOLD_monthly,1986,M,6m,0.03248545514448831,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+GOLD_monthly,1986,M,1y,0.09230395035539846,R,D,D,,R,D,R,divided,divided,False,False,True,1,1
+GOLD_monthly,1988,P,1m,0.031441525834819094,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1988,P,3m,-0.0073983074814449245,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1988,P,6m,-0.0581706328548681,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1988,P,1y,-0.10345133738802476,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1990,M,1m,0.002621233479874287,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1990,M,3m,0.007843177461025879,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1990,M,6m,-0.0622663887260007,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1990,M,1y,-0.05947698663842206,R,D,D,,R,D,D,divided,divided,False,False,False,0,0
+GOLD_monthly,1992,P,1m,-0.026511125548331967,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD_monthly,1992,P,3m,-0.04458390660802643,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD_monthly,1992,P,6m,-0.00583092031079321,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD_monthly,1992,P,1y,0.056512210263342404,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD_monthly,1994,M,1m,-0.015504186535965199,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+GOLD_monthly,1994,M,3m,-0.028610534041265775,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+GOLD_monthly,1994,M,6m,0.0025608208616736505,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+GOLD_monthly,1994,M,1y,-0.01811174994304617,D,R,R,,D,D,D,unified_D,divided,False,True,True,2,2
+GOLD_monthly,1996,P,1m,-0.007905179507113261,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1996,P,3m,-0.0706815856512852,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1996,P,6m,-0.10215771775330262,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1996,P,1y,-0.15897419279696348,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1998,M,1m,-0.006779686985378804,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1998,M,3m,-0.03087723856443923,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1998,M,6m,-0.0449125566808228,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+GOLD_monthly,1998,M,1y,0.049433457855173744,D,R,R,,D,R,R,divided,divided,False,False,False,0,0
+GOLD_monthly,2000,P,1m,-0.014925650216675706,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+GOLD_monthly,2000,P,3m,-0.01869213301215252,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+GOLD_monthly,2000,P,6m,-0.037740327982847086,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+GOLD_monthly,2000,P,1y,0.047024938644862777,R,R,R,Senate 50-50 with R VP; D control from June 2001 (Jeffords),D,R,R,divided,unified_R,True,False,False,1,0
+GOLD_monthly,2002,M,1m,0.006289328907563918,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+GOLD_monthly,2002,M,3m,0.11883400790235855,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+GOLD_monthly,2002,M,6m,0.03411183450686312,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+GOLD_monthly,2002,M,1y,0.17863443120514563,R,R,R,Senate was D going in (Jeffords switch),R,R,D,divided,unified_R,False,False,True,1,0
+GOLD_monthly,2004,P,1m,0.04424470179775742,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+GOLD_monthly,2004,P,3m,0.009478743954543739,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+GOLD_monthly,2004,P,6m,0.021202207650602906,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+GOLD_monthly,2004,P,1y,0.1124779834266903,R,R,R,,R,R,R,unified_R,unified_R,False,False,False,0,0
+GOLD_monthly,2006,M,1m,0.06922037689118601,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+GOLD_monthly,2006,M,3m,0.07398607296420047,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+GOLD_monthly,2006,M,6m,0.14730133798168354,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+GOLD_monthly,2006,M,1y,0.25339795967201206,R,D,D,,R,R,R,unified_R,divided,False,True,True,2,2
+GOLD_monthly,2008,P,1m,-0.05869031040826296,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD_monthly,2008,P,3m,0.06244525371430649,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD_monthly,2008,P,6m,0.0978977944562368,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD_monthly,2008,P,1y,0.2565327867308236,D,D,D,,R,D,D,divided,unified_D,True,False,False,1,0
+GOLD_monthly,2010,M,1m,0.02064970129054354,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD_monthly,2010,M,3m,0.013323661198470664,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD_monthly,2010,M,6m,0.09855649673617174,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD_monthly,2010,M,1y,0.2162645051951609,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD_monthly,2012,P,1m,-0.014413625146380463,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+GOLD_monthly,2012,P,3m,-0.04387951648940966,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+GOLD_monthly,2012,P,6m,-0.16046709474101942,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+GOLD_monthly,2012,P,1y,-0.28254360839077547,D,R,D,,D,R,D,divided,divided,False,False,False,0,0
+GOLD_monthly,2014,M,1m,-0.03922071315328127,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+GOLD_monthly,2014,M,3m,0.023454370735370544,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+GOLD_monthly,2014,M,6m,-0.019000984704026412,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+GOLD_monthly,2014,M,1y,-0.05293129639178898,D,R,R,,D,R,D,divided,divided,False,False,True,1,1
+GOLD_monthly,2016,P,1m,-0.023154727076597614,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+GOLD_monthly,2016,P,3m,-0.06101933269584399,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+GOLD_monthly,2016,P,6m,0.0,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+GOLD_monthly,2016,P,1y,0.01020817659252385,R,R,R,,D,R,R,divided,unified_R,True,False,False,1,0
+GOLD_monthly,2018,M,1m,0.0049261183360557815,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+GOLD_monthly,2018,M,3m,0.061447328567898286,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+GOLD_monthly,2018,M,6m,0.05679254902291589,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+GOLD_monthly,2018,M,1y,0.20738213005013803,R,D,R,,R,R,R,unified_R,divided,False,True,False,1,1
+GOLD_monthly,2020,P,1m,-0.018056783747242726,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+GOLD_monthly,2020,P,3m,-0.017521021612809225,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+GOLD_monthly,2020,P,6m,-0.07654007712233438,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+GOLD_monthly,2020,P,1y,-0.06692733699988054,D,D,D,Senate 50-50 with D VP after Jan 2021 Georgia runoffs,R,D,R,divided,unified_D,True,False,True,2,1
+GOLD_monthly,2022,M,1m,0.03600270808430613,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD_monthly,2022,M,3m,0.13157635778871926,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD_monthly,2022,M,6m,0.18392283816092841,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD_monthly,2022,M,1y,0.14101533714965198,D,R,D,,D,D,D,unified_D,divided,False,True,False,1,1
+GOLD_monthly,2024,P,1m,-0.014604266306859287,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+GOLD_monthly,2024,P,3m,0.007407441277861818,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+GOLD_monthly,2024,P,6m,0.17921885495644377,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1
+GOLD_monthly,2024,P,1y,0.4111490477898752,R,R,R,,D,R,D,divided,unified_R,True,False,True,2,1

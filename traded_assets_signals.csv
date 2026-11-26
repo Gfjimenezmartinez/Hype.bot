@@ -1,0 +1,22 @@
+asset,price,history_days,regime,garch_daily_vol_pct,kalman_mrac_5d_pct,trend,trend_strength,quantile_extreme,price_vs_4h_ema50,ret_1w_pct,ret_1m_pct
+AAVE,111.65,2220,Mean-Revert,4.1,13.31,BEARISH,0.127,-,below,-17.8,-31.3
+APT,0.5356,1486,Mean-Revert,4.91,20.43,BEARISH,0.128,LONG,below,-21.9,-43.7
+ARB,0.14496,1331,Mean-Revert,4.89,16.26,NEUTRAL,0.0,LONG,below,-20.5,-31.3
+AVAX,8.2259,2243,Mean-Revert,5.05,10.14,NEUTRAL,0.0,LONG,below,-8.6,-25.1
+BTC,68275.0,5552,Mean-Revert,2.59,9.88,BEARISH,0.117,-,below,-11.3,-18.2
+ETH,1928.7,3375,Mean-Revert,3.03,10.59,BEARISH,0.143,-,below,-15.2,-22.2
+ETHFI,0.57093,970,Crisis/High-Vol,5.08,16.58,NEUTRAL,0.0,LONG,below,-16.2,-25.1
+GRAM,1.0923,134,Crisis/High-Vol,3.38,5.39,NEUTRAL,0.0,-,below,-2.1,-24.5
+HYPE,71.642,708,Low-Vol Trend,4.28,9.42,BEARISH,0.125,-,below,-10.4,-14.7
+INJ,8.0687,2214,Low-Vol Trend,5.47,10.79,BULLISH,0.052,LONG,below,-13.8,-16.7
+JUP,0.26479,1076,Mean-Revert,4.73,2.59,NEUTRAL,0.0,-,below,2.8,-19.4
+KPEPE,0.004405,1288,Mean-Revert,7.42,19.95,NEUTRAL,0.0,LONG,below,-19.5,-4.3
+LIT,3.2385,326,Low-Vol Trend,6.42,8.78,NEUTRAL,0.0,LONG,below,-13.4,-5.3
+ONDO,0.33895,1028,Mean-Revert,7.16,17.42,BEARISH,0.122,LONG,below,-15.8,-34.6
+PAXG,3876.7,2268,Mean-Revert,1.47,3.14,NEUTRAL,0.0,-,below,-5.8,-7.9
+SOL,78.123,2285,Mean-Revert,3.2,13.05,BEARISH,0.158,LONG,below,-15.9,-28.4
+SUI,0.79569,1290,Low-Vol Trend,3.63,8.9,BEARISH,0.091,-,below,-9.9,-25.5
+TAO,214.67,998,Mean-Revert,5.35,12.36,BEARISH,0.062,LONG,below,-13.2,-30.5
+WLFI,0.047118,447,Low-Vol Trend,2.49,0.7,NEUTRAL,0.0,-,below,1.3,-18.1
+XMR,528.9,2800,Low-Vol Trend,3.87,14.12,BEARISH,0.134,-,below,-14.9,-6.9
+ZEC,933.7,2794,Mean-Revert,6.57,25.62,BEARISH,0.25,-,below,-31.4,-29.2
