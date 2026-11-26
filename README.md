@@ -93,12 +93,13 @@ python run_all.py                    # all bots, loop forever (one process, shar
 python run_all.py --once --force     # one immediate decision cycle per bot (smoke test)
 python scoreboard.py                 # grades -> also writes scoreboard.md
 python health.py                     # exit 1 if any bot is stale or erroring
+python audit.py                      # independent recomputation: accounting, risk, control, funding, decisions
 python -m pytest -q tests            # fills, gaps, funding, group legs, each signal
 .\start_lab.ps1                      # self-restarting loop (logs\lab_wrapper.log)
 .\register_lab_task.ps1              # start the lab at log-on via Task Scheduler (run once)
 ```
 
-Each bot writes to `bots/<bot>/data/`: `trades.csv` (one row per closed leg, with
+Each bot writes to `C:\Users\lfjim\.cryptobotslab\data\<bot>\` (outside OneDrive, whose syncing caused file-lock crashes): `trades.csv` (one row per closed leg, with
 R, MFE/MAE, fees and funding), `equity.csv` (every 15 min), `state.json` (open
 positions, survives restarts), `heartbeat.json` and `bot.log`.
 
