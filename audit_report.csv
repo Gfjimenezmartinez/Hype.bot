@@ -1,21 +1,34 @@
 group,check,result,detail
-A,b0_random_baseline,PASS,cash 9999.1388 vs expected 9999.1388
+A,b0_random_baseline,PASS,cash 9997.7261 vs expected 9997.7261
 B,b0_random_baseline ADA stop side,PASS,LONG entry 0.149745 stop 0.143541
 B,b0_random_baseline ADA target side,PASS,entry 0.149745 target 0.162063
 B,b0_random_baseline ADA risk_usd,PASS,
-C,b0_random_baseline gross <= 3x,PASS,gross 1842 equity 9978 (0.18x)
+B,b0_random_baseline XRP stop side,PASS,SHORT entry 0.952384 stop 0.987474
+B,b0_random_baseline XRP target side,PASS,entry 0.952384 target 0.882777
+B,b0_random_baseline XRP risk_usd,PASS,
+C,b0_random_baseline gross <= 3x,PASS,gross 4928 equity 9964 (0.49x)
 C,b0_random_baseline ADA notional <= 1x,PASS,1863
 C,b0_random_baseline ADA risk <= 1% x mult,PASS,risk 77.2 limit 79.1 (mult 0.768)
+C,b0_random_baseline XRP notional <= 1x,PASS,3066
+C,b0_random_baseline XRP risk <= 1% x mult,PASS,risk 113.0 limit 116.0 (mult 1.1264)
 D,b0_random_baseline ADA ctrl mult,PASS,"pull -0.1435 -> expected 0.7680, logged 0.768, used 0.768"
-F,b0_random_baseline ADA checked,PASS,last bar check 1 min ago
-F,b0_random_baseline ADA time stop,PASS,held 1.3h / 48h
-A,b0_random_baseline:shadow,PASS,cash 9998.8786 vs expected 9998.8786
+D,b0_random_baseline XRP ctrl mult,PASS,"pull -0.0738 -> expected 1.1264, logged 1.1264, used 1.1264"
+F,b0_random_baseline ADA checked,PASS,last bar check 8 min ago (nearest level 3.3% away)
+F,b0_random_baseline ADA time stop,PASS,held 3.2h / 48h
+F,b0_random_baseline XRP checked,PASS,last bar check 23 min ago (nearest level 3.1% away)
+F,b0_random_baseline XRP time stop,PASS,held 0.7h / 48h
+A,b0_random_baseline:shadow,PASS,cash 9997.6118 vs expected 9997.6118
 B,b0_random_baseline:shadow ADA stop side,PASS,LONG entry 0.149745 stop 0.143541
 B,b0_random_baseline:shadow ADA target side,PASS,entry 0.149745 target 0.162063
 B,b0_random_baseline:shadow ADA risk_usd,PASS,
-F,b0_random_baseline:shadow ADA checked,PASS,last bar check 0 min ago
-F,b0_random_baseline:shadow ADA time stop,PASS,held 1.3h / 48h
-A,b10_vol_target_tsmom,PASS,cash 9997.1234 vs expected 9997.1234
+B,b0_random_baseline:shadow XRP stop side,PASS,SHORT entry 0.952384 stop 0.987474
+B,b0_random_baseline:shadow XRP target side,PASS,entry 0.952384 target 0.882777
+B,b0_random_baseline:shadow XRP risk_usd,PASS,
+F,b0_random_baseline:shadow ADA checked,PASS,last bar check 8 min ago (nearest level 3.3% away)
+F,b0_random_baseline:shadow ADA time stop,PASS,held 3.2h / 48h
+F,b0_random_baseline:shadow XRP checked,PASS,last bar check 23 min ago (nearest level 3.1% away)
+F,b0_random_baseline:shadow XRP time stop,PASS,held 0.7h / 48h
+A,b10_vol_target_tsmom,PASS,cash 9997.1480 vs expected 9997.1480
 B,b10_vol_target_tsmom TRX stop side,PASS,SHORT entry 0.303644 stop 0.379631
 B,b10_vol_target_tsmom TRX risk_usd,PASS,
 B,b10_vol_target_tsmom BTC stop side,PASS,SHORT entry 60998.3 stop 76263.1
@@ -44,7 +57,7 @@ B,b10_vol_target_tsmom HYPE stop side,PASS,SHORT entry 61.9821 stop 77.4931
 B,b10_vol_target_tsmom HYPE risk_usd,PASS,
 B,b10_vol_target_tsmom AVAX stop side,PASS,SHORT entry 6.70666 stop 8.385
 B,b10_vol_target_tsmom AVAX risk_usd,PASS,
-C,b10_vol_target_tsmom gross <= 3x,PASS,gross 6378 equity 10047 (0.63x)
+C,b10_vol_target_tsmom gross <= 3x,PASS,gross 6409 equity 10016 (0.64x)
 C,b10_vol_target_tsmom TRX notional <= 1x,PASS,801
 C,b10_vol_target_tsmom BTC notional <= 1x,PASS,746
 C,b10_vol_target_tsmom BNB notional <= 1x,PASS,629
@@ -59,21 +72,21 @@ C,b10_vol_target_tsmom SUI notional <= 1x,PASS,365
 C,b10_vol_target_tsmom LINK notional <= 1x,PASS,138
 C,b10_vol_target_tsmom HYPE notional <= 1x,PASS,136
 C,b10_vol_target_tsmom AVAX notional <= 1x,PASS,125
-F,b10_vol_target_tsmom TRX checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom BTC checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom BNB checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom ETH checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom SOL checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom XRP checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom DOGE checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom LTC checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom BCH checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom ADA checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom SUI checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom LINK checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom HYPE checked,PASS,last bar check 53 min ago
-F,b10_vol_target_tsmom AVAX checked,PASS,last bar check 53 min ago
-A,b11_low_vol_factor,PASS,cash 9992.0658 vs expected 9992.0658
+F,b10_vol_target_tsmom TRX checked,PASS,last bar check 40 min ago (nearest level 24.7% away)
+F,b10_vol_target_tsmom BTC checked,PASS,last bar check 40 min ago (nearest level 25.3% away)
+F,b10_vol_target_tsmom BNB checked,PASS,last bar check 40 min ago (nearest level 26.0% away)
+F,b10_vol_target_tsmom ETH checked,PASS,last bar check 40 min ago (nearest level 25.4% away)
+F,b10_vol_target_tsmom SOL checked,PASS,last bar check 40 min ago (nearest level 25.3% away)
+F,b10_vol_target_tsmom XRP checked,PASS,last bar check 40 min ago (nearest level 25.8% away)
+F,b10_vol_target_tsmom DOGE checked,PASS,last bar check 40 min ago (nearest level 25.4% away)
+F,b10_vol_target_tsmom LTC checked,PASS,last bar check 40 min ago (nearest level 25.0% away)
+F,b10_vol_target_tsmom BCH checked,PASS,last bar check 40 min ago (nearest level 25.3% away)
+F,b10_vol_target_tsmom ADA checked,PASS,last bar check 40 min ago (nearest level 26.1% away)
+F,b10_vol_target_tsmom SUI checked,PASS,last bar check 40 min ago (nearest level 25.3% away)
+F,b10_vol_target_tsmom LINK checked,PASS,last bar check 40 min ago (nearest level 25.3% away)
+F,b10_vol_target_tsmom HYPE checked,PASS,last bar check 40 min ago (nearest level 26.1% away)
+F,b10_vol_target_tsmom AVAX checked,PASS,last bar check 40 min ago (nearest level 25.6% away)
+A,b11_low_vol_factor,PASS,cash 9990.1711 vs expected 9990.1711
 B,b11_low_vol_factor PAXG stop side,PASS,LONG entry 3593.17 stop 2514.71
 B,b11_low_vol_factor PAXG risk_usd,PASS,
 B,b11_low_vol_factor BTC stop side,PASS,LONG entry 60962.7 stop 42665.3
@@ -94,7 +107,7 @@ B,b11_low_vol_factor VVV stop side,PASS,SHORT entry 27.8294 stop 36.1855
 B,b11_low_vol_factor VVV risk_usd,PASS,
 B,b11_low_vol_factor BIGTIME stop side,PASS,SHORT entry 0.00573485 stop 0.0074568
 B,b11_low_vol_factor BIGTIME risk_usd,PASS,
-C,b11_low_vol_factor gross <= 3x,PASS,gross 14877 equity 9933 (1.50x)
+C,b11_low_vol_factor gross <= 3x,PASS,gross 14903 equity 9992 (1.49x)
 C,b11_low_vol_factor PAXG notional <= 1x,PASS,3502
 C,b11_low_vol_factor BTC notional <= 1x,PASS,2264
 C,b11_low_vol_factor BNB notional <= 1x,PASS,1894
@@ -105,17 +118,17 @@ C,b11_low_vol_factor ZRO notional <= 1x,PASS,917
 C,b11_low_vol_factor MON notional <= 1x,PASS,867
 C,b11_low_vol_factor VVV notional <= 1x,PASS,747
 C,b11_low_vol_factor BIGTIME notional <= 1x,PASS,590
-F,b11_low_vol_factor PAXG checked,PASS,last bar check 53 min ago
-F,b11_low_vol_factor BTC checked,PASS,last bar check 53 min ago
-F,b11_low_vol_factor BNB checked,PASS,last bar check 53 min ago
-F,b11_low_vol_factor SOL checked,PASS,last bar check 53 min ago
-F,b11_low_vol_factor XRP checked,PASS,last bar check 53 min ago
-F,b11_low_vol_factor TRUMP checked,PASS,last bar check 53 min ago
-F,b11_low_vol_factor ZRO checked,PASS,last bar check 53 min ago
-F,b11_low_vol_factor MON checked,PASS,last bar check 53 min ago
-F,b11_low_vol_factor VVV checked,PASS,last bar check 53 min ago
-F,b11_low_vol_factor BIGTIME checked,PASS,last bar check 53 min ago
-A,b12_funding_carry_xsec,PASS,cash 9996.4100 vs expected 9996.4100
+F,b11_low_vol_factor PAXG checked,PASS,last bar check 39 min ago (nearest level 29.5% away)
+F,b11_low_vol_factor BTC checked,PASS,last bar check 39 min ago (nearest level 29.9% away)
+F,b11_low_vol_factor BNB checked,PASS,last bar check 39 min ago (nearest level 29.5% away)
+F,b11_low_vol_factor SOL checked,PASS,last bar check 39 min ago (nearest level 29.9% away)
+F,b11_low_vol_factor XRP checked,PASS,last bar check 39 min ago (nearest level 29.7% away)
+F,b11_low_vol_factor TRUMP checked,PASS,last bar check 39 min ago (nearest level 31.5% away)
+F,b11_low_vol_factor ZRO checked,PASS,last bar check 39 min ago (nearest level 29.9% away)
+F,b11_low_vol_factor MON checked,PASS,last bar check 39 min ago (nearest level 29.9% away)
+F,b11_low_vol_factor VVV checked,PASS,last bar check 39 min ago (nearest level 33.2% away)
+F,b11_low_vol_factor BIGTIME checked,PASS,last bar check 39 min ago (nearest level 35.4% away)
+A,b12_funding_carry_xsec,PASS,cash 10001.3226 vs expected 10001.3226
 B,b12_funding_carry_xsec BIGTIME stop side,PASS,LONG entry 0.00576415 stop 0.00432225
 B,b12_funding_carry_xsec BIGTIME risk_usd,PASS,
 B,b12_funding_carry_xsec TRUMP stop side,PASS,LONG entry 0.884017 stop 0.66288
@@ -136,7 +149,7 @@ B,b12_funding_carry_xsec FARTCOIN stop side,PASS,SHORT entry 0.0817137 stop 0.10
 B,b12_funding_carry_xsec FARTCOIN risk_usd,PASS,
 B,b12_funding_carry_xsec MON stop side,PASS,SHORT entry 0.0109598 stop 0.0137025
 B,b12_funding_carry_xsec MON risk_usd,PASS,
-C,b12_funding_carry_xsec gross <= 3x,PASS,gross 14892 equity 9894 (1.51x)
+C,b12_funding_carry_xsec gross <= 3x,PASS,gross 14908 equity 9978 (1.49x)
 C,b12_funding_carry_xsec BIGTIME notional <= 1x,PASS,1500
 C,b12_funding_carry_xsec TRUMP notional <= 1x,PASS,1500
 C,b12_funding_carry_xsec JUP notional <= 1x,PASS,1500
@@ -147,29 +160,32 @@ C,b12_funding_carry_xsec ZRO notional <= 1x,PASS,1500
 C,b12_funding_carry_xsec VVV notional <= 1x,PASS,1500
 C,b12_funding_carry_xsec FARTCOIN notional <= 1x,PASS,1500
 C,b12_funding_carry_xsec MON notional <= 1x,PASS,1500
-F,b12_funding_carry_xsec BIGTIME checked,PASS,last bar check 52 min ago
-F,b12_funding_carry_xsec TRUMP checked,PASS,last bar check 52 min ago
-F,b12_funding_carry_xsec JUP checked,PASS,last bar check 52 min ago
-F,b12_funding_carry_xsec WLD checked,PASS,last bar check 52 min ago
-F,b12_funding_carry_xsec DOT checked,PASS,last bar check 52 min ago
-F,b12_funding_carry_xsec XMR checked,PASS,last bar check 52 min ago
-F,b12_funding_carry_xsec ZRO checked,PASS,last bar check 52 min ago
-F,b12_funding_carry_xsec VVV checked,PASS,last bar check 52 min ago
-F,b12_funding_carry_xsec FARTCOIN checked,PASS,last bar check 52 min ago
-F,b12_funding_carry_xsec MON checked,PASS,last bar check 52 min ago
+F,b12_funding_carry_xsec BIGTIME checked,PASS,last bar check 38 min ago (nearest level 21.5% away)
+F,b12_funding_carry_xsec TRUMP checked,PASS,last bar check 38 min ago (nearest level 24.3% away)
+F,b12_funding_carry_xsec JUP checked,PASS,last bar check 38 min ago (nearest level 25.5% away)
+F,b12_funding_carry_xsec WLD checked,PASS,last bar check 38 min ago (nearest level 25.1% away)
+F,b12_funding_carry_xsec DOT checked,PASS,last bar check 38 min ago (nearest level 25.6% away)
+F,b12_funding_carry_xsec XMR checked,PASS,last bar check 38 min ago (nearest level 24.9% away)
+F,b12_funding_carry_xsec ZRO checked,PASS,last bar check 38 min ago (nearest level 24.8% away)
+F,b12_funding_carry_xsec VVV checked,PASS,last bar check 38 min ago (nearest level 28.4% away)
+F,b12_funding_carry_xsec FARTCOIN checked,PASS,last bar check 38 min ago (nearest level 24.9% away)
+F,b12_funding_carry_xsec MON checked,PASS,last bar check 38 min ago (nearest level 25.1% away)
 A,b13_capitulation_reversal,PASS,cash 10000.0000 vs expected 10000.0000
 C,b13_capitulation_reversal gross <= 3x,PASS,gross 0 equity 10000 (0.00x)
 A,b13_capitulation_reversal:shadow,PASS,cash 10000.0000 vs expected 10000.0000
-A,b14_regime_switching,PASS,cash 9997.6477 vs expected 9997.6477
+A,b14_regime_switching,PASS,cash 9997.7655 vs expected 9997.7655
 B,b14_regime_switching BTC stop side,PASS,SHORT entry 60861.3 stop 73048.2
 B,b14_regime_switching BTC risk_usd,PASS,
 B,b14_regime_switching ETH stop side,PASS,SHORT entry 1696.91 stop 2036.7
 B,b14_regime_switching ETH risk_usd,PASS,
-C,b14_regime_switching gross <= 3x,PASS,gross 5310 equity 10029 (0.53x)
+C,b14_regime_switching gross <= 3x,PASS,gross 5340 equity 9998 (0.53x)
 C,b14_regime_switching BTC notional <= 1x,PASS,2999
 C,b14_regime_switching ETH notional <= 1x,PASS,2342
-F,b14_regime_switching BTC checked,PASS,last bar check 48 min ago
-F,b14_regime_switching ETH checked,PASS,last bar check 48 min ago
+F,b14_regime_switching BTC checked,PASS,last bar check 36 min ago (nearest level 20.0% away)
+F,b14_regime_switching ETH checked,PASS,last bar check 36 min ago (nearest level 20.1% away)
+A,b15_god_candle,PASS,cash 10000.0000 vs expected 10000.0000
+C,b15_god_candle gross <= 3x,PASS,gross 0 equity 10000 (0.00x)
+A,b15_god_candle:shadow,PASS,cash 10000.0000 vs expected 10000.0000
 A,b1_trend_donchian,PASS,cash 10000.0000 vs expected 10000.0000
 C,b1_trend_donchian gross <= 3x,PASS,gross 0 equity 10000 (0.00x)
 A,b1_trend_donchian:shadow,PASS,cash 10000.0000 vs expected 10000.0000
@@ -179,7 +195,7 @@ A,b2_pullback_in_trend:shadow,PASS,cash 10000.0000 vs expected 10000.0000
 A,b3_majors_breakout,PASS,cash 10000.0000 vs expected 10000.0000
 C,b3_majors_breakout gross <= 3x,PASS,gross 0 equity 10000 (0.00x)
 A,b3_majors_breakout:shadow,PASS,cash 10000.0000 vs expected 10000.0000
-A,b4_xsec_momentum,PASS,cash 9996.2806 vs expected 9996.2806
+A,b4_xsec_momentum,PASS,cash 10000.7267 vs expected 10000.7267
 B,b4_xsec_momentum BIGTIME stop side,PASS,LONG entry 0.00576815 stop 0.00432525
 B,b4_xsec_momentum BIGTIME risk_usd,PASS,
 B,b4_xsec_momentum VVV stop side,PASS,LONG entry 27.8866 stop 20.9108
@@ -200,7 +216,7 @@ B,b4_xsec_momentum ZEC stop side,PASS,SHORT entry 762.982 stop 953.919
 B,b4_xsec_momentum ZEC risk_usd,PASS,
 B,b4_xsec_momentum JUP stop side,PASS,SHORT entry 0.231244 stop 0.289112
 B,b4_xsec_momentum JUP risk_usd,PASS,
-C,b4_xsec_momentum gross <= 3x,PASS,gross 14891 equity 9909 (1.50x)
+C,b4_xsec_momentum gross <= 3x,PASS,gross 14874 equity 9902 (1.50x)
 C,b4_xsec_momentum BIGTIME notional <= 1x,PASS,1500
 C,b4_xsec_momentum VVV notional <= 1x,PASS,1500
 C,b4_xsec_momentum XPL notional <= 1x,PASS,1500
@@ -211,22 +227,22 @@ C,b4_xsec_momentum PONS notional <= 1x,PASS,1500
 C,b4_xsec_momentum MON notional <= 1x,PASS,1500
 C,b4_xsec_momentum ZEC notional <= 1x,PASS,1500
 C,b4_xsec_momentum JUP notional <= 1x,PASS,1500
-F,b4_xsec_momentum BIGTIME checked,PASS,last bar check 47 min ago
-F,b4_xsec_momentum VVV checked,PASS,last bar check 47 min ago
-F,b4_xsec_momentum XPL checked,PASS,last bar check 47 min ago
-F,b4_xsec_momentum XMR checked,PASS,last bar check 47 min ago
-F,b4_xsec_momentum LINK checked,PASS,last bar check 47 min ago
-F,b4_xsec_momentum ZRO checked,PASS,last bar check 47 min ago
-F,b4_xsec_momentum PONS checked,PASS,last bar check 47 min ago
-F,b4_xsec_momentum MON checked,PASS,last bar check 47 min ago
-F,b4_xsec_momentum ZEC checked,PASS,last bar check 47 min ago
-F,b4_xsec_momentum JUP checked,PASS,last bar check 47 min ago
+F,b4_xsec_momentum BIGTIME checked,PASS,last bar check 33 min ago (nearest level 21.5% away)
+F,b4_xsec_momentum VVV checked,PASS,last bar check 33 min ago (nearest level 23.0% away)
+F,b4_xsec_momentum XPL checked,PASS,last bar check 33 min ago (nearest level 24.9% away)
+F,b4_xsec_momentum XMR checked,PASS,last bar check 33 min ago (nearest level 24.8% away)
+F,b4_xsec_momentum LINK checked,PASS,last bar check 33 min ago (nearest level 25.1% away)
+F,b4_xsec_momentum ZRO checked,PASS,last bar check 33 min ago (nearest level 24.1% away)
+F,b4_xsec_momentum PONS checked,PASS,last bar check 33 min ago (nearest level 25.3% away)
+F,b4_xsec_momentum MON checked,PASS,last bar check 33 min ago (nearest level 25.9% away)
+F,b4_xsec_momentum ZEC checked,PASS,last bar check 33 min ago (nearest level 27.0% away)
+F,b4_xsec_momentum JUP checked,PASS,last bar check 33 min ago (nearest level 24.0% away)
 A,b5_xsec_zfade,PASS,cash 10000.0000 vs expected 10000.0000
 C,b5_xsec_zfade gross <= 3x,PASS,gross 0 equity 10000 (0.00x)
 A,b5_xsec_zfade:shadow,PASS,cash 10000.0000 vs expected 10000.0000
 A,b6_funding_carry,PASS,cash 10000.0000 vs expected 10000.0000
 C,b6_funding_carry gross <= 3x,PASS,gross 0 equity 10000 (0.00x)
-A,b7_momentum,PASS,cash 9988.8463 vs expected 9988.8463
+A,b7_momentum,PASS,cash 9989.5502 vs expected 9989.5502
 B,b7_momentum XMR stop side,PASS,SHORT entry 523.33 stop 532.351
 B,b7_momentum XMR target side,PASS,entry 523.33 target 516.657
 B,b7_momentum XMR risk_usd,PASS,
@@ -241,7 +257,7 @@ B,b7_momentum GRAM risk_usd,PASS,
 B,b7_momentum ZRO stop side,PASS,SHORT entry 1.06054 stop 1.09257
 B,b7_momentum ZRO target side,PASS,entry 1.06054 target 1.02359
 B,b7_momentum ZRO risk_usd,PASS,
-C,b7_momentum gross <= 3x,PASS,gross 24743 equity 10031 (2.47x)
+C,b7_momentum gross <= 3x,PASS,gross 24803 equity 9973 (2.49x)
 C,b7_momentum XMR notional <= 1x,PASS,5501
 C,b7_momentum XMR risk <= 1% x mult,PASS,risk 94.8 limit 96.5 (mult 0.9372)
 C,b7_momentum LINK notional <= 1x,PASS,4695
@@ -257,17 +273,17 @@ D,b7_momentum LINK ctrl mult,PASS,"pull -0.0546 -> expected 1.0944, logged 1.094
 D,b7_momentum LIT ctrl mult,PASS,"pull -0.3400 -> expected 1.4153, logged 1.4153, used 1.4153"
 D,b7_momentum GRAM ctrl mult,PASS,"pull -0.2349 -> expected 1.3381, logged 1.3381, used 1.3381"
 D,b7_momentum ZRO ctrl mult,PASS,"pull -0.6698 -> expected 1.4909, logged 1.4909, used 1.4909"
-F,b7_momentum XMR checked,PASS,last bar check 0 min ago
-F,b7_momentum XMR time stop,PASS,held 0.7h / 12h
-F,b7_momentum LINK checked,PASS,last bar check 0 min ago
-F,b7_momentum LINK time stop,PASS,held 0.7h / 12h
-F,b7_momentum LIT checked,PASS,last bar check 0 min ago
-F,b7_momentum LIT time stop,PASS,held 0.7h / 12h
-F,b7_momentum GRAM checked,PASS,last bar check 0 min ago
-F,b7_momentum GRAM time stop,PASS,held 0.7h / 12h
-F,b7_momentum ZRO checked,PASS,last bar check 0 min ago
-F,b7_momentum ZRO time stop,PASS,held 0.7h / 12h
-A,b7_momentum:shadow,PASS,cash 9976.8724 vs expected 9976.8724
+F,b7_momentum XMR checked,PASS,last bar check 5 min ago (nearest level 0.8% away)
+F,b7_momentum XMR time stop,PASS,held 2.6h / 12h
+F,b7_momentum LINK checked,PASS,last bar check 5 min ago (nearest level 1.8% away)
+F,b7_momentum LINK time stop,PASS,held 2.6h / 12h
+F,b7_momentum LIT checked,PASS,last bar check 5 min ago (nearest level 2.5% away)
+F,b7_momentum LIT time stop,PASS,held 2.6h / 12h
+F,b7_momentum GRAM checked,PASS,last bar check 23 min ago (nearest level 3.6% away)
+F,b7_momentum GRAM time stop,PASS,held 2.6h / 12h
+F,b7_momentum ZRO checked,PASS,last bar check 5 min ago (nearest level 2.3% away)
+F,b7_momentum ZRO time stop,PASS,held 2.6h / 12h
+A,b7_momentum:shadow,PASS,cash 10031.3963 vs expected 10031.3963
 B,b7_momentum:shadow XMR stop side,PASS,SHORT entry 523.33 stop 532.351
 B,b7_momentum:shadow XMR target side,PASS,entry 523.33 target 516.657
 B,b7_momentum:shadow XMR risk_usd,PASS,
@@ -305,88 +321,122 @@ B,b7_momentum:shadow PONS risk_usd,PASS,
 B,b7_momentum:shadow MON stop side,PASS,SHORT entry 0.0110788 stop 0.0114134
 B,b7_momentum:shadow MON target side,PASS,entry 0.0110788 target 0.0106668
 B,b7_momentum:shadow MON risk_usd,PASS,
-B,b7_momentum:shadow VVV stop side,PASS,SHORT entry 27.649 stop 28.4841
-B,b7_momentum:shadow VVV target side,PASS,entry 27.649 target 27.0938
+B,b7_momentum:shadow INJ stop side,PASS,SHORT entry 6.08948 stop 6.27342
+B,b7_momentum:shadow INJ target side,PASS,entry 6.08948 target 5.97205
+B,b7_momentum:shadow INJ risk_usd,PASS,
+B,b7_momentum:shadow SKY stop side,PASS,SHORT entry 0.0438822 stop 0.0452077
+B,b7_momentum:shadow SKY target side,PASS,entry 0.0438822 target 0.0423383
+B,b7_momentum:shadow SKY risk_usd,PASS,
+B,b7_momentum:shadow NEAR stop side,PASS,SHORT entry 3.06644 stop 3.15906
+B,b7_momentum:shadow NEAR target side,PASS,entry 3.06644 target 2.98679
+B,b7_momentum:shadow NEAR risk_usd,PASS,
+B,b7_momentum:shadow BIGTIME stop side,PASS,LONG entry 0.00559712 stop 0.00542812
+B,b7_momentum:shadow BIGTIME target side,PASS,entry 0.00559712 target 0.00613877
+B,b7_momentum:shadow BIGTIME risk_usd,PASS,
+B,b7_momentum:shadow AAVE stop side,PASS,SHORT entry 95.4494 stop 97.6775
+B,b7_momentum:shadow AAVE target side,PASS,entry 95.4494 target 93.8092
+B,b7_momentum:shadow AAVE risk_usd,PASS,
+B,b7_momentum:shadow VVV stop side,PASS,SHORT entry 26.9151 stop 27.7281
+B,b7_momentum:shadow VVV target side,PASS,entry 26.9151 target 26.1692
 B,b7_momentum:shadow VVV risk_usd,PASS,
-F,b7_momentum:shadow XMR checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow XMR time stop,PASS,held 0.7h / 12h
-F,b7_momentum:shadow LINK checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow LINK time stop,PASS,held 0.7h / 12h
-F,b7_momentum:shadow LIT checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow LIT time stop,PASS,held 0.7h / 12h
-F,b7_momentum:shadow GRAM checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow GRAM time stop,PASS,held 0.7h / 12h
-F,b7_momentum:shadow ZRO checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow ZRO time stop,PASS,held 0.7h / 12h
-F,b7_momentum:shadow ADA checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow ADA time stop,PASS,held 0.7h / 12h
-F,b7_momentum:shadow ENA checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow ENA time stop,PASS,held 0.7h / 12h
-F,b7_momentum:shadow LTC checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow LTC time stop,PASS,held 0.7h / 12h
-F,b7_momentum:shadow PUMP checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow PUMP time stop,PASS,held 0.5h / 12h
-F,b7_momentum:shadow ARB checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow ARB time stop,PASS,held 0.5h / 12h
-F,b7_momentum:shadow kPEPE checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow kPEPE time stop,PASS,held 0.5h / 12h
-F,b7_momentum:shadow PONS checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow PONS time stop,PASS,held 0.5h / 12h
-F,b7_momentum:shadow MON checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow MON time stop,PASS,held 0.4h / 12h
-F,b7_momentum:shadow VVV checked,PASS,last bar check 0 min ago
-F,b7_momentum:shadow VVV time stop,PASS,held 0.1h / 12h
-A,b8_meanrevert,PASS,cash 9998.7498 vs expected 9998.7498
+B,b7_momentum:shadow MOVE stop side,PASS,LONG entry 0.00555911 stop 0.00539126
+B,b7_momentum:shadow MOVE target side,PASS,entry 0.00555911 target 0.00663868
+B,b7_momentum:shadow MOVE risk_usd,PASS,
+B,b7_momentum:shadow JUP stop side,PASS,SHORT entry 0.232623 stop 0.239568
+B,b7_momentum:shadow JUP risk_usd,PASS,
+F,b7_momentum:shadow XMR checked,PASS,last bar check 5 min ago (nearest level 0.8% away)
+F,b7_momentum:shadow XMR time stop,PASS,held 2.6h / 12h
+F,b7_momentum:shadow LINK checked,PASS,last bar check 5 min ago (nearest level 1.8% away)
+F,b7_momentum:shadow LINK time stop,PASS,held 2.6h / 12h
+F,b7_momentum:shadow LIT checked,PASS,last bar check 5 min ago (nearest level 2.5% away)
+F,b7_momentum:shadow LIT time stop,PASS,held 2.6h / 12h
+F,b7_momentum:shadow GRAM checked,PASS,last bar check 23 min ago (nearest level 3.6% away)
+F,b7_momentum:shadow GRAM time stop,PASS,held 2.6h / 12h
+F,b7_momentum:shadow ZRO checked,PASS,last bar check 5 min ago (nearest level 2.3% away)
+F,b7_momentum:shadow ZRO time stop,PASS,held 2.6h / 12h
+F,b7_momentum:shadow ADA checked,PASS,last bar check 5 min ago (nearest level 2.3% away)
+F,b7_momentum:shadow ADA time stop,PASS,held 2.6h / 12h
+F,b7_momentum:shadow ENA checked,PASS,last bar check 5 min ago (nearest level 2.6% away)
+F,b7_momentum:shadow ENA time stop,PASS,held 2.6h / 12h
+F,b7_momentum:shadow LTC checked,FAIL,last bar check 29 min ago (nearest level 2.7% away)
+F,b7_momentum:shadow LTC time stop,PASS,held 2.6h / 12h
+F,b7_momentum:shadow PUMP checked,PASS,last bar check 5 min ago (nearest level 2.2% away)
+F,b7_momentum:shadow PUMP time stop,PASS,held 2.4h / 12h
+F,b7_momentum:shadow ARB checked,PASS,last bar check 5 min ago (nearest level 2.0% away)
+F,b7_momentum:shadow ARB time stop,PASS,held 2.4h / 12h
+F,b7_momentum:shadow kPEPE checked,PASS,last bar check 5 min ago (nearest level 2.2% away)
+F,b7_momentum:shadow kPEPE time stop,PASS,held 2.4h / 12h
+F,b7_momentum:shadow PONS checked,PASS,last bar check 5 min ago (nearest level 2.4% away)
+F,b7_momentum:shadow PONS time stop,PASS,held 2.4h / 12h
+F,b7_momentum:shadow MON checked,PASS,last bar check 5 min ago (nearest level 2.6% away)
+F,b7_momentum:shadow MON time stop,PASS,held 2.3h / 12h
+F,b7_momentum:shadow INJ checked,PASS,last bar check 5 min ago (nearest level 0.8% away)
+F,b7_momentum:shadow INJ time stop,PASS,held 1.8h / 12h
+F,b7_momentum:shadow SKY checked,PASS,last bar check 5 min ago (nearest level 3.0% away)
+F,b7_momentum:shadow SKY time stop,PASS,held 1.5h / 12h
+F,b7_momentum:shadow NEAR checked,PASS,last bar check 5 min ago (nearest level 2.7% away)
+F,b7_momentum:shadow NEAR time stop,PASS,held 1.5h / 12h
+F,b7_momentum:shadow BIGTIME checked,PASS,last bar check 5 min ago (nearest level 1.5% away)
+F,b7_momentum:shadow BIGTIME time stop,PASS,held 0.8h / 12h
+F,b7_momentum:shadow AAVE checked,PASS,last bar check 5 min ago (nearest level 1.2% away)
+F,b7_momentum:shadow AAVE time stop,PASS,held 0.8h / 12h
+F,b7_momentum:shadow VVV checked,PASS,last bar check 5 min ago (nearest level 2.1% away)
+F,b7_momentum:shadow VVV time stop,PASS,held 0.5h / 12h
+F,b7_momentum:shadow MOVE checked,PASS,last bar check 11 min ago (nearest level 3.2% away)
+F,b7_momentum:shadow MOVE time stop,PASS,held 0.3h / 12h
+F,b7_momentum:shadow JUP checked,PASS,last bar check 5 min ago (nearest level 2.8% away)
+F,b7_momentum:shadow JUP time stop,PASS,held 0.3h / 12h
+A,b8_meanrevert,PASS,cash 9998.8053 vs expected 9998.8053
 B,b8_meanrevert MON stop side,PASS,SHORT entry 0.0110338 stop 0.0121396
 B,b8_meanrevert MON target side,PASS,entry 0.0110338 target 0.0104589
 B,b8_meanrevert MON risk_usd,PASS,
 B,b8_meanrevert TRUMP stop side,PASS,SHORT entry 0.884353 stop 0.967604
 B,b8_meanrevert TRUMP target side,PASS,entry 0.884353 target 0.842993
 B,b8_meanrevert TRUMP risk_usd,PASS,
-C,b8_meanrevert gross <= 3x,PASS,gross 2830 equity 10027 (0.28x)
+C,b8_meanrevert gross <= 3x,PASS,gross 2833 equity 10024 (0.28x)
 C,b8_meanrevert MON notional <= 1x,PASS,1483
 C,b8_meanrevert MON risk <= 1% x mult,PASS,risk 148.6 limit 152.8 (mult 1.4833)
 C,b8_meanrevert TRUMP notional <= 1x,PASS,1375
 C,b8_meanrevert TRUMP risk <= 1% x mult,PASS,risk 129.4 limit 133.0 (mult 1.2913)
 D,b8_meanrevert MON ctrl mult,PASS,"pull -0.5826 -> expected 1.4833, logged 1.4833, used 1.4833"
 D,b8_meanrevert TRUMP ctrl mult,PASS,"pull -0.1904 -> expected 1.2913, logged 1.2913, used 1.2913"
-F,b8_meanrevert MON checked,PASS,last bar check 0 min ago
-F,b8_meanrevert MON time stop,PASS,held 1.0h / 72h
-F,b8_meanrevert TRUMP checked,PASS,last bar check 0 min ago
-F,b8_meanrevert TRUMP time stop,PASS,held 1.0h / 72h
-A,b8_meanrevert:shadow,PASS,cash 9999.0969 vs expected 9999.0969
+F,b8_meanrevert MON checked,PASS,last bar check 26 min ago (nearest level 4.5% away)
+F,b8_meanrevert MON time stop,PASS,held 2.9h / 72h
+F,b8_meanrevert TRUMP checked,PASS,last bar check 26 min ago (nearest level 3.7% away)
+F,b8_meanrevert TRUMP time stop,PASS,held 2.9h / 72h
+A,b8_meanrevert:shadow,PASS,cash 9999.1362 vs expected 9999.1362
 B,b8_meanrevert:shadow MON stop side,PASS,SHORT entry 0.0110338 stop 0.0121396
 B,b8_meanrevert:shadow MON target side,PASS,entry 0.0110338 target 0.0104589
 B,b8_meanrevert:shadow MON risk_usd,PASS,
 B,b8_meanrevert:shadow TRUMP stop side,PASS,SHORT entry 0.884353 stop 0.967604
 B,b8_meanrevert:shadow TRUMP target side,PASS,entry 0.884353 target 0.842993
 B,b8_meanrevert:shadow TRUMP risk_usd,PASS,
-F,b8_meanrevert:shadow MON checked,PASS,last bar check 0 min ago
-F,b8_meanrevert:shadow MON time stop,PASS,held 1.0h / 72h
-F,b8_meanrevert:shadow TRUMP checked,PASS,last bar check 0 min ago
-F,b8_meanrevert:shadow TRUMP time stop,PASS,held 1.0h / 72h
+F,b8_meanrevert:shadow MON checked,PASS,last bar check 26 min ago (nearest level 4.5% away)
+F,b8_meanrevert:shadow MON time stop,PASS,held 2.9h / 72h
+F,b8_meanrevert:shadow TRUMP checked,PASS,last bar check 26 min ago (nearest level 3.7% away)
+F,b8_meanrevert:shadow TRUMP time stop,PASS,held 2.9h / 72h
 A,b9_short_squeeze,PASS,cash 10000.0000 vs expected 10000.0000
 C,b9_short_squeeze gross <= 3x,PASS,gross 0 equity 10000 (0.00x)
 A,b9_short_squeeze:shadow,PASS,cash 10000.0000 vs expected 10000.0000
-E,b0_random_baseline ADA funding,PASS,booked -0.0230 expected -0.0230 (1 payments)
-E,b10_vol_target_tsmom TRX funding,PASS,booked -0.0076 expected -0.0076 (1 payments)
-E,b10_vol_target_tsmom BTC funding,PASS,booked +0.0092 expected +0.0093 (1 payments)
-E,b10_vol_target_tsmom BNB funding,PASS,booked +0.0001 expected +0.0001 (1 payments)
-E,b10_vol_target_tsmom ETH funding,PASS,booked +0.0032 expected +0.0032 (1 payments)
-E,b10_vol_target_tsmom SOL funding,PASS,booked -0.0076 expected -0.0076 (1 payments)
-E,b10_vol_target_tsmom XRP funding,PASS,booked +0.0027 expected +0.0027 (1 payments)
-E,b10_vol_target_tsmom DOGE funding,PASS,booked +0.0060 expected +0.0060 (1 payments)
-E,b10_vol_target_tsmom LTC funding,PASS,booked +0.0038 expected +0.0038 (1 payments)
-E,b10_vol_target_tsmom BCH funding,PASS,booked -0.0074 expected -0.0074 (1 payments)
-E,b10_vol_target_tsmom SUI funding,PASS,booked +0.0043 expected +0.0043 (1 payments)
-E,b10_vol_target_tsmom LINK funding,PASS,booked +0.0017 expected +0.0017 (1 payments)
-E,b11_low_vol_factor PAXG funding,PASS,booked -0.0434 expected -0.0434 (1 payments)
-E,b12_funding_carry_xsec BIGTIME funding,PASS,booked +3.0188 expected +2.9145 (1 payments)
-E,b4_xsec_momentum VVV funding,PASS,booked -0.0185 expected -0.0186 (1 payments)
-E,b7_momentum XMR funding,PASS,booked +0.0000 expected +0.0000 (0 payments)
-E,b7_momentum:shadow LIT funding,PASS,booked +0.0000 expected +0.0000 (0 payments)
-E,b8_meanrevert MON funding,PASS,booked +0.0186 expected +0.0185 (1 payments)
-E,b8_meanrevert:shadow TRUMP funding,PASS,booked +0.0133 expected +0.0130 (1 payments)
+E,b0_random_baseline ADA funding,PASS,booked -0.0560 expected -0.0562 (3 payments)
+E,b0_random_baseline XRP funding,PASS,booked +0.0000 expected +0.0000 (0 payments)
+E,b10_vol_target_tsmom TRX funding,PASS,booked -0.0471 expected -0.0472 (3 payments)
+E,b10_vol_target_tsmom BTC funding,PASS,booked +0.0277 expected +0.0279 (3 payments)
+E,b10_vol_target_tsmom BNB funding,PASS,booked +0.0060 expected +0.0061 (3 payments)
+E,b10_vol_target_tsmom ETH funding,PASS,booked +0.0133 expected +0.0133 (3 payments)
+E,b10_vol_target_tsmom SOL funding,PASS,booked -0.0149 expected -0.0150 (3 payments)
+E,b10_vol_target_tsmom DOGE funding,PASS,booked +0.0174 expected +0.0175 (3 payments)
+E,b10_vol_target_tsmom LTC funding,PASS,booked +0.0116 expected +0.0117 (3 payments)
+E,b10_vol_target_tsmom BCH funding,PASS,booked -0.0188 expected -0.0188 (3 payments)
+E,b10_vol_target_tsmom SUI funding,PASS,booked +0.0100 expected +0.0101 (3 payments)
+E,b10_vol_target_tsmom LINK funding,PASS,booked +0.0051 expected +0.0052 (3 payments)
+E,b11_low_vol_factor PAXG funding,PASS,booked -0.1303 expected -0.1305 (3 payments)
+E,b12_funding_carry_xsec BIGTIME funding,PASS,booked +7.5800 expected +7.3733 (3 payments)
+E,b4_xsec_momentum VVV funding,PASS,booked -0.0555 expected -0.0548 (3 payments)
+E,b7_momentum XMR funding,PASS,booked +0.3795 expected +0.3788 (2 payments)
+E,b7_momentum:shadow LIT funding,PASS,booked +0.0824 expected +0.0837 (2 payments)
+E,b8_meanrevert MON funding,PASS,booked +0.0554 expected +0.0552 (3 payments)
+E,b8_meanrevert:shadow TRUMP funding,PASS,booked +0.0278 expected +0.0277 (3 payments)
 G,b10 TRX sign,PASS,"signal -1.00, held SHORT"
 G,b10 BTC sign,PASS,"signal -1.00, held SHORT"
 G,b10 BNB sign,PASS,"signal -1.00, held SHORT"
@@ -401,38 +451,40 @@ G,b10 SUI sign,PASS,"signal -1.00, held SHORT"
 G,b10 LINK sign,PASS,"signal -0.33, held SHORT"
 G,b10 HYPE sign,PASS,"signal -0.33, held SHORT"
 G,b10 AVAX sign,PASS,"signal -0.33, held SHORT"
-G,b11 PAXG vol rank,PASS,"rank 0/32 (0.31 vol), LONG"
-G,b11 BTC vol rank,PASS,"rank 1/32 (0.48 vol), LONG"
-G,b11 BNB vol rank,PASS,"rank 2/32 (0.57 vol), LONG"
-G,b11 SOL vol rank,PASS,"rank 3/32 (0.65 vol), LONG"
-G,b11 XRP vol rank,PASS,"rank 4/32 (0.65 vol), LONG"
-G,b11 TRUMP vol rank,PASS,"rank 27/32 (1.17 vol), SHORT"
-G,b11 ZRO vol rank,PASS,"rank 28/32 (1.17 vol), SHORT"
-G,b11 MON vol rank,PASS,"rank 29/32 (1.24 vol), SHORT"
-G,b11 VVV vol rank,PASS,"rank 30/32 (1.44 vol), SHORT"
-G,b11 BIGTIME vol rank,PASS,"rank 31/32 (1.82 vol), SHORT"
-G,b12 BIGTIME funding rank,PASS,"rank 0/33 (72h APY -1267.9%), LONG"
-G,b12 TRUMP funding rank,PASS,"rank 1/33 (72h APY -32.9%), LONG"
-G,b12 JUP funding rank,PASS,"rank 3/33 (72h APY -31.4%), LONG"
-G,b12 WLD funding rank,PASS,"rank 2/33 (72h APY -31.9%), LONG"
-G,b12 DOT funding rank,PASS,"rank 4/33 (72h APY -25.1%), LONG"
-G,b12 XMR funding rank,PASS,"rank 32/33 (72h APY +18.1%), SHORT"
-G,b12 ZRO funding rank,PASS,"rank 31/33 (72h APY +12.0%), SHORT"
-G,b12 VVV funding rank,PASS,"rank 30/33 (72h APY +11.0%), SHORT"
-G,b12 FARTCOIN funding rank,PASS,"rank 29/33 (72h APY +11.0%), SHORT"
-G,b12 MON funding rank,PASS,"rank 28/33 (72h APY +10.9%), SHORT"
-G,b4 BIGTIME 7d rank,PASS,"rank 0/33 (7d +47.7%), LONG"
-G,b4 VVV 7d rank,PASS,"rank 1/33 (7d +34.8%), LONG"
-G,b4 XPL 7d rank,PASS,"rank 2/33 (7d +3.2%), LONG"
-G,b4 XMR 7d rank,PASS,"rank 3/33 (7d +2.3%), LONG"
-G,b4 LINK 7d rank,PASS,"rank 4/33 (7d -0.3%), LONG"
-G,b4 ZRO 7d rank,PASS,"rank 32/33 (7d -27.3%), SHORT"
-G,b4 PONS 7d rank,PASS,"rank 31/33 (7d -24.5%), SHORT"
-G,b4 MON 7d rank,PASS,"rank 30/33 (7d -22.3%), SHORT"
-G,b4 ZEC 7d rank,PASS,"rank 29/33 (7d -15.5%), SHORT"
-G,b4 JUP 7d rank,PASS,"rank 27/33 (7d -13.7%), SHORT"
+G,b11 PAXG vol rank,PASS,"rank 0/31 (0.31 vol), LONG"
+G,b11 BTC vol rank,PASS,"rank 1/31 (0.48 vol), LONG"
+G,b11 BNB vol rank,PASS,"rank 2/31 (0.57 vol), LONG"
+G,b11 SOL vol rank,PASS,"rank 3/31 (0.65 vol), LONG"
+G,b11 XRP vol rank,PASS,"rank 4/31 (0.65 vol), LONG"
+G,b11 TRUMP vol rank,PASS,"rank 26/31 (1.17 vol), SHORT"
+G,b11 ZRO vol rank,PASS,"rank 27/31 (1.17 vol), SHORT"
+G,b11 MON vol rank,PASS,"rank 28/31 (1.24 vol), SHORT"
+G,b11 VVV vol rank,PASS,"rank 29/31 (1.44 vol), SHORT"
+G,b11 BIGTIME vol rank,PASS,"rank 30/31 (1.82 vol), SHORT"
+G,b12 BIGTIME funding rank,PASS,"rank 0/32 (72h APY -1304.6%), LONG"
+G,b12 TRUMP funding rank,PASS,"rank 1/32 (72h APY -32.6%), LONG"
+G,b12 JUP funding rank,PASS,"rank 3/32 (72h APY -30.2%), LONG"
+G,b12 WLD funding rank,PASS,"rank 2/32 (72h APY -32.5%), LONG"
+G,b12 DOT funding rank,WARN,not in today's top-60 universe -- held until the next scheduled rebalance
+G,b12 XMR funding rank,PASS,"rank 31/32 (72h APY +18.6%), SHORT"
+G,b12 ZRO funding rank,PASS,"rank 30/32 (72h APY +12.0%), SHORT"
+G,b12 VVV funding rank,PASS,"rank 28/32 (72h APY +11.0%), SHORT"
+G,b12 FARTCOIN funding rank,PASS,"rank 27/32 (72h APY +11.0%), SHORT"
+G,b12 MON funding rank,PASS,"rank 29/32 (72h APY +11.2%), SHORT"
+G,b4 BIGTIME 7d rank,PASS,"rank 0/32 (7d +47.7%), LONG"
+G,b4 VVV 7d rank,PASS,"rank 1/32 (7d +34.8%), LONG"
+G,b4 XPL 7d rank,PASS,"rank 2/32 (7d +3.2%), LONG"
+G,b4 XMR 7d rank,PASS,"rank 3/32 (7d +2.3%), LONG"
+G,b4 LINK 7d rank,PASS,"rank 4/32 (7d -0.3%), LONG"
+G,b4 ZRO 7d rank,PASS,"rank 31/32 (7d -27.3%), SHORT"
+G,b4 PONS 7d rank,PASS,"rank 30/32 (7d -24.5%), SHORT"
+G,b4 MON 7d rank,PASS,"rank 29/32 (7d -22.3%), SHORT"
+G,b4 ZEC 7d rank,PASS,"rank 28/32 (7d -15.5%), SHORT"
+G,b4 JUP 7d rank,PASS,"rank 26/32 (7d -13.7%), SHORT"
 H,b0_random_baseline ADA signal row,PASS,logged for the ML
+H,b0_random_baseline XRP signal row,PASS,logged for the ML
 H,b0_random_baseline:shadow ADA signal row,PASS,logged for the ML
+H,b0_random_baseline:shadow XRP signal row,PASS,logged for the ML
 H,b10_vol_target_tsmom TRX signal row,PASS,logged for the ML
 H,b10_vol_target_tsmom BTC signal row,PASS,logged for the ML
 H,b10_vol_target_tsmom BNB signal row,PASS,logged for the ML
@@ -515,8 +567,22 @@ H,b7_momentum:shadow PONS signal row,PASS,logged for the ML
 H,b7_momentum:shadow PONS momentum rule,PASS,exp 6.4 exh 73.2 trend NEUTRAL rsi 43.9
 H,b7_momentum:shadow MON signal row,PASS,logged for the ML
 H,b7_momentum:shadow MON momentum rule,PASS,exp 31.0 exh 69.0 trend NEUTRAL rsi 52.7
+H,b7_momentum:shadow INJ signal row,PASS,logged for the ML
+H,b7_momentum:shadow INJ momentum rule,PASS,exp 28.7 exh 72.2 trend NEUTRAL rsi 48.1
+H,b7_momentum:shadow SKY signal row,PASS,logged for the ML
+H,b7_momentum:shadow SKY momentum rule,PASS,exp 46.3 exh 74.4 trend NEUTRAL rsi 65.4
+H,b7_momentum:shadow NEAR signal row,PASS,logged for the ML
+H,b7_momentum:shadow NEAR momentum rule,PASS,exp 22.3 exh 74.3 trend NEUTRAL rsi 54.6
+H,b7_momentum:shadow BIGTIME signal row,PASS,logged for the ML
+H,b7_momentum:shadow BIGTIME momentum rule,PASS,exp 75.7 exh 27.7 trend NEUTRAL rsi 26.7
+H,b7_momentum:shadow AAVE signal row,PASS,logged for the ML
+H,b7_momentum:shadow AAVE momentum rule,PASS,exp 34.8 exh 73.4 trend NEUTRAL rsi 46.9
 H,b7_momentum:shadow VVV signal row,PASS,logged for the ML
-H,b7_momentum:shadow VVV momentum rule,PASS,exp 6.9 exh 86.2 trend NEUTRAL rsi 49.7
+H,b7_momentum:shadow VVV momentum rule,PASS,exp 14.2 exh 66.5 trend NEUTRAL rsi 46.3
+H,b7_momentum:shadow MOVE signal row,PASS,logged for the ML
+H,b7_momentum:shadow MOVE momentum rule,PASS,exp 75.2 exh 42.5 trend NEUTRAL rsi 52.3
+H,b7_momentum:shadow JUP signal row,PASS,logged for the ML
+H,b7_momentum:shadow JUP momentum rule,PASS,exp 29.7 exh 69.4 trend NEUTRAL rsi 56.4
 H,b8_meanrevert MON signal row,PASS,logged for the ML
 H,b8_meanrevert MON quantile rule,PASS,ret 0.15673 q10 -0.08807 q90 0.05858
 H,b8_meanrevert TRUMP signal row,PASS,logged for the ML
@@ -525,18 +591,19 @@ H,b8_meanrevert:shadow MON signal row,PASS,logged for the ML
 H,b8_meanrevert:shadow MON quantile rule,PASS,ret 0.15673 q10 -0.08807 q90 0.05858
 H,b8_meanrevert:shadow TRUMP signal row,PASS,logged for the ML
 H,b8_meanrevert:shadow TRUMP quantile rule,PASS,ret 0.05917 q10 -0.05538 q90 0.04171
-I,b0_random_baseline,PASS,"tick -385s ago, status ok, api {'requests': 21, 'http_429': 0, 'failures': 0}"
-I,b10_vol_target_tsmom,PASS,"tick -385s ago, status ok, api {'requests': 21, 'http_429': 0, 'failures': 0}"
-I,b11_low_vol_factor,PASS,"tick -386s ago, status ok, api {'requests': 21, 'http_429': 0, 'failures': 0}"
-I,b12_funding_carry_xsec,PASS,"tick -386s ago, status ok, api {'requests': 21, 'http_429': 0, 'failures': 0}"
-I,b13_capitulation_reversal,PASS,"tick -386s ago, status ok, api {'requests': 21, 'http_429': 0, 'failures': 0}"
-I,b14_regime_switching,PASS,"tick -386s ago, status ok, api {'requests': 21, 'http_429': 0, 'failures': 0}"
-I,b1_trend_donchian,PASS,"tick -386s ago, status ok, api {'requests': 21, 'http_429': 0, 'failures': 0}"
-I,b2_pullback_in_trend,PASS,"tick -386s ago, status ok, api {'requests': 21, 'http_429': 0, 'failures': 0}"
-I,b3_majors_breakout,PASS,"tick -388s ago, status ok, api {'requests': 23, 'http_429': 0, 'failures': 0}"
-I,b4_xsec_momentum,PASS,"tick -388s ago, status ok, api {'requests': 23, 'http_429': 0, 'failures': 0}"
-I,b5_xsec_zfade,PASS,"tick -388s ago, status ok, api {'requests': 23, 'http_429': 0, 'failures': 0}"
-I,b6_funding_carry,PASS,"tick -388s ago, status ok, api {'requests': 23, 'http_429': 0, 'failures': 0}"
-I,b7_momentum,PASS,"tick -328s ago, status ok, api {'requests': 15, 'http_429': 0, 'failures': 0}"
-I,b8_meanrevert,PASS,"tick -328s ago, status ok, api {'requests': 16, 'http_429': 0, 'failures': 0}"
-I,b9_short_squeeze,PASS,"tick -384s ago, status ok, api {'requests': 21, 'http_429': 0, 'failures': 0}"
+I,b0_random_baseline,PASS,"tick -407s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b10_vol_target_tsmom,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b11_low_vol_factor,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b12_funding_carry_xsec,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b13_capitulation_reversal,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b14_regime_switching,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b15_god_candle,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b1_trend_donchian,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b2_pullback_in_trend,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b3_majors_breakout,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b4_xsec_momentum,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b5_xsec_zfade,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b6_funding_carry,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b7_momentum,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b8_meanrevert,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"
+I,b9_short_squeeze,PASS,"tick -408s ago, status ok, api {'requests': 563, 'http_429': 1, 'failures': 0}"

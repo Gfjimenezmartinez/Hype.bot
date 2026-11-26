@@ -31,7 +31,8 @@ def recent_crashes():
     out = []
     try:
         for line in open(os.path.join(ROOT, "logs", "lab_wrapper.log"), encoding="utf-8"):
-            if "exited with code" in line and "code 0" not in line:
+            # code -1 = stopped from outside (Stop-Process during a deliberate restart); a real crash exits 1
+            if "exited with code" in line and "code 0" not in line and "code -1 " not in line:
                 t = datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S")
                 if (datetime.now() - t).total_seconds() < 86400:
                     out.append(line[:19])

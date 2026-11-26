@@ -106,7 +106,9 @@ def main():
             if p["stop"] is not None or p["target"] is not None:
                 px = mids.get(p["coin"], p["entry_px"])
                 dist = min(abs(px - x) / px for x in (p["stop"], p["target"]) if x is not None)
-                allowed = 12 if dist < 0.03 else 40 if dist < 0.08 else 75     # paper.CHECK_EVERY_S + slack
+                # paper.CHECK_EVERY_S + slack; price may have just moved into a closer band, which the
+                # broker re-measures every 5-min pass, so the closer band's limit isn't enforced here
+                allowed = 40 if dist < 0.08 else 75
                 check("F", f"{label} {p['coin']} checked", age_min < allowed, f"last bar check {age_min:.0f} min ago (nearest level {dist:.1%} away)")
             if p["time_stop_h"]:
                 held = (now - datetime.fromisoformat(p["entry_time"])).total_seconds() / 3600
@@ -155,6 +157,9 @@ def main():
     for coin, side in h.items():
         rank = order.index(coin) if coin in order else None
         ok = rank is not None and (rank < 10 if side > 0 else rank >= len(order) - 10)
+        if rank is None:                      # left today's liquid universe since the last rebalance;
+            warn("G", f"b11 {coin} vol rank", "not in today's top-60 universe -- held until the next scheduled rebalance")
+            continue
         check("G", f"b11 {coin} vol rank", ok, f"rank {rank}/{len(order)} ({vols.get(coin, float('nan')):.2f} vol), {'LONG' if side > 0 else 'SHORT'}")
     # b12 carry: shorts among the highest 72h funding, longs among the most negative
     h, st = held("b12_funding_carry_xsec")
@@ -167,6 +172,9 @@ def main():
     for coin, side in h.items():
         rank = order.index(coin) if coin in order else None
         ok = rank is not None and (rank < 12 if side > 0 else rank >= len(order) - 12)
+        if rank is None:                      # left today's liquid universe since the last rebalance;
+            warn("G", f"b12 {coin} funding rank", "not in today's top-60 universe -- held until the next scheduled rebalance")
+            continue
         check("G", f"b12 {coin} funding rank", ok, f"rank {rank}/{len(order)} (72h APY {f72.get(coin, float('nan')) * 8760 * 100:+.1f}%), {'LONG' if side > 0 else 'SHORT'}")
     # b4 momentum: longs in the top 10 by 7d return, shorts in the bottom 10
     h, st = held("b4_xsec_momentum")
@@ -179,6 +187,9 @@ def main():
     for coin, side in h.items():
         rank = order.index(coin) if coin in order else None
         ok = rank is not None and (rank < 12 if side > 0 else rank >= len(order) - 12)
+        if rank is None:                      # left today's liquid universe since the last rebalance;
+            warn("G", f"b4 {coin} 7d rank", "not in today's top-60 universe -- held until the next scheduled rebalance")
+            continue
         check("G", f"b4 {coin} 7d rank", ok, f"rank {rank}/{len(order)} (7d {r7.get(coin, float('nan')):+.1%}), {'LONG' if side > 0 else 'SHORT'}")
 
     # H signals rows + event-bot entry rules

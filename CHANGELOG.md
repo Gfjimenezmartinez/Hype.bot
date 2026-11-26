@@ -85,3 +85,14 @@ Any parameter change goes in a new bot folder instead.
   1-ATR stop, 1.5-ATR trail, exit 4 days after the trigger day's open, one trigger per coin per day.
   Triggers more than 1 ATR past the level, or on a coin already held, go to `skips.csv` instead of being traded.
 - tests/test_god_candle.py (5 tests); 52 pass.
+
+## 2026-11-26 00:45 — unattended operation (no strategy changes)
+- b15_god_candle added from another session (commits 736f9cb/aa084c4); the lab now runs 16 bots.
+- daily_review.ps1 runs health, audit, scoreboard and promotion, checks the lab + parent processes, restarts the
+  lab if it is down, and writes reports/review_<date>.md plus reports/LATEST.txt. It is scheduled as
+  CryptoBotsLabReview at 10:30 and 18:30 daily (wakes the PC, runs late if missed).
+- keepalive.ps1, every 30 min (CryptoBotsLabKeepAlive): starts the lab if it isn't running. It replaces the
+  at-log-on task, which needs admin.
+- health.py: exit code -1 (a deliberate Stop-Process) is no longer counted as a crash.
+- firm/promotion.py (README promotion rules in code; nothing promoted) and core/publish.py
+  (book -> target batch, switched off). audit.py: a holding that left today's universe is a WARN.

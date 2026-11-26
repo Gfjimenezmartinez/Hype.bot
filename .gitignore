@@ -6,3 +6,5 @@ logs/
 bots/*/data/
 firm/data/
 firm/demo_data/
+
+reports/

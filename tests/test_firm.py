@@ -74,3 +74,31 @@ def test_full_pass_attribution(tmp_path):
     assert r2["virtual_pnl"]["x"] == pytest.approx(150, rel=0.01)                  # x: +1500 at the firm x 10%
     assert r2["virtual_pnl"]["y"] == pytest.approx(-50, rel=0.01)
     assert r2["shortfall"] < 0                                                      # costs make the firm a bit worse
+
+
+def test_promotion_rules():
+    import numpy as np
+    import pandas as pd
+    from firm import promotion as pr
+    rng = np.random.default_rng(0)
+    base = pd.Series(rng.normal(-0.05, 1.0, 200))
+    assert pr.grade_trades(pd.Series(rng.normal(0.5, 1.0, 20)), base)[0] == "PROMISING"   # too few trades
+    assert pr.grade_trades(pd.Series(rng.normal(0.5, 1.0, 300)), base)[0] == "PROVEN"
+    assert pr.grade_trades(pd.Series(rng.normal(-0.2, 1.0, 300)), base)[0] == "NOT YET"
+    t = pd.date_range("2026-01-01", periods=90, freq="D")
+    good = pd.DataFrame({"time": t, "equity": 10_000 * np.cumprod(1 + rng.normal(0.004, 0.01, 90))})
+    assert pr.grade_equity(good)[0] == "PROVEN"
+    assert pr.grade_equity(good.iloc[:20])[0] in ("PROMISING", "NOT YET")                 # too few days
+
+
+def test_publish_off_and_targets(tmp_path, monkeypatch):
+    from datetime import datetime
+    from core import paper, publish
+    monkeypatch.setattr(paper.hl, "mids", lambda: {"BTC": 110.0, "@1": 1.0})
+    b = paper.Book("x", str(tmp_path), 10_000)
+    b.open("BTC", 1, 10, 100.0, datetime(2026, 1, 1), stop=95.0)
+    b.open("BTC", -1, 4, 100.0, datetime(2026, 1, 1), stop=120.0)
+    b.open("@1", 1, 5, 1.0, datetime(2026, 1, 1), kind="spot")
+    tg = publish.book_targets(b, {"BTC": 110.0})
+    assert set(tg) == {"BTC"} and tg["BTC"]["notional"] == pytest.approx((10 - 4) * 110.0)
+    assert publish.publish(None, "x", b, {"BTC": 110.0}) is None        # switched off: never touches the bus
