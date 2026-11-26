@@ -1,0 +1,53 @@
+"""Silent-failure check: is every bot alive and cycling?
+
+    python health.py        # exit code 1 if any bot is stale or erroring
+
+The parent bot's worst problems ran for days unnoticed (ML never trained,
+$0.01 equity halting every cycle, no order rows Nov 15-19). This flags:
+  * no heartbeat in 10 minutes          -> the process is down
+  * last decision cycle older than 2.5 x its interval -> cycles not running
+  * last tick ended in an error
+"""
+import json
+import os
+import sys
+from datetime import datetime, timezone
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+CYCLE_S = {"5m": 300, "15m": 900, "1h": 3600, "4h": 14400, "1d": 86400}
+
+
+def main():
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    root = os.environ.get("LAB_DATA_ROOT")
+    bad = 0
+    for name in sorted(os.listdir(os.path.join(ROOT, "bots"))):
+        d = os.path.join(root, name) if root else os.path.join(ROOT, "bots", name, "data")
+        path = os.path.join(d, "heartbeat.json")
+        if not os.path.exists(os.path.join(ROOT, "bots", name, "bot.py")):
+            continue
+        if not os.path.exists(path):
+            print(f"NEVER RAN  {name}")
+            bad += 1
+            continue
+        hb = json.load(open(path))
+        problems = []
+        age = (now - datetime.fromisoformat(hb["last_tick"])).total_seconds()
+        if age > 600:
+            problems.append(f"no tick for {age / 60:.0f} min")
+        if hb.get("last_cycle"):
+            cage = (now - datetime.fromisoformat(hb["last_cycle"])).total_seconds()
+            if cage > 2.5 * CYCLE_S[hb["cycle"]]:
+                problems.append(f"last cycle {cage / 3600:.1f}h ago")
+        else:
+            problems.append("no decision cycle yet")
+        if hb.get("status") != "ok":
+            problems.append(f"error: {hb.get('error')}")
+        bad += bool(problems)
+        print(f"{'PROBLEM' if problems else 'ok':10s} {name:22s} equity={hb.get('equity')} "
+              f"open={hb.get('open_positions')} {'; '.join(problems)}")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()
