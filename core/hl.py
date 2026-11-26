@@ -22,8 +22,10 @@ INTERVAL_MS = {"1m": 60_000, "5m": 300_000, "15m": 900_000, "1h": 3_600_000,
 # machine. 2026-11-25: 500 still hit HTTP 429 during a 15-bot warm-up, so the
 # lab takes 350 and backs off globally (all bots) whenever a 429 comes back.
 WEIGHT_BUDGET_PER_MIN = 350
-# Candle history survives restarts here (outside OneDrive: sync would churn).
-CACHE_DIR = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "CryptoBotsLab", "candles")
+# Candle history survives restarts here: outside OneDrive (sync would churn) and
+# outside AppData (Microsoft Store Python silently redirects AppData writes into
+# its own package sandbox, which made the cache invisible -- found 2026-11-25).
+CACHE_DIR = os.path.join(os.path.expanduser("~"), ".cryptobotslab", "candles")
 PERSIST_INTERVALS = {"15m", "1h", "4h", "1d"}
 
 _session = requests.Session()
