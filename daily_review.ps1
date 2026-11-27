@@ -42,6 +42,15 @@ $a = Section "Audit (independent recomputation)" "python audit.py"
 $s = Section "Scoreboard" "python scoreboard.py"
 $p = Section "Promotion status" "python firm\promotion.py"
 
+# Edge studies (docs/EDGE_RESEARCH_PLAN.md) once a day, on the evening run only: the
+# execution study must see every signal within HL's ~3.5 days of 1m bars; the others
+# report INSUFFICIENT until their data exists. Informational -- not part of the verdict.
+if ((Get-Date).Hour -ge 17) {
+    Section "Edge #2: maker-first execution (cumulative)" "python research\edge\execution_study.py" | Out-Null
+    Section "Edge #1: positioning / liquidation maps" "python research\edge\positioning_study.py" | Out-Null
+    Section "Edge #5: meta-labeling" "python research\edge\meta_label.py" | Out-Null
+}
+
 $verdict = if ($labProc -and $h -eq 0 -and $a -eq 0) { "ALL OK" } else { "NEEDS ATTENTION (health=$h audit=$a lab=$([bool]$labProc))" }
 Add-Content $out "`n## Verdict: $verdict"
 Set-Content (Join-Path $Lab "reports\LATEST.txt") "$stamp  $verdict  -> reports\review_$stamp.md"

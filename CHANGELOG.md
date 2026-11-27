@@ -113,3 +113,16 @@ Any parameter change goes in a new bot folder instead.
   actual-vs-consensus feed the lab doesn't have; edges marginal after multiple testing).
 - b22 reads the parent's token_unlock_calendar.csv read-only (covers to 2027-03-21).
 - tests/test_new_bots_b20_b23.py (4 tests); 63 pass. The lab now runs 24 bots.
+
+## 2026-11-27 — edge research: collectors, validation toolkit, studies (no bot rules changed)
+- `docs/EDGE_RESEARCH_PLAN.md`: five structural edge sources (positioning/liquidation maps,
+  maker-first execution, cross-venue funding, lead-lag, meta-labeling), with tests and kill
+  rules written before the data existed.
+- `run_collectors.py` + `collectors/` (census, market, ws_recorder; own 250 weight/min
+  budget, read-only), started by `start_collectors.ps1`; `keepalive.ps1` now restarts both
+  the lab and the collectors. Data in `~/.cryptobotslab/collect/`. `health.py` checks them.
+- `core/validation.py`: PSR/deflated Sharpe, purged k-fold, stationary bootstrap, BH, cluster t.
+- `research/edge/`: execution, lead-lag (1m), funding spread, positioning, meta-label studies.
+  The evening `daily_review.ps1` run adds execution (cumulative), positioning and meta-label.
+- Fix (same day, before any study used the data): liquidation-map bins used floor(d/BIN)
+  in float, so a position exactly on a bin edge (e.g. -0.50%) landed one bin further out.

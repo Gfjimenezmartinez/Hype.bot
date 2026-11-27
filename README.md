@@ -140,3 +140,10 @@ per-bot virtual ledgers and implementation shortfall for attribution).
 No bot publishes to the bus yet (user: let them run on their own for data first), and
 `PROMOTED` in `firm/run_firm.py` is empty. `python -m firm.run_firm --demo --once` runs the
 whole pipeline on three synthetic bots. There is no live order code.
+
+## Edge research (`docs/EDGE_RESEARCH_PLAN.md`) -- data collection running, no bots yet
+`run_collectors.py` (via `start_collectors.ps1`, kept alive by `keepalive.ps1`) records the
+Hyperliquid positioning census and liquidation map, funding/premium/OI, cross-venue predicted
+funding, 1s trade bars and 1s HL/Binance/Coinbase mids into `~/.cryptobotslab/collect/`.
+Studies live in `research/edge/` and must use `core/validation.py`. A study's thresholds are
+frozen into a new bot (b24+) only if it passes its pre-written kill rule.

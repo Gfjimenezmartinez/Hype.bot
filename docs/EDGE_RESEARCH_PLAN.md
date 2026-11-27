@@ -1,0 +1,142 @@
+# Edge research plan: five structural sources (2026-11-27)
+
+Written before any of the data below exists, so the tests and kill rules can't be bent to fit results.
+Scope: paper only, read-only public APIs, nothing connected to firm/, parent repo untouched.
+
+**The rule for every idea:** name who loses to us and why. Beat b0's random entries, net of
+costs. Haircut the result for the number of variants tried (deflated Sharpe, Benjamini–Hochberg).
+Be positive in both halves of the sample.
+
+## 0. What the APIs give us (verified 2026-11-27)
+
+| Fact | Consequence |
+|---|---|
+| Every HL trade carries `users: [buyer, seller]` | Can discover every active address from the WebSocket trade stream |
+| `clearinghouseState(user)` returns each position's size, entry, leverage and **`liquidationPx`** (weight 2, no batch call) | A real liquidation map and crowding census, not a model of one |
+| Budget: ~250 weight/min for collectors (the lab takes 350, the parent bot the rest of 1200) | ~6,000 account polls/hour: big accounts every few minutes, small ones hourly |
+| `predictedFundings` returns HL + Binance + Bybit predicted funding in one call | Cross-venue funding with no extra exchange API |
+| `metaAndAssetCtxs`: funding, premium, OI, mark, oracle, impact prices | The premium that becomes next hour's funding |
+| `stats-data.hyperliquid.xyz/Mainnet/leaderboard` (~39 MB, all accounts, PnL/ROI by window) | Smart-money list |
+| Binance futures, Coinbase, Bybit and OKX public market data reachable | Lead–lag leaders. **Data only**: we never trade or log in on a non-HL venue |
+
+## 1. Positioning and liquidation maps ("who is forced to trade")
+
+**Thesis.** Leveraged traders are forced sellers or buyers at prices visible in advance.
+- (a) **Magnet:** large liquidation clusters near the price get hunted, because hitting them pays whoever triggers the cascade.
+- (b) **Cascade:** price that enters a dense cluster moves further and faster.
+- (c) **Exhaustion:** after a cluster is cleared, the forced flow is gone, so the move reverses.
+- (d) **Crowding:** a heavy, high-leverage one-sided book unwinds against the crowd.
+- (e) **Smart money:** consistently profitable accounts' position changes lead price.
+
+**Who loses:** over-leveraged traders, and anyone trading without the map.
+
+**Data** (collectors/census.py):
+- Address book: trades stream plus the daily leaderboard.
+- Each address's latest state.
+- Every 5 min, per coin:
+  - long and short notional by liquidation distance, in bins of 0.25% out to ±20% of mark;
+  - tracked long/short notional, leverage-weighted crowding and account count;
+  - coverage = tracked OI ÷ exchange OI;
+  - smart-money net notional.
+
+**Validity gate:** a coin is only studied while coverage is ≥ 40%. If coverage stays below that, the map isn't trustworthy, and the study says so instead of guessing.
+
+**Tests** (after ≥ 7 days, research/edge/positioning_study.py):
+- Event study on 5-min snapshots: forward 15m / 1h / 4h returns and realised volatility conditioned on:
+  - cluster notional within X% above vs below, as a fraction of OI;
+  - entry into a cluster;
+  - a cluster just cleared;
+  - crowding z-score;
+  - 1h change in smart-money net.
+- Thresholds come from data deciles; no hand-picked numbers.
+- Errors clustered by date.
+- Compared against random 5-min timestamps on the same coins.
+
+**Kill rule:** no conditioned bucket beats random by ≥ 2× its standard error in both halves after Benjamini–Hochberg across the variants tested.
+
+## 2. Execution: maker-first entries ("stop paying the spread")
+
+**Thesis.** Hyperliquid's base taker fee is 4.5 bp and maker is 1.5 bp. A taker round trip with slippage costs about 13 bp; with passive limits it's about 4–5 bp. For 15m/1h bots that difference is larger than their expected edge.
+
+**Who loses:** nobody. It's a cost we stop paying. The catch is **adverse selection**: passive orders fill more often when price is moving against you, and miss the trades that run away.
+
+**Data:** the lab's own signals; 1m candles (available now); 1s trade-through bars from collectors/ws_recorder.py for a stricter re-test.
+
+**Test** (research/edge/execution_study.py, runnable now). For every lab signal:
+- post a limit at the reference price minus k × half-spread;
+- it fills only if price trades **through** the limit within W minutes (a conservative queue assumption);
+- otherwise chase as taker at minute W.
+
+Grid: k ∈ {0, 1, 2}, W ∈ {1, 5, 15}. Report fill rate, fees saved, the adverse-selection P&L of filled vs missed trades, and the net bp per trade against all-taker. Exits: targets as resting limits (maker), stops stay taker.
+
+**Kill rule:** net saving ≤ 0 bp at every k and W. If it survives, the policy becomes firm/executor's entry mode (when firm/ is connected) and a cost option for new bots. Frozen bots keep their accounting.
+
+## 3. Funding beyond b6, b12 and b18
+
+b18 already fades funding extremes against a coin's own history, so this section covers what's missing:
+- **(a) Cross-venue spread:** HL predicted funding minus the Binance/Bybit average. When HL is much richer than the CEXs, HL longs are locally crowded; does HL then underperform?
+- **(b) Premium → next funding:** HL funding is the hourly average premium plus an interest term. The current premium predicts the next print. That's not a trade by itself, but it gives carry bots an earlier and better carry estimate.
+- **(c) The funding trap:** do high carry *and* a crowded positioning census together predict a reversal larger than the carry earned?
+
+**Who loses:** leveraged traders paying to stay in crowded positions.
+
+**Data:** collectors/market.py (1-min asset contexts, 5-min predictedFundings); HL fundingHistory (back to listing) and Binance fundingRate history for the historical part of (a).
+
+**Tests:** for (a), quintiles of the spread against forward 8h/24h HL returns and HL-minus-Binance price convergence, historically and then live. (b) is a regression R² and needs no test. (c) waits for 7 days of census data.
+
+**Kill rule:** quintile spread return not significant after BH, or not positive in both halves.
+
+## 4. Lead–lag ("Hyperliquid follows")
+
+**Thesis.** Price discovery happens on Binance futures and Coinbase, and Hyperliquid reprices with a lag that's larger for alts.
+
+**Who loses:** HL resting orders that are slow to update, or nobody if the lag is shorter than our ~0.2–1 s round trip.
+
+**Data:** collectors/ws_recorder.py records 1s mids for 12 coins on HL (bbo), Binance futures (bookTicker) and Coinbase (ticker). There's also a 1m historical version from klines.
+
+**Tests:**
+- Cross-correlation of 1s returns, HL vs leader, at lags 1–60 s.
+- A conditional rule: the leader moves > q99 in 5 s while HL hasn't moved yet. Measure HL's next 5–60 s move against 2× the taker fee plus half-spread.
+
+**Kill rule:** the conditional HL move doesn't exceed costs plus 1 s of latency slippage. Prior: majors die at the seconds level, but slow-oracle alts might survive. The 1m historical test tells us within a day whether anything exists at a horizon a laptop can trade.
+
+## 5. Meta-labeling and signal combination ("trust the right signals")
+
+**Thesis.** Predicting price direction from price failed (the main bot's ML: 50.4% without the gate). Predicting *which of a bot's own signals work*, given context, is easier: a known setup is filtered by information the setup didn't use.
+
+**Who loses:** whoever takes the other side of our bad signals, which we stop sending.
+
+**Data:** every lab bot's signals.csv plus its trade outcomes (triple-barrier labels by construction: stop, target or time), joined to the context snapshot at signal time: funding, premium, cross-venue spread, crowding, liquidation distance on each side, leader move.
+
+**Method** (research/edge/meta_label.py plus core/validation.py):
+- purged k-fold with an embargo (no label overlap between train and test);
+- logistic and gradient boosting, evaluated by the expected R of signals taken vs skipped, not by accuracy;
+- deflated Sharpe on the filtered stream.
+
+At firm level the same machinery gives combination weights (inverse-variance on each bot's validated information coefficient).
+
+**Kill rule:** taken-minus-skipped expected R isn't > 0 with purged-CV p < 0.05. Until a bot has ≥ 200 graded signals, the report says INSUFFICIENT rather than producing a number.
+
+## Shared tools: core/validation.py
+
+- probabilistic and deflated Sharpe (Bailey & López de Prado);
+- purged/embargoed k-fold;
+- stationary block bootstrap CI;
+- Benjamini–Hochberg;
+- date-clustered t-test.
+
+Every study uses these, so no study can grade itself more kindly.
+
+## Build order and timeline
+
+| When | What |
+|---|---|
+| Now | Collectors (census, market, ws_recorder) running 24/7 next to the lab; validation tools plus tests; execution study (#2) and 1m lead–lag study (#4) and historical funding-spread study (#3a), all runnable today |
+| +7 days (~12-04) | Positioning study (#1), funding trap (#3c), seconds-level lead–lag (#4), first meta-label dataset (#5) |
+| After the studies | Only ideas that pass get a bot (b24+), with thresholds taken from the study and then frozen. Execution policy goes to firm/ when the user connects it |
+
+## Storage and limits
+
+- Everything lives in `~/.cryptobotslab/collect/<stream>/<date>.csv.gz`, outside OneDrive.
+- Expected size: ~50–150 MB/day, mostly 1s bars.
+- `collectors/retention` keeps 60 days of raw data; aggregates are kept forever.
