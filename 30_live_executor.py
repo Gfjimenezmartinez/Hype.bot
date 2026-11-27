@@ -6515,6 +6515,7 @@ def _place_ticker_entry(base_row, ticker, coin, plan, broker, args, is_buy, sz, 
     if getattr(args, "shadow", False):
         status, detail = "SHADOW", SHADOW_ENTRY_DETAIL
         print("  -> [SHADOW] entry NOT sent -- recorded in the shadow book.")
+        _log_entry_overlays(ticker, coin, plan, "meanrevert")
     elif args.live:
         try:
             broker.set_leverage(coin, plan["leverage"])
@@ -6576,19 +6577,7 @@ def _place_ticker_entry(base_row, ticker, coin, plan, broker, args, is_buy, sz, 
             # now share) applies to meanrevert too -- without this, the
             # ongoing monitoring log would have silently tracked only half
             # of the real fills actually using the live formula.
-            _log_shadow_quantile_tranche(ticker, coin, plan["direction"], "meanrevert",
-                                         plan["entry"], plan["sl1"], plan["tp1"])
-            _log_shadow_efficiency_ratio(ticker, coin, plan["direction"], "meanrevert",
-                                         plan["entry"], plan.get("conviction"))
-            _log_shadow_token_unlock(ticker, coin, plan["direction"], "meanrevert",
-                                     plan["entry"], plan.get("conviction"))
-            _log_shadow_btc_vol(ticker, coin, plan["direction"], "meanrevert",
-                                plan["entry"], plan.get("conviction"))
-            _log_shadow_weekly_rsi(ticker, coin, plan["direction"], "meanrevert",
-                                   plan["entry"], plan.get("conviction"))
-            _log_shadow_key_levels(ticker, coin, plan["direction"], "meanrevert",
-                                   plan["entry"], plan.get("conviction"))
-            _log_shadow_trade_context(ticker, coin, plan["direction"], "meanrevert", plan)
+            _log_entry_overlays(ticker, coin, plan, "meanrevert")
             if use_tranches:
                 try:
                     t2_resp = _retry(lambda: broker.limit_entry(coin, is_buy, entry_sz, tranche2_trigger_px))
@@ -6786,6 +6775,27 @@ def _btc_vol_ratio():
         _btc_vol_ratio_cache.clear()
         _btc_vol_ratio_cache[hour] = now / base
     return _btc_vol_ratio_cache[hour]
+
+
+def _log_entry_overlays(ticker, coin, plan, strategy):
+    """Logging ONLY: the seven per-entry overlay logs (quantile tranche,
+    efficiency ratio, token unlock, BTC vol, weekly RSI, key levels, trade
+    context). Called on every real entry AND every shadow-book entry.
+
+    BUG FIXED 2026-11-26: these were called only after a real order was
+    accepted, so once the wallet was emptied (Nov 21) and the bot moved to
+    --shadow, all seven logs stopped getting rows while the shadow book kept
+    taking trades. In --shadow mode main() points them at separate
+    *_shadowbook_* files so paper rows never mix with real-fill rows.
+    Each logger already never raises."""
+    d, e, c = plan["direction"], plan["entry"], plan.get("conviction")
+    _log_shadow_quantile_tranche(ticker, coin, d, strategy, e, plan["sl1"], plan["tp1"])
+    _log_shadow_efficiency_ratio(ticker, coin, d, strategy, e, c)
+    _log_shadow_token_unlock(ticker, coin, d, strategy, e, c)
+    _log_shadow_btc_vol(ticker, coin, d, strategy, e, c)
+    _log_shadow_weekly_rsi(ticker, coin, d, strategy, e, c)
+    _log_shadow_key_levels(ticker, coin, d, strategy, e, c)
+    _log_shadow_trade_context(ticker, coin, d, strategy, plan)
 
 
 def _log_shadow_btc_vol(ticker, coin, direction, strategy, entry, conviction):
@@ -7415,6 +7425,7 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
         if getattr(args, "shadow", False) and MOMENTUM_LIVE_ENABLED:
             status, detail = "SHADOW", SHADOW_ENTRY_DETAIL
             print("  -> [SHADOW] momentum entry NOT sent -- recorded in the shadow book.")
+            _log_entry_overlays(ticker, coin, plan, "momentum")
         elif args.live and MOMENTUM_LIVE_ENABLED:
             try:
                 broker.set_leverage(coin, leverage)
@@ -7445,19 +7456,7 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
                 # enabled or not, so today's real trades start building the
                 # comparison data regardless of which profile/config placed them.
                 # Never affects this or any other order.
-                _log_shadow_quantile_tranche(ticker, coin, plan["direction"], "momentum",
-                                             plan["entry"], plan["sl1"], plan["tp1"])
-                _log_shadow_efficiency_ratio(ticker, coin, plan["direction"], "momentum",
-                                             plan["entry"], plan.get("conviction"))
-                _log_shadow_token_unlock(ticker, coin, plan["direction"], "momentum",
-                                         plan["entry"], plan.get("conviction"))
-                _log_shadow_btc_vol(ticker, coin, plan["direction"], "momentum",
-                                    plan["entry"], plan.get("conviction"))
-                _log_shadow_weekly_rsi(ticker, coin, plan["direction"], "momentum",
-                                       plan["entry"], plan.get("conviction"))
-                _log_shadow_key_levels(ticker, coin, plan["direction"], "momentum",
-                                       plan["entry"], plan.get("conviction"))
-                _log_shadow_trade_context(ticker, coin, plan["direction"], "momentum", plan)
+                _log_entry_overlays(ticker, coin, plan, "momentum")
                 if use_tranches:
                     try:
                         t2_resp = _retry(lambda: broker.limit_entry(coin, is_buy, entry_sz, tranche2_trigger_px))
@@ -9980,6 +9979,16 @@ def main():
         ORDERBOOK_IMBALANCE_WEIGHTED_LOG_PATH = os.path.join(
             SUITE_DIR, f"{args.profile}_orderbook_imbalance_weighted_log.csv")
         BOOK_PRESSURE_LOG_PATH = os.path.join(SUITE_DIR, f"{args.profile}_book_pressure_log.csv")
+    if args.shadow:
+        # Paper entries get their own overlay files (see _log_entry_overlays).
+        _sb = lambda name: os.path.join(SUITE_DIR, f"{args.profile}_shadowbook_{name}.csv")
+        QUANTILE_TRANCHE_SHADOW_LOG_PATH = _sb("quantile_tranche_log")
+        EFFICIENCY_RATIO_SHADOW_LOG_PATH = _sb("efficiency_ratio_log")
+        TOKEN_UNLOCK_SHADOW_LOG_PATH = _sb("token_unlock_log")
+        BTC_VOL_SHADOW_LOG_PATH = _sb("btc_vol_log")
+        WEEKLY_RSI_SHADOW_LOG_PATH = _sb("weekly_rsi_log")
+        KEY_LEVELS_SHADOW_LOG_PATH = _sb("key_levels_log")
+        TRADE_CONTEXT_SHADOW_LOG_PATH = _sb("trade_context_log")
 
     from hyperliquid_broker import HyperliquidBroker
     broker = HyperliquidBroker(profile=args.profile)
