@@ -29,16 +29,25 @@ fills; it has no keys and cannot place a real order.
 | `b13_capitulation_reversal` | **Liquidity provision after forced flow**: fade a ≥3σ hourly candle with ≥2.5σ volume | 1h | beyond-the-wick stop, 50% retrace target, 12h | 1% × control | new (Nagel 2012 short-term reversal) |
 | `b14_regime_switching` | **Gaussian-mixture regime model** on BTC (walk-forward): risk-on long / risk-off short BTC+ETH | 1d | 30% resize band, 20% disaster stop | 60% long / 30% short per coin | parent's 15/36 regime models, used as the signal |
 | `b15_god_candle` | **God-candle ride**, long only, on the 8 report assets (BTC ETH SOL XRP HYPE ZEC PAXG PENGU): buy when price is 2 ATR above today's daily open; skip if already >1 ATR past the trigger | 1d levels, checked every 5m | 1 ATR stop, 1.5 ATR trail, exit 4 days after the trigger day's open | 1% × control | new: 2026-11-25 god-candle study (+0.46R/trade over ~2 yrs; every short and 1h/4h version lost) |
+| `b16_xsec_reversal_1d` | **Cross-sectional 1-day reversal basket**: long the 6 biggest vol-normalised losers of yesterday, short the 6 biggest winners, 60 liquid perps | 1d | rebalanced daily, 25% disaster stop | 1.5x gross, equal notional | new: parent 2026-11-26 forecast study (reversal on 45/55 coins, cross-sectional t=2.2 in 2nd half) |
+| `b17_drift_reversal` | **Fade significant drift**: core/drift.py (= parent's adaptive_forecast_v2); trade against the forecast only when its James-Stein shrinkage is > 0 | 1d | 2.5 ATR stop, 5-day time stop | 1% × control, max 6 | new: parent 2026-11-26 study (IC -0.12 when non-zero, both halves) |
+| `b18_funding_crowding_fade` | **Funding-crowding fade**: 8h mean funding >= 3 sd from its own prior 20 days -> fade the crowded side | 1h | 3 ATR stop, 48h time stop | 1% × control, max 5 | new, untested before launch |
+| `b19_spike_continuation` | **Post-drop spike continuation**, long only: 1h move above the coin's 30d q99 right after a >=3% 24h drop | 1h | 2.5 ATR stop, 8h time stop | 1% × control, max 4 | parent entry_guards study (+0.84%/8h, n=288, t=2.4) |
+| `b20_support_break_short` | **Support-break short**, BTC/ETH, bear regime only (< 200-day avg and >= 40% off the top): short the first daily close below an unbroken swing low (10-180 days old) | 1d | stop 2% above the level, target -10%, 30-day time stop | 1% × control | parent support_break_scenarios study, rule A (+0.45R, n=83, PF 1.96) |
+| `b21_weekly_rsi_short` | **Weekly RSI short**: weekly RSI(14) crosses down through 50, shorted Monday | 1d (acts Mondays) | 2.5 ATR stop, 2R target, 28-day time stop | 1% × control, max 6 | parent weekly_rsi_study "trend_down" (+0.15R vs random, n=305, CI touched 0) |
+| `b22_unlock_prefade` | **Token-unlock pre-fade**: short a coin vs long BTC for the 7 days before a >= 2%-of-supply cliff unlock, closed at the unlock-day close | 1h | 25% disaster stop per leg | 15% equity per leg, max 5 packages | parent token_unlocks study (-2.1% / -3.7% BTC-relative pre-unlock drift, t -1.9 / -2.3) |
+| `b23_pair_relative_fade` | **Pair relative-move fade**: in 6 curated correlated pairs, a 24h gap >= 2.5% -> short the winner, long the loser | 1h | 120h hold or the gap widens 2.5% more | 20% equity per leg, netted | parent script 64 relative_move (live shadow +0.09%/trade, n=49; its Kalman and peer-pair siblings lost and were not ported) |
 
 ### By strategy family
 
 | Family | Bots | What differs |
 |---|---|---|
-| Momentum / trend | b7 (parent's screener), b1 (slow daily trend), b3 (BTC/ETH breakout), b4 (cross-sectional), b10 (vol-targeted TSMOM), b15 (god-candle ride) | speed (15m → daily), absolute vs relative, events vs continuous |
-| Mean reversion | b8 (parent's quantile meanrevert), b2 (pullback with trend), b5 (fade vs the market), b13 (capitulation candles) | own history vs trend-aligned vs market-relative vs forced flow |
-| Squeeze | b9 (parent's crowded-short squeeze) | — |
+| Momentum / trend | b7 (parent's screener), b1 (slow daily trend), b3 (BTC/ETH breakout), b4 (cross-sectional), b10 (vol-targeted TSMOM), b15 (god-candle ride), b19 (post-drop spike continuation) | speed (15m → daily), absolute vs relative, events vs continuous |
+| Mean reversion | b8 (parent's quantile meanrevert), b2 (pullback with trend), b5 (fade vs the market), b13 (capitulation candles), b16 (daily reversal basket), b17 (fade significant drift), b23 (pair relative-move fade) | own history vs trend-aligned vs market-relative vs forced flow |
+| Squeeze / crowding | b9 (parent's crowded-short squeeze), b18 (funding-crowding fade) | squeeze long only vs fade either crowded side |
 | Carry | b6 (spot-perp hedged), b12 (cross-sectional perps) | hedged by its own spot vs by the other side of the book |
 | Factor / regime | b11 (low-vol), b14 (regime switching) | cross-sectional anomaly vs time-series regime |
+| Structure / events | b20 (support-break short), b21 (weekly RSI short), b22 (token-unlock pre-fade) | price levels vs indicator regime vs known supply events |
 | Control | b0 random | the null every bot must beat |
 
 ## Risk profile: moderate-plus (`core/risk.py`)

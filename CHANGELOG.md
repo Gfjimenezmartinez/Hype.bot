@@ -96,3 +96,20 @@ Any parameter change goes in a new bot folder instead.
 - health.py: exit code -1 (a deliberate Stop-Process) is no longer counted as a crash.
 - firm/promotion.py (README promotion rules in code; nothing promoted) and core/publish.py
   (book -> target batch, switched off). audit.py: a holding that left today's universe is a WARN.
+
+## 2026-11-26 12:25 — new bots b16–b19 (no existing bot changed)
+- `b16_xsec_reversal_1d` (portfolio, main book only), `b17_drift_reversal`, `b18_funding_crowding_fade`,
+  `b19_spike_continuation` -- fresh $10,000 books; rules frozen from their first cycle (forced 12:17–12:23 local).
+  Sources and rules are in each bot's docstring and the README table.
+- `core/drift.py`: self-contained port of the parent's adaptive_forecast_v2 (matches it to ~1e-16 on test series).
+- tests/test_new_bots_b16_b19.py (5 tests); 59 pass. The lab now runs 20 bots.
+
+## 2026-11-27 09:09 — new bots b20–b23 (no existing bot changed)
+- `b20_support_break_short`, `b21_weekly_rsi_short` (event bots, main + shadow), `b22_unlock_prefade`,
+  `b23_pair_relative_fade` (portfolio, main book only) -- fresh $10,000 books; rules frozen from their first
+  cycle (forced 09:08 local). Each is copied from a parent study; sources in each docstring and the README.
+- Considered and NOT built, from the parent's own month of shadow results: vol breakout (-0.06%/trade, n=81),
+  Kalman spread pairs (-1.21%, n=45), peer pairs (-0.5%, n=16); CPI/FOMC calendar (needs a live
+  actual-vs-consensus feed the lab doesn't have; edges marginal after multiple testing).
+- b22 reads the parent's token_unlock_calendar.csv read-only (covers to 2027-03-21).
+- tests/test_new_bots_b20_b23.py (4 tests); 63 pass. The lab now runs 24 bots.
