@@ -52,6 +52,7 @@ LB_COLS = ["ts", "address", "account_value", "pnl_all", "roi_all", "pnl_month", 
 
 class Census:
     def __init__(self, budget_share=0.8):
+        os.makedirs(collect_root(), exist_ok=True)
         self.path = os.path.join(collect_root(), "census_book.json")
         self.book = {}           # addr -> dict(ntl, seen, traded, last, smart, acct)
         self.states = {}         # addr -> (poll_ts, [positions])
@@ -69,12 +70,30 @@ class Census:
                 self.book = json.load(open(self.path, encoding="utf-8"))
             except Exception:
                 self.book = {}
+        # Account states survive restarts too (found 2026-11-27: after a restart the book
+        # still remembered each address's last poll, so nothing was re-polled for up to
+        # 6h and the map read ~0% coverage). Stale states are dropped, and any address
+        # without a usable state is made due at once.
+        spath = self.path.replace("census_book", "census_states")
+        now = time.time()
+        if os.path.exists(spath):
+            try:
+                raw = json.load(open(spath, encoding="utf-8"))
+                self.states = {a: (ts, pos) for a, (ts, pos) in raw.items() if now - ts <= STATE_MAX_AGE_S}
+            except Exception:
+                self.states = {}
+        for a, b in self.book.items():
+            if a not in self.states:
+                b["last"] = 0.0
 
     def save(self):
         from core.paths import atomic_write
         with self.lock:
             text = json.dumps(self.book)
+            states = json.dumps({a: [ts, pos] for a, (ts, pos) in self.states.items() if pos},
+                                separators=(",", ":"))
         atomic_write(self.path, text)
+        atomic_write(self.path.replace("census_book", "census_states"), states)
 
     def saw_trade(self, addr, ntl, ts):
         with self.lock:
@@ -154,7 +173,7 @@ class Census:
                     with self.lock:
                         if a in self.book:
                             self.book[a]["last"] = time.time()      # don't hammer a failing address
-            if time.time() - last_save > 600:
+            if time.time() - last_save > 300:          # states + book; a hard kill loses <= 5 min
                 self._evict(time.time())
                 self.save()
                 last_save = time.time()
@@ -221,6 +240,7 @@ class Census:
                         # -2.0000000002 bins (float) and pushed one bin further out
                         k = f"{side}{int(math.floor(round(d / BIN, 9)))}"
                         g["bins"][k] = g["bins"].get(k, 0.0) + ntl
+        latest = {}
         for coin, g in agg.items():
             c = ctx[coin]
             oi_ntl = (c.get("oi") or 0) * c["mark"]
@@ -228,7 +248,7 @@ class Census:
                 lim = pct / 100 / BIN
                 return round(sum(v for k, v in g["bins"].items() if k[0] == side and
                                  (-lim <= int(k[1:]) < 0 if side == "L" else 0 <= int(k[1:]) < lim)), 0)
-            self.coin_stream.add({
+            row = {
                 "ts": round(now), "coin": coin, "mark": c["mark"], "oi_ntl": round(oi_ntl, 0),
                 "tracked_long": round(g["L"], 0), "tracked_short": round(g["S"], 0),
                 "coverage": round((g["L"] + g["S"]) / (2 * oi_ntl), 4) if oi_ntl > 0 else None,
@@ -239,8 +259,14 @@ class Census:
                 "liqS_1": liq_within("S", 1), "liqS_2": liq_within("S", 2), "liqS_5": liq_within("S", 5),
                 "smart_net": round(g["smart"], 0), "smart_n": g["smart_n"],
                 "state_age_med_s": round(sorted(g["ages"])[len(g["ages"]) // 2]) if g["ages"] else None,
-                "liq_bins": json.dumps({k: round(v) for k, v in g["bins"].items()}, separators=(",", ":"))})
+                "liq_bins": json.dumps({k: round(v) for k, v in g["bins"].items()}, separators=(",", ":"))}
+            self.coin_stream.add(row)
+            latest[coin] = dict(row, liq_bins={k: round(v) for k, v in g["bins"].items()})
         self.coin_stream.flush()
+        # small "latest" file for bots (core/census_feed.py) -- no need to re-read the day's gzip
+        from core.paths import atomic_write
+        atomic_write(os.path.join(collect_root(), "census_latest.json"),
+                     json.dumps({"ts": round(now), "bin": BIN, "coins": latest}, separators=(",", ":")))
         self.stats["snapshots"] += 1
         return agg
 

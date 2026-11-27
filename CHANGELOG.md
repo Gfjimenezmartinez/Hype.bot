@@ -126,3 +126,14 @@ Any parameter change goes in a new bot folder instead.
   The evening `daily_review.ps1` run adds execution (cumulative), positioning and meta-label.
 - Fix (same day, before any study used the data): liquidation-map bins used floor(d/BIN)
   in float, so a position exactly on a bin edge (e.g. -0.50%) landed one bin further out.
+
+## 2026-11-27 — bots b24-b28 (edge forward tests) + broker maker-fill option
+- New bots b24_momentum_maker, b25_liq_magnet, b26_crowding_fade, b27_smart_money_follow,
+  b28_xvenue_funding (see README). Existing bots' rules unchanged.
+- core/paper.py: Book.open/close accept fill_px and fee_rate (maker fills, PERP_MAKER 1.5bp);
+  a position with meta maker_target fills its target only on a trade-through, at maker fee.
+  Without those options every fill is exactly as before (tests unchanged and passing).
+- core/runner.py: Ctx.emit passes fill_px/fee_rate through. core/census_feed.py reads the
+  census_latest.json the collectors now publish every 5 minutes.
+- Fix: census account states are now saved with the address book and reloaded on start
+  (a restart left the map at ~0% coverage for up to 6h because nothing was due for re-poll).

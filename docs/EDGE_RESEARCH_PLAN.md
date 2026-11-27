@@ -140,3 +140,13 @@ Every study uses these, so no study can grade itself more kindly.
 - Everything lives in `~/.cryptobotslab/collect/<stream>/<date>.csv.gz`, outside OneDrive.
 - Expected size: ~50–150 MB/day, mostly 1s bars.
 - `collectors/retention` keeps 60 days of raw data; aggregates are kept forever.
+
+## Update 2026-11-27 (user: "there is no current risk, all this is to explore data")
+Everything is paper, so the ideas whose rules could be written down a priori went live as
+forward tests the same day instead of waiting for the offline studies (as b18 did):
+b24 (#2, b7 + maker-first), b25 (#1a liquidation magnet), b26 (#1d crowding fade),
+b27 (#1e smart-money flow), b28 (#3a cross-venue funding). The offline studies still run
+and decide what a bot's rules SHOULD have been; a bot whose study fails is retired, not tuned.
+Not launched: lead-lag (needs a sub-minute loop the lab doesn't have; waits for the study)
+and meta-labeling (a filter on other bots; needs 200 graded signals with context).
+Census coverage is logged with every b25-b27 signal (bots use >= 10%; the study's bar is 40%).

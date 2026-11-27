@@ -37,6 +37,11 @@ fills; it has no keys and cannot place a real order.
 | `b21_weekly_rsi_short` | **Weekly RSI short**: weekly RSI(14) crosses down through 50, shorted Monday | 1d (acts Mondays) | 2.5 ATR stop, 2R target, 28-day time stop | 1% × control, max 6 | parent weekly_rsi_study "trend_down" (+0.15R vs random, n=305, CI touched 0) |
 | `b22_unlock_prefade` | **Token-unlock pre-fade**: short a coin vs long BTC for the 7 days before a >= 2%-of-supply cliff unlock, closed at the unlock-day close | 1h | 25% disaster stop per leg | 15% equity per leg, max 5 packages | parent token_unlocks study (-2.1% / -3.7% BTC-relative pre-unlock drift, t -1.9 / -2.3) |
 | `b23_pair_relative_fade` | **Pair relative-move fade**: in 6 curated correlated pairs, a 24h gap >= 2.5% -> short the winner, long the loser | 1h | 120h hold or the gap widens 2.5% more | 20% equity per leg, netted | parent script 64 relative_move (live shadow +0.09%/trade, n=49; its Kalman and peer-pair siblings lost and were not ported) |
+| `b24_momentum_maker` | **b7's signals with maker-first execution** (A/B test of execution): rest a limit 5bp better than mid; fill only on a trade-through within 15 min, else chase as taker; targets rest as maker limits | 15m | identical to b7 | identical to b7 | new: edge #2, research/edge/execution_study.py (+6.9bp/trade at 5bp/15min, 281 signals) |
+| `b25_liq_magnet` | **Liquidation magnet**: short liquidations within 2% above >= 3x the long ones below (and >= 2% of tracked notional) -> LONG toward the cluster (mirror SHORT) | 15m | target = far edge of the densest liq bin, stop same distance, 4h | 1% × control, max 5 | new, untested: edge #1a (census of HL positions) |
+| `b26_crowding_fade` | **Positioning-crowding fade**: tracked long/short imbalance z >= 2.5 vs its own 7-day history, crowded side also the more levered -> fade | 1h | 3 ATR stop, 24h | 1% × control, max 5 | new, untested: edge #1d (crowding read directly, not via funding) |
+| `b27_smart_money_follow` | **Follow smart-money flow**: 1h change in profitable whales' net position, z >= 2.5 vs its own history, >= 5 smart accounts | 1h | 3 ATR stop, 24h | 1% × control, max 5 | new, untested: edge #1e (changes only; levels are hedger-dominated) |
+| `b28_xvenue_funding` | **Cross-venue funding spread**: short the 5 coins where HL funding is richest vs Binance/Bybit, long the 5 cheapest, market-neutral | 4h | top/bottom-10 buffer, 25% disaster stop | 1.5x gross | new, untested: edge #3a (HL predictedFundings) |
 
 ### By strategy family
 
@@ -45,9 +50,11 @@ fills; it has no keys and cannot place a real order.
 | Momentum / trend | b7 (parent's screener), b1 (slow daily trend), b3 (BTC/ETH breakout), b4 (cross-sectional), b10 (vol-targeted TSMOM), b15 (god-candle ride), b19 (post-drop spike continuation) | speed (15m → daily), absolute vs relative, events vs continuous |
 | Mean reversion | b8 (parent's quantile meanrevert), b2 (pullback with trend), b5 (fade vs the market), b13 (capitulation candles), b16 (daily reversal basket), b17 (fade significant drift), b23 (pair relative-move fade) | own history vs trend-aligned vs market-relative vs forced flow |
 | Squeeze / crowding | b9 (parent's crowded-short squeeze), b18 (funding-crowding fade) | squeeze long only vs fade either crowded side |
-| Carry | b6 (spot-perp hedged), b12 (cross-sectional perps) | hedged by its own spot vs by the other side of the book |
+| Carry | b6 (spot-perp hedged), b12 (cross-sectional perps), b28 (HL vs CEX funding spread) | hedged by its own spot vs by the other side of the book vs relative to other venues |
 | Factor / regime | b11 (low-vol), b14 (regime switching) | cross-sectional anomaly vs time-series regime |
 | Structure / events | b20 (support-break short), b21 (weekly RSI short), b22 (token-unlock pre-fade) | price levels vs indicator regime vs known supply events |
+| Positioning (HL census) | b25 (liquidation magnet), b26 (crowding fade), b27 (smart-money flow) | where forced orders sit vs who is crowded vs who is informed |
+| Execution | b24 (= b7 + maker-first fills) | compare to b7 directly: same signals, different fills |
 | Control | b0 random | the null every bot must beat |
 
 ## Risk profile: moderate-plus (`core/risk.py`)
@@ -141,7 +148,7 @@ No bot publishes to the bus yet (user: let them run on their own for data first)
 `PROMOTED` in `firm/run_firm.py` is empty. `python -m firm.run_firm --demo --once` runs the
 whole pipeline on three synthetic bots. There is no live order code.
 
-## Edge research (`docs/EDGE_RESEARCH_PLAN.md`) -- data collection running, no bots yet
+## Edge research (`docs/EDGE_RESEARCH_PLAN.md`) -- collectors running; bots b24-b28 are the forward tests
 `run_collectors.py` (via `start_collectors.ps1`, kept alive by `keepalive.ps1`) records the
 Hyperliquid positioning census and liquidation map, funding/premium/OI, cross-venue predicted
 funding, 1s trade bars and 1s HL/Binance/Coinbase mids into `~/.cryptobotslab/collect/`.

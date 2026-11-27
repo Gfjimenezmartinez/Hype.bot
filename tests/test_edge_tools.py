@@ -171,3 +171,18 @@ def test_positioning_decile_spread_detects_planted_effect():
     assert r["spread_bp"] < -20 and r["t"] < -5 and np.sign(r["h1_bp"]) == np.sign(r["h2_bp"]) == -1
     null = ps.decile_spread(df, "z_x", "fwd", shuffle_seed=3)
     assert abs(null["spread_bp"]) < abs(r["spread_bp"]) / 3
+
+
+def test_census_states_survive_restart(collect_root):
+    from collectors import census as cmod
+    c = cmod.Census()
+    now = time.time()
+    c.book = {"0xa": {"ntl": 1e6, "last": now, "smart": False}, "0xb": {"ntl": 5e4, "last": now, "smart": False},
+              "0xold": {"ntl": 2e6, "last": now, "smart": False}}
+    c.states = {"0xa": (now, [{"coin": "BTC", "szi": 1.0, "ntl": 1e6, "entry_px": 1, "liq_px": 2, "lev": 3}]),
+                "0xold": (now - 7 * 3600, [{"coin": "ETH", "szi": 1.0, "ntl": 2e6, "entry_px": 1, "liq_px": 2, "lev": 3}])}
+    c.save()
+    c2 = cmod.Census()
+    assert set(c2.states) == {"0xa"}                       # the 7h-old state is dropped on load
+    assert c2.book["0xa"]["last"] == pytest.approx(now)     # has a state: keeps its schedule
+    assert c2.book["0xb"]["last"] == 0.0 and c2.book["0xold"]["last"] == 0.0   # no state: due at once
