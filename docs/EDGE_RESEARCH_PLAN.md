@@ -150,3 +150,11 @@ and decide what a bot's rules SHOULD have been; a bot whose study fails is retir
 Not launched: lead-lag (needs a sub-minute loop the lab doesn't have; waits for the study)
 and meta-labeling (a filter on other bots; needs 200 graded signals with context).
 Census coverage is logged with every b25-b27 signal (bots use >= 10%; the study's bar is 40%).
+
+## Results log
+| Date | Study | Result | Verdict |
+|---|---|---|---|
+| 11-27 | #2 execution (281 lab signals, 38 signal-hours) | maker-first 0-10bp offset, 5-15 min wait, then chase: +4 to +8 bp/trade, BH-significant; 1-min waits lose 1-3bp; fills are adversely selected (filled trades -40 to -90bp vs missed) | PROMISING -- 2 days only; b24 is the live A/B |
+| 11-27 | #4a lead-lag 1m (22 coins, 3.4 days) | HL closes the Binance gap on 22/22 coins; 5-min catch-up after extreme gaps beats 13bp on 11 | SUSPECT -- 1m closes are last TRADES (stale on thin coins); #4b decides |
+| 11-27 | #4b lead-lag on 1s QUOTES (preview, 1h, majors) | gross catch-up +0.5 to +1.1bp vs ~9.5bp fees+spread | preview FAIL; full test at >= 6h, now incl. the alts |
+| 11-27 | #3a funding spread HL vs Binance (23 coins, 119 days) | long/short quintile spread +0.1bp/day price (t=0.00), +6.5bp with funding (t=0.27); halves disagree | FAIL -- per the rule above b28 should be retired (user to decide) |

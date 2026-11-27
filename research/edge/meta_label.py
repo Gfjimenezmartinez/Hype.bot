@@ -96,7 +96,7 @@ def add_context(df):
         cc["smart_oi"] = cc["smart_net"] / cc["oi_ntl"]
         cols = ["imbalance", "lev_skew", "liq_up2", "liq_dn2", "smart_oi"]
         df[[f"c_{c}" for c in cols]] = _asof(df, cc, "coin", cols, pd.Timedelta("10min")).values
-    ll = read_stream("leadlag_1s", start)
+    ll = pd.concat([read_stream("leadlag_1s", start), read_stream("leadlag2_1s", start)], ignore_index=True)
     if not ll.empty:
         ll["t"] = pd.to_datetime(ll["ts"], unit="s")
         long = []

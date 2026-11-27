@@ -22,7 +22,11 @@ from collectors.store import Stream
 HL_WS = "wss://api.hyperliquid.xyz/ws"
 BN_WS = "wss://fstream.binance.com/stream?streams="
 CB_WS = "wss://ws-feed.exchange.coinbase.com"
-LEAD = ["BTC", "ETH", "SOL", "XRP", "DOGE", "AVAX", "LINK", "SUI", "LTC", "ADA", "BNB", "HYPE"]
+LEAD = ["BTC", "ETH", "SOL", "XRP", "DOGE", "AVAX", "LINK", "SUI", "LTC", "ADA", "BNB", "HYPE",
+        # 2026-11-27: the alts where the 1m study's "catch-up" was largest, so the quote-based
+        # 1s test covers them too (Binance only; Coinbase lists few of them)
+        "ENA", "ZRO", "AAVE", "UNI", "INIT", "PUMP", "LIT", "NEAR", "ZEC", "PONS"]
+LL_STREAM = "leadlag2_1s"      # leadlag_1s = the first 12 coins only; columns can't change inside a day file
 COINBASE = {"BTC", "ETH", "SOL", "XRP", "DOGE", "AVAX", "LINK", "SUI", "LTC", "ADA"}
 VENUES = ["hl", "bn", "cb"]
 LL_COLS = ["ts"] + [f"{c}_{v}" for c in LEAD for v in VENUES] + [f"{c}_hl_spr" for c in LEAD]
@@ -35,7 +39,7 @@ class Recorder:
         self.mid = {}                          # (coin, venue) -> mid
         self.spr = {}
         self.bars = {}                         # (coin, sec) -> [lo, hi, sz, ntl, buy_ntl, n]
-        self.ll = Stream("leadlag_1s", LL_COLS, flush_s=60)
+        self.ll = Stream(LL_STREAM, LL_COLS, flush_s=60)
         self.tb = Stream("tradebars_1s", TB_COLS, flush_s=60)
         self.stats = {"hl_trades": 0, "hl_msgs": 0, "bn_msgs": 0, "cb_msgs": 0, "reconnects": 0}
         self.lock = threading.Lock()

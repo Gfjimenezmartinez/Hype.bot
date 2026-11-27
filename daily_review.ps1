@@ -1,4 +1,4 @@
-# ================================================================
+﻿# ================================================================
 # daily_review.ps1 -- unattended lab check, writes one report file
 # ================================================================
 # Runs health.py, audit.py, scoreboard.py and firm\promotion.py, checks that
@@ -48,6 +48,7 @@ $p = Section "Promotion status" "python firm\promotion.py"
 if ((Get-Date).Hour -ge 17) {
     Section "Edge #2: maker-first execution (cumulative)" "python research\edge\execution_study.py" | Out-Null
     Section "Edge #1: positioning / liquidation maps" "python research\edge\positioning_study.py" | Out-Null
+    Section "Edge #4: lead-lag on 1s quotes" "python research\edge\leadlag_1s_study.py" | Out-Null
     Section "Edge #5: meta-labeling" "python research\edge\meta_label.py" | Out-Null
 }
 
