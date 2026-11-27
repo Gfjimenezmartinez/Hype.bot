@@ -1,0 +1,36 @@
+{
+ "bot": "b0_random_baseline",
+ "cash": 9998.881047702907,
+ "start_equity": 10000.0,
+ "created": "2026-11-26T04:41:23",
+ "positions": [
+  {
+   "id": "b441312457",
+   "coin": "ADA",
+   "kind": "perp",
+   "side": 1,
+   "qty": 16196.746188603367,
+   "entry_px": 0.14939487299999998,
+   "entry_time": "2026-11-26T04:41:23",
+   "stop": 0.14319092041416542,
+   "target": 0.16171315917166917,
+   "time_stop_h": 48,
+   "init_stop": 0.14319092041416542,
+   "risk_usd": 100.48384539889192,
+   "group": null,
+   "tag": "random",
+   "meta": {},
+   "fees": 1.088869877936835,
+   "funding": -0.03008241915542039,
+   "best_px": 0.14971,
+   "worst_px": 0.14853,
+   "last_check_ms": 1795671215592,
+   "last_funding_ms": 1795669200025
+  }
+ ],
+ "strategy_state": {
+  "_last_cycle": 124699,
+  "_last_cycle_time": "2026-11-26T04:41:23"
+ },
+ "last_equity_log": "2026-11-26T05:26:35"
+}

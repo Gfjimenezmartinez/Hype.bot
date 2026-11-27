@@ -1,0 +1,13 @@
+{
+ "bot": "b3_majors_breakout",
+ "cash": 10000.0,
+ "start_equity": 10000.0,
+ "created": "2026-11-26T04:41:23",
+ "positions": [],
+ "strategy_state": {
+  "last_exit": {},
+  "_last_cycle": 1995190,
+  "_last_cycle_time": "2026-11-26T05:30:35"
+ },
+ "last_equity_log": "2026-11-26T05:28:35"
+}

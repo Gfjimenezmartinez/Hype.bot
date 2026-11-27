@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+logs/
+# live runtime state/logs (change every minute)
+bots/*/data/
+firm/data/
+firm/demo_data/
+
+reports/

@@ -1,0 +1,115 @@
+# Changelog
+
+Rules are frozen from launch (see README). Only bug fixes go here, each dated.
+Any parameter change goes in a new bot folder instead.
+
+## 2026-11-25 — launch
+- Seven bots (b0–b6), $10,000 paper equity each, paper broker with real 5m-bar
+  stop/target checks, hourly funding, and group-leg integrity.
+
+## 2026-11-25 — shadow books + shadow ML (infrastructure, main-book rules unchanged)
+- Every bot now has a second $10,000 **shadow** book that takes every signal the
+  rules produce, ignoring the main book's position caps (one position per coin).
+  b4/b6 have no caps to bypass and keep a main book only.
+- Every signal is logged with a standard feature vector to `data/signals.csv`.
+  Each bot trains its own model daily (after 40 graded signals, permutation-
+  tested, FLAT unless significant) and logs a win probability on new signals.
+  The ML never blocks or sizes a trade.
+- Main-book behaviour is unchanged. b0 draws from the same coin list as before.
+  b3's cooldown now reads the book's last exit time (same rule, kept per book).
+- Launcher rewritten to mirror start_shadow_bot.ps1 (mutex, 60s restart, minimized window).
+
+## 2026-11-25 — restart: 10 bots, moderate-plus risk, optimal control (fresh books)
+- New bots ported from the parent's own strategies: b7_momentum (27 screener),
+  b8_meanrevert (quantile-extreme + 4h EMA50 + ratchet + 3d stale), b9_short_squeeze (68).
+- Optimal control (parent 21: LQR/RSLQR/H-inf) sizes every main book:
+  x(1 + 0.5 tanh(3.5 * pull * side)). Shadow books stay flat-sized.
+- Risk profile moderate-plus (core/risk.py): 1% base risk for every bot (b1/b5 were
+  0.75%), 1x notional per trade, 3x gross per bot, 25% drawdown circuit breaker;
+  b4 gross 1.0 -> 1.5, b6 legs 20% -> 25%.
+- Because sizing changed for every bot, all books were restarted fresh at $10,000.
+  The first ~2 hours of data (b0: 1 trade open, b4: 10 legs) moved to data_archive/2026-11-25_launch/.
+  Rules are frozen from THIS restart.
+
+## 2026-11-25 21:37 UTC-8 — live restart with 15 bots (rules frozen from here)
+- Added five quant-literature bots: b10 vol-targeted TSMOM, b11 low-vol factor,
+  b12 cross-sectional perp carry, b13 capitulation reversal, b14 GMM regime switching
+  (core/portfolio.py rebalances the continuous-position bots).
+- Added firm/ (bus, allocator, risk manager, netted paper executor, attribution),
+  not connected to any bot.
+- Stopped the original 7-bot process; its data and logs are in data_archive/2026-11-25_launch/.
+  All 15 books started fresh at $10,000 (main and shadow).
+
+## 2026-11-25 22:00 — debugging pass (bug fixes only; strategy rules unchanged)
+- **HTTP 429 took b7 down for its first cycle.** A 429 now pauses every caller
+  (global cooldown 15s → 2min) instead of failing a bot; the lab budget dropped from 500 to 350
+  weight/min (the parent bot shares the IP); API stats and 429 counts are in each heartbeat.
+- **~20 min warm-up on every restart.** Candle history now persists to
+  %LOCALAPPDATA%\CryptoBotsLab\candles (outside OneDrive), so a restart only fetches new bars.
+  A coin with no data is no longer re-requested on every call.
+- **Pre-entry prices could trigger a false stop.** The first check used the 5m bar that contains
+  the entry; it now uses 1m bars.
+- **Partial data could close good positions.** A failed fetch for one coin made portfolio bots
+  (b4, b10, b12) read it as target 0, b14 read thin history as "no regime" and flattened,
+  and b9/b12 ranked on partial funding data. Event bots now skip the coin; portfolio bots
+  abort the cycle and retry next tick.
+- **Load:** funding is fetched once per hour after it is paid (was ~every 5 min per coin);
+  disaster stops > 8% away with no target are bar-checked hourly, and the live mid updates MFE/MAE in between.
+- health.py: "warming" for 30 min after a restart instead of false PROBLEMs.
+- 6 regression tests (tests/test_debug_fixes.py); 44 total pass.
+
+## 2026-11-26 — formula audit (bug fix)
+- **b8 stop/target conversion fixed.** Log-return quantiles were turned into price moves with the same
+  formula on both sides: SHORT stops came out too tight (q98 = 10% gave 9.5%, should be 10.5%),
+  SHORT targets too far, and abs() could flip a quantile on the wrong side of zero. Signed, side-aware
+  conversions now; regression test added. The 2 open b8 shorts keep the stops they were opened with.
+- New `audit.py`: independent recomputation of accounting, risk limits, control multipliers, funding,
+  stop monitoring, portfolio decisions (b4/b10/b11/b12), signal logging and liveness. 541/541 pass.
+- Exit replay on 20h of real BTC/ETH 5m candles: 8/8 stop/target fills match a hand calculation.
+
+## 2026-11-26 — crash fix + check scheduling (bug fixes)
+- **The lab process crashed 5 times in ~1 hour** (22:19–22:58): OneDrive held state.json mid-sync,
+  os.replace() raised PermissionError, and it escaped the per-bot error handling. The wrapper restarted
+  it each time, so the heartbeats still looked healthy. Fixes:
+  runtime data moved out of OneDrive to ~/.cryptobotslab/data/<bot>/ (core/paths.py);
+  atomic writes retry on locks; a failed save is logged and retried next tick; run_all.py catches anything
+  that escapes a bot; health.py reports wrapper crash-restarts from the last 24h.
+- Bar checks are scheduled by distance to the nearest stop/target (≤3%: 5 min, ≤8%: 30 min, else hourly).
+  Fills still replay every bar since the last check, so fill prices are unchanged; this only frees API budget
+  (ticks were lagging up to 14 min).
+- Regression tests for the lock retry and the save-failure path; 47 pass.
+
+## 2026-11-26 — new bot b15_god_candle (no existing bot changed)
+- Added `bots/b15_god_candle` (fresh $10,000 books; its rules are frozen from its first cycle). Long-only daily
+  god-candle ride on the 8 report assets, from the 2026-11-25 event study: trigger at daily open + 2 ATR14,
+  1-ATR stop, 1.5-ATR trail, exit 4 days after the trigger day's open, one trigger per coin per day.
+  Triggers more than 1 ATR past the level, or on a coin already held, go to `skips.csv` instead of being traded.
+- tests/test_god_candle.py (5 tests); 52 pass.
+
+## 2026-11-26 00:45 — unattended operation (no strategy changes)
+- b15_god_candle added from another session (commits 736f9cb/aa084c4); the lab now runs 16 bots.
+- daily_review.ps1 runs health, audit, scoreboard and promotion, checks the lab + parent processes, restarts the
+  lab if it is down, and writes reports/review_<date>.md plus reports/LATEST.txt. It is scheduled as
+  CryptoBotsLabReview at 10:30 and 18:30 daily (wakes the PC, runs late if missed).
+- keepalive.ps1, every 30 min (CryptoBotsLabKeepAlive): starts the lab if it isn't running. It replaces the
+  at-log-on task, which needs admin.
+- health.py: exit code -1 (a deliberate Stop-Process) is no longer counted as a crash.
+- firm/promotion.py (README promotion rules in code; nothing promoted) and core/publish.py
+  (book -> target batch, switched off). audit.py: a holding that left today's universe is a WARN.
+
+## 2026-11-26 12:25 — new bots b16–b19 (no existing bot changed)
+- `b16_xsec_reversal_1d` (portfolio, main book only), `b17_drift_reversal`, `b18_funding_crowding_fade`,
+  `b19_spike_continuation` -- fresh $10,000 books; rules frozen from their first cycle (forced 12:17–12:23 local).
+  Sources and rules are in each bot's docstring and the README table.
+- `core/drift.py`: self-contained port of the parent's adaptive_forecast_v2 (matches it to ~1e-16 on test series).
+- tests/test_new_bots_b16_b19.py (5 tests); 59 pass. The lab now runs 20 bots.
+
+## 2026-11-27 09:09 — new bots b20–b23 (no existing bot changed)
+- `b20_support_break_short`, `b21_weekly_rsi_short` (event bots, main + shadow), `b22_unlock_prefade`,
+  `b23_pair_relative_fade` (portfolio, main book only) -- fresh $10,000 books; rules frozen from their first
+  cycle (forced 09:08 local). Each is copied from a parent study; sources in each docstring and the README.
+- Considered and NOT built, from the parent's own month of shadow results: vol breakout (-0.06%/trade, n=81),
+  Kalman spread pairs (-1.21%, n=45), peer pairs (-0.5%, n=16); CPI/FOMC calendar (needs a live
+  actual-vs-consensus feed the lab doesn't have; edges marginal after multiple testing).
+- b22 reads the parent's token_unlock_calendar.csv read-only (covers to 2027-03-21).
+- tests/test_new_bots_b20_b23.py (4 tests); 63 pass. The lab now runs 24 bots.

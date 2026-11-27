@@ -1,0 +1,12 @@
+{
+ "bot": "b2_pullback_in_trend",
+ "cash": 10000.0,
+ "start_equity": 10000.0,
+ "created": "2026-11-26T04:41:23",
+ "positions": [],
+ "strategy_state": {
+  "_last_cycle": 124699,
+  "_last_cycle_time": "2026-11-26T04:41:28"
+ },
+ "last_equity_log": "2026-11-26T05:26:35"
+}

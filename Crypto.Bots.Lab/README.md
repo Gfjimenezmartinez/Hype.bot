@@ -1,0 +1,142 @@
+# Crypto Bots Lab
+
+Fifteen small, independent paper-trading bots, each running **one** frozen strategy
+taken from the research in `Crypto.Quant.AI.Bot.Auto` (which is left untouched).
+No news force-closes, squeeze guards, ML gates, LLM advice or cross-bot vetoes:
+each bot tests one idea on its own, so the results say which idea works.
+
+**Paper only.** The lab reads Hyperliquid's public market data and simulates
+fills; it has no keys and cannot place a real order.
+
+## The bots
+
+| Bot | Idea | Bars | Exits | Risk/trade | From the parent repo |
+|---|---|---|---|---|---|
+| `b0_random_baseline` | Random coin, random side (control) | 4h | 1.5 ATR stop, 2R target, 48h | 1% | — the null every bot must beat |
+| `b1_trend_donchian` | 20-day breakout, long & short | 1d | 2 ATR stop, 10-day channel trail | 0.75% | new: slow absolute trend (parent only had fast cross-sectional momentum) |
+| `b2_pullback_in_trend` | Fade a 2σ stretch only *with* the 4h EMA50 trend | 4h | target SMA20, 2 ATR stop (≤10%), 72h | 1% | meanrevert's trend split: +0.11R with trend vs −0.18R against; 3-day stale exit |
+| `b3_majors_breakout` | BTC/ETH 2h move ≥ 2.5σ of own history + volume, 2 bars | 15m | stop 0.5×move (1–5%), 1.7R target, 50% lock after 1R, 8h | 1% | `majors_breakout.py`, 2-scan rule (+0.38R in the 11/12 replay) |
+| `b4_xsec_momentum` | Long top-5 / short bottom-5 by 7-day return, market-neutral | 1d | daily rebalance with top/bottom-10 buffer, 25% disaster stop | 1x gross | `cross_section_study.py` design A (rot_ret7_buf) |
+| `b5_xsec_zfade` | Fade a coin's 24h move *relative to the market* at \|z\| ≥ 2.5 | 1h | 24h hold, 3 ATR disaster stop | 0.75% | `cross_section_study.py` design E |
+| `b6_funding_carry` | Long spot + short perp when funding ≥ 15% APY | 1h | funding < 11% APY, 14 days, or perp +40% | 25%/leg | script 63 rule, never traded (no two-leg executor) |
+| `b7_momentum` | **The parent's momentum screener**: EXPLOSION / EXHAUSTION cross-sectional scores ≥ 65, trend + chase-RSI vetoes | 15m | 1.75σ·√32 stop (≤3%), q85 target, 50% lock after 1R, 12h | 1% | `27_momentum_screener.py` + executor momentum rules |
+| `b8_meanrevert` | **The parent's meanrevert**: daily return beyond the fitted t-dist 10th/90th pct, daily trend veto, 4h EMA50 filter | 1d | q2/q98 stop (≤10%), q75 target, ratchet 2.5%→80%, 3 days | 1% | `17_trade_planner.quantile_extreme_signal` + 11/4, 11/12, 11/14 rules |
+| `b9_short_squeeze` | **The parent's short squeeze**: crowded negative funding (top 15%) + 24h box buy-stop | 1h | box-mid stop, 2R target, 48h | 1% | `68_short_squeeze.py`, unchanged |
+
+| `b10_vol_target_tsmom` | **Vol-targeted time-series momentum** (Moskowitz-Ooi-Pedersen): sign of 1/3/6-month returns, sized to 40%/yr vol per coin | 1d | continuous targets, 30% resize band, 25% disaster stop | ≤2.5× gross | new (CTA core strategy) |
+| `b11_low_vol_factor` | **Low-volatility / betting-against-beta**: long 5 lowest-vol, short 5 highest-vol, risk-balanced | weekly | rebalance Mondays, 30% disaster stop | 1.5× gross | new (Frazzini-Pedersen); parent factor_study tested it |
+| `b12_funding_carry_xsec` | **Cross-sectional perp carry**: short highest funding, long most negative, market-neutral | 1d | top/bottom-10 buffer, 25% disaster stop | 1.5× gross | new (Koijen et al. "Carry") |
+| `b13_capitulation_reversal` | **Liquidity provision after forced flow**: fade a ≥3σ hourly candle with ≥2.5σ volume | 1h | beyond-the-wick stop, 50% retrace target, 12h | 1% × control | new (Nagel 2012 short-term reversal) |
+| `b14_regime_switching` | **Gaussian-mixture regime model** on BTC (walk-forward): risk-on long / risk-off short BTC+ETH | 1d | 30% resize band, 20% disaster stop | 60% long / 30% short per coin | parent's 15/36 regime models, used as the signal |
+| `b15_god_candle` | **God-candle ride**, long only, on the 8 report assets (BTC ETH SOL XRP HYPE ZEC PAXG PENGU): buy when price is 2 ATR above today's daily open; skip if already >1 ATR past the trigger | 1d levels, checked every 5m | 1 ATR stop, 1.5 ATR trail, exit 4 days after the trigger day's open | 1% × control | new: 2026-11-25 god-candle study (+0.46R/trade over ~2 yrs; every short and 1h/4h version lost) |
+| `b16_xsec_reversal_1d` | **Cross-sectional 1-day reversal basket**: long the 6 biggest vol-normalised losers of yesterday, short the 6 biggest winners, 60 liquid perps | 1d | rebalanced daily, 25% disaster stop | 1.5x gross, equal notional | new: parent 2026-11-26 forecast study (reversal on 45/55 coins, cross-sectional t=2.2 in 2nd half) |
+| `b17_drift_reversal` | **Fade significant drift**: core/drift.py (= parent's adaptive_forecast_v2); trade against the forecast only when its James-Stein shrinkage is > 0 | 1d | 2.5 ATR stop, 5-day time stop | 1% × control, max 6 | new: parent 2026-11-26 study (IC -0.12 when non-zero, both halves) |
+| `b18_funding_crowding_fade` | **Funding-crowding fade**: 8h mean funding >= 3 sd from its own prior 20 days -> fade the crowded side | 1h | 3 ATR stop, 48h time stop | 1% × control, max 5 | new, untested before launch |
+| `b19_spike_continuation` | **Post-drop spike continuation**, long only: 1h move above the coin's 30d q99 right after a >=3% 24h drop | 1h | 2.5 ATR stop, 8h time stop | 1% × control, max 4 | parent entry_guards study (+0.84%/8h, n=288, t=2.4) |
+| `b20_support_break_short` | **Support-break short**, BTC/ETH, bear regime only (< 200-day avg and >= 40% off the top): short the first daily close below an unbroken swing low (10-180 days old) | 1d | stop 2% above the level, target -10%, 30-day time stop | 1% × control | parent support_break_scenarios study, rule A (+0.45R, n=83, PF 1.96) |
+| `b21_weekly_rsi_short` | **Weekly RSI short**: weekly RSI(14) crosses down through 50, shorted Monday | 1d (acts Mondays) | 2.5 ATR stop, 2R target, 28-day time stop | 1% × control, max 6 | parent weekly_rsi_study "trend_down" (+0.15R vs random, n=305, CI touched 0) |
+| `b22_unlock_prefade` | **Token-unlock pre-fade**: short a coin vs long BTC for the 7 days before a >= 2%-of-supply cliff unlock, closed at the unlock-day close | 1h | 25% disaster stop per leg | 15% equity per leg, max 5 packages | parent token_unlocks study (-2.1% / -3.7% BTC-relative pre-unlock drift, t -1.9 / -2.3) |
+| `b23_pair_relative_fade` | **Pair relative-move fade**: in 6 curated correlated pairs, a 24h gap >= 2.5% -> short the winner, long the loser | 1h | 120h hold or the gap widens 2.5% more | 20% equity per leg, netted | parent script 64 relative_move (live shadow +0.09%/trade, n=49; its Kalman and peer-pair siblings lost and were not ported) |
+
+### By strategy family
+
+| Family | Bots | What differs |
+|---|---|---|
+| Momentum / trend | b7 (parent's screener), b1 (slow daily trend), b3 (BTC/ETH breakout), b4 (cross-sectional), b10 (vol-targeted TSMOM), b15 (god-candle ride), b19 (post-drop spike continuation) | speed (15m → daily), absolute vs relative, events vs continuous |
+| Mean reversion | b8 (parent's quantile meanrevert), b2 (pullback with trend), b5 (fade vs the market), b13 (capitulation candles), b16 (daily reversal basket), b17 (fade significant drift), b23 (pair relative-move fade) | own history vs trend-aligned vs market-relative vs forced flow |
+| Squeeze / crowding | b9 (parent's crowded-short squeeze), b18 (funding-crowding fade) | squeeze long only vs fade either crowded side |
+| Carry | b6 (spot-perp hedged), b12 (cross-sectional perps) | hedged by its own spot vs by the other side of the book |
+| Factor / regime | b11 (low-vol), b14 (regime switching) | cross-sectional anomaly vs time-series regime |
+| Structure / events | b20 (support-break short), b21 (weekly RSI short), b22 (token-unlock pre-fade) | price levels vs indicator regime vs known supply events |
+| Control | b0 random | the null every bot must beat |
+
+## Risk profile: moderate-plus (`core/risk.py`)
+
+Per bot, main book: **1% base risk per trade × the optimal-control multiplier (0.5–1.5)**, so 0.5%–1.5% per trade;
+at most 1× equity notional per trade and 3× gross per bot; a **circuit breaker** at 25% below peak stops new main
+entries until reviewed (the shadow book keeps recording). Firm-level limits for the future executor: 4% daily loss,
+20% max drawdown kill switch, 3× gross, ≤25% in one coin.
+
+## Optimal control (`core/control.py`)
+
+The parent's `21_optimal_control.py` (LQR, RSLQR, H∞ on the plant `[position, forecast, log vol]`, with the Kalman trend
+from `20_adaptive_forecast.py`) is ported unchanged. Its pull matches the parent's own `get_optimal_position` to 5 decimals.
+Two differences in how it's used:
+- **Direction matters:** size × `1 + 0.5·tanh(3.5·pull·side)`. Bigger when the controller agrees with the trade,
+  smaller when it disagrees. The parent only trimmed, and ignored the sign.
+- **The scale comes from data:** the parent's `tanh(200·|pull|)` equals 1.0000 on every coin tested (real pulls are
+  0.04–1.4), so in the parent the controller never changes a size. 3.5 puts a typical pull halfway to the limits.
+
+Main books are control-sized and shadow books are flat. Every trade logs the multiplier, which makes "does optimal control add value?"
+a measured question instead of an assumption.
+
+## Shadow books and per-bot ML
+
+Every bot (except the portfolio bots b4/b6) has a second $10,000 **shadow** book that takes every signal its rules produce,
+ignoring position caps. That collects data faster, the same way the parent's shadow bot does. Every signal is logged with
+the same feature vector (`core/features.py`). Each bot trains **its own** model daily once it has 40 graded signals
+(time-ordered split, permutation test, FLAT unless significant). The model logs a win probability but never gates a trade.
+
+Every bot starts with **$10,000 paper equity**. Costs are the same as the parent's
+studies: 0.045% perp / 0.07% spot taker fee plus 0.02% slippage per side, real
+hourly funding, stops filled at the stop (or the open, on a gap), and a bar that
+touches both stop and target counts as the stop.
+
+## What counts as an edge (written before any results)
+
+These rules are set now, so the results can't be used to move the goalposts:
+
+1. **Rules stay frozen.** Only bug fixes are allowed, and each one goes in `CHANGELOG.md` with its date.
+   Changing a parameter means a new bot folder (e.g. `b2b_...`) with its own fresh record.
+2. **First review: 2027-02-23** (90 days). At that point a trade bot is *promising* if
+   its mean R > 0 **and** it beats `b0_random_baseline`. It is *proven* only when its
+   95% CI on mean R is above zero, which `scoreboard.py`'s `n_for_0.1R` column
+   says may take several hundred trades for a small edge.
+3. Portfolio bots (b4, b6) are judged on daily-equity Sharpe and max drawdown,
+   and on their correlation to BTC, not on win rate.
+4. Going live needs a separate decision with its own risk caps, made only after a bot is *proven*.
+
+## Running
+
+```powershell
+python run_all.py                    # all bots, loop forever (one process, shared data cache)
+python run_all.py --once --force     # one immediate decision cycle per bot (smoke test)
+python scoreboard.py                 # grades -> also writes scoreboard.md
+python health.py                     # exit 1 if any bot is stale or erroring
+python audit.py                      # independent recomputation: accounting, risk, control, funding, decisions
+python -m pytest -q tests            # fills, gaps, funding, group legs, each signal
+.\start_lab.ps1                      # self-restarting loop (logs\lab_wrapper.log)
+.\register_lab_task.ps1              # start the lab at log-on via Task Scheduler (run once)
+```
+
+Each bot writes to `C:\Users\lfjim\.cryptobotslab\data\<bot>\` (outside OneDrive, whose syncing caused file-lock crashes): `trades.csv` (one row per closed leg, with
+R, MFE/MAE, fees and funding), `equity.csv` (every 15 min), `state.json` (open
+positions, survives restarts), `heartbeat.json` and `bot.log`.
+
+The first loop after a start takes ~6 min while history loads (rate-limited to
+leave API room for the parent bot); later ticks take seconds.
+
+## Layout
+
+```
+core/hl.py          public Hyperliquid data, shared cache, weight-based rate limiter
+core/paper.py       paper broker: fills, fees, slippage, stops/targets on 5m bars, funding, group legs
+core/runner.py      per-bot lifecycle: funding -> exits -> manage() -> on_cycle() -> equity/heartbeat
+core/indicators.py  ema, atr
+bots/bN_*/bot.py    CONFIG + on_cycle() (+ optional manage()); signal logic in pure functions
+```
+
+Adding a bot means a new folder with a `bot.py`. The runner discovers it automatically.
+
+## The firm (`firm/`) -- built, NOT connected
+
+The main execution bot from `docs/QUANT_FIRM_OUTLINE.md`, paper only:
+`bus.py` (SQLite target-position bus; batches expire, so a silent bot goes flat) →
+`allocator.py` (only promoted bots get capital, equal weight; nets across bots) →
+`riskman.py` (firm kill switch 20%, daily loss 4%, ≤25% per coin, ≤3× gross; veto only) →
+`executor.py` (one netted account, trades only the difference to target, $10 minimum + 5% band;
+per-bot virtual ledgers and implementation shortfall for attribution).
+
+No bot publishes to the bus yet (user: let them run on their own for data first), and
+`PROMOTED` in `firm/run_firm.py` is empty. `python -m firm.run_firm --demo --once` runs the
+whole pipeline on three synthetic bots. There is no live order code.
