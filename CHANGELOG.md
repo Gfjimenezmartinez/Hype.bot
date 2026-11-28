@@ -155,3 +155,31 @@ Any parameter change goes in a new bot folder instead.
   every timeframe. Only 15m is above zero (+0.056R/trade shadow, CI includes 0).
 - b33 = b7 shorts only, lowest exhaustion first, stop cap 25%, target from 720 moves.
   Replay 15m before launch: main +0.056R/trade (b7 main +0.014R), shadow +0.066R.
+
+## 2026-11-28 — copy-trader bots b34–b43 (new bots; no existing bot changed)
+- Ten portfolio bots that mirror Hyperliquid accounts and vaults picked by research/copytrade/SELECTION_2026-11-28.md (leaderboard + vaults -> whole-history consistency -> copyability; market makers, near-flat and dormant books excluded).
+- core/copytrade.py: every 5 min read the leader's clearinghouseState, target = leader notional / leader equity x our equity, per-coin 1x and 3x gross caps (scaled across the whole book), traded by core/portfolio.rebalance (30% band, 25% disaster stop). The leader's book is logged each cycle to data/<bot>/leader_book.csv for a later imitation model. Control multiplier off (sizes follow the leader).
+- Leaders are frozen; a different leader is a new bot.
+
+## 2026-11-28 — funding booked from one hourly snapshot (performance fix, no rule change)
+- **Problem:** `Book.accrue_funding` made one `fundingHistory` call (weight 20) per held
+  coin every hour. With the copy-trader bots holding 161 coins, that was ~3,200 weight per
+  hour, about 9 minutes of the lab's 350/min budget. Because the bots tick one after
+  another, a full pass took ~50 minutes and every bot's signals were late. Fills were not
+  affected: a late check replays the missed bars.
+- **Fix:** `core/hl.py` takes one `metaAndAssetCtxs` snapshot at :59:00 and :59:40 every
+  hour on a background thread started by run_all.py, so it's one request for every coin.
+  The broker books each hour from that snapshot and falls back to `fundingHistory` when
+  none is usable: after lab downtime, for a new listing, and in the replay, which never
+  starts the thread.
+- **Accuracy, checked against 400 settled coin-hours:** the last pre-hour sample is 60%
+  exact and its total error is 0.6% of funding paid. Samples at minute 55 and 50 were 5%
+  and 10% off, so snapshots older than 2 minutes are not used.
+- **Double-booking guard:** payments are now matched by hour rather than by raw ms.
+  fundingHistory stamps land 3–70 ms after the hour, so mixing the two sources could
+  otherwise book one hour twice. Tests: tests/test_funding_snapshot.py.
+
+## 2026-11-28 — copy bots: disaster stop on the live mid (performance fix, no rule change)
+- copy bots: disaster stop checked on the live mid every cycle (core/copytrade.disaster_check)
+  instead of the broker bar-checking each position, ~6,500 weight/h saved; run_all.py writes
+  logs/tick_cost.csv (seconds and weight per bot per pass).

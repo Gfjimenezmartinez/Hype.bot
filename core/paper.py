@@ -269,18 +269,27 @@ class Book:
         if not perps:
             return
         prices = hl.mids()
+        H = 3_600_000
         for coin, ps in perps.items():
             start = min(p.last_funding_ms for p in ps)
-            try:
-                hist = hl.funding_history(coin, start + 1)
-            except Exception:
-                continue
+            # settlements due: every hour boundary after the oldest booked one (+90s publish lag)
+            due = range(start // H + 1, (now_ms - 90_000) // H + 1)
+            snap = [(h * H, hl.settled_funding(coin, h * H)) for h in due]
+            if snap and all(r is not None for _, r in snap):
+                hist = snap                       # one shared snapshot request, no per-coin call
+            else:
+                try:
+                    hist = hl.funding_history(coin, start + 1)
+                except Exception:
+                    continue
             px = prices.get(coin)
             if px is None:
                 continue
             for p in ps:
                 for t, rate in hist:
-                    if t > p.last_funding_ms:
+                    # compare HOURS: fundingHistory stamps land 3-70ms after the hour, snapshots
+                    # exactly on it -- by raw ms a mix of the two could book one hour twice
+                    if t // H > p.last_funding_ms // H:
                         pay = -p.side * p.qty * px * rate
                         p.funding += pay
                         self.cash += pay

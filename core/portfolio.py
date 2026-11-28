@@ -5,7 +5,8 @@ A target is {coin: signed $ notional}. For each coin:
   * no target / sign flip  -> close the position;
   * size off by more than `band` (relative) -> close and reopen at the new size
     (the paper book has no partial fills; the band keeps turnover low);
-  * new coin -> open, with a disaster stop `stop_pct` away.
+  * new coin -> open, with a disaster stop `stop_pct` away (None: no broker stop; the
+    bot checks its own, e.g. core/copytrade.disaster_check).
 Opens respect the circuit breaker and the lab's gross cap, and are logged for
 the bot's ML via ctx.record_signal.
 """
@@ -37,7 +38,8 @@ def rebalance(ctx, targets, band=0.3, stop_pct=0.25, tag="", meta=None, min_noti
         if notional < min_notional:
             continue
         side = 1 if tgt > 0 else -1
-        p = book.open(coin, side, notional / px, px, ctx.now, stop=px * (1 - side * stop_pct), tag=tag,
+        stop = None if stop_pct is None else px * (1 - side * stop_pct)   # None: the bot checks its own
+        p = book.open(coin, side, notional / px, px, ctx.now, stop=stop, tag=tag,
                       meta={k: v for k, v in meta.get(coin, {}).items()})
         ctx.record_signal(coin, side, px, p.stop, None, tag, None, main_p=p)
         ctx.log.info("OPEN %s %s notional=%.0f (target %.0f)", p.direction, coin, notional, tgt)
