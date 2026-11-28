@@ -46,6 +46,7 @@ fills; it has no keys and cannot place a real order.
 | `b30_cme_gap_fill` | **CME weekend gap fill** (Daan Crypto Trades, @DaanCrypto): BTC/ETH price at Fri 17:00 NY vs Sun 18:00 NY reopen; gap >= 1% -> trade back toward the Friday close | 1h (Sun reopen only) | target = the fill, stop = gap size beyond entry, 72h | 1% × control | copy-trader: Daan's "gaps tend to fill within 1-3 days"; stop/time/min gap are ours |
 | `b31_td_sequential` | **TD Sequential 9 / 13** (Tone Vays, @ToneVays): perfected buy/sell setup 9 or qualified countdown 13 on daily bars -> fade the exhausted move | 1d | stop beyond the count's extreme, 2R target, 4d (9) / 10d (13) | 1% × control, max 5 | copy-trader: standard DeMark rules (Vays' variant is unpublished, ~99% the same counts) |
 | `b32_ict_silver_bullet` | **ICT Silver Bullet** (@I_Am_The_ICT): NY windows 03-04, 10-11, 14-15; sweep of the 2h pre-window high/low, displacement FVG, entry on the first return into the FVG | 5m (windows only) | stop beyond the sweep, target = opposite liquidity or 2R if further, 4h | 1% × control, max 3 | copy-trader: strict reading of a discretionary model; tests whether the hours matter in 24/7 crypto |
+| `b33_momentum_short_v2` | **b7's signal, shorts only, statistics fixed**: lowest qualifying exhaustion first for the 5 main slots; vol stop no longer pinned at 3% (cap 25%); 85th-pct target from the last 720 32-bar moves instead of 88 | 15m | vol stop (1.75 × 15m vol × √32), q85 target, b7's lock + 12h | 1% × control, max 5 | new: research/distribution/b7_timeframes.py (replay 15m: main +0.056R vs b7 +0.014R; CI includes 0) |
 
 ### By strategy family
 
@@ -59,6 +60,7 @@ fills; it has no keys and cannot place a real order.
 | Structure / events | b20 (support-break short), b21 (weekly RSI short), b22 (token-unlock pre-fade) | price levels vs indicator regime vs known supply events |
 | Positioning (HL census) | b25 (liquidation magnet), b26 (crowding fade), b27 (smart-money flow) | where forced orders sit vs who is crowded vs who is informed |
 | Execution | b24 (= b7 + maker-first fills) | compare to b7 directly: same signals, different fills |
+| Momentum v2 | b33 (= b7 shorts-only, fixed stop/target/slot order) | compare to b7 directly: same signal, corrected statistics |
 | Copy-traders (X) | b29 (Trader Mayne's Monday range), b30 (Daan's CME gap fill), b31 (Tone Vays' TD Sequential), b32 (ICT Silver Bullet) | published rules of traders from the crypto community on X, tested as written |
 | Control | b0 random | the null every bot must beat |
 
