@@ -183,3 +183,22 @@ Any parameter change goes in a new bot folder instead.
 - copy bots: disaster stop checked on the live mid every cycle (core/copytrade.disaster_check)
   instead of the broker bar-checking each position, ~6,500 weight/h saved; run_all.py writes
   logs/tick_cost.csv (seconds and weight per bot per pass).
+
+## 2026-11-28 — alpha: BTC factor test, alpha book, hedged promotion gate, b47 (this session)
+- research/factors/btc_beta.py: every replayed book's daily return on BTC and EW-alts-minus-BTC
+  (Newey-West), plus b7/b33 per trade vs BTC's move over the trade. b7's short profits were
+  entirely BTC falling (alpha -0.002R/trade, t -0.05); b33 +0.016R, t 0.6 (not significant).
+- research/alpha/alpha_opt.py: b7's signal BTC-hedged, walk-forward alpha estimates, slots by a
+  0/1 knapsack (scipy milp), quarter-Kelly. Hedged, every signal cell loses on 1h (3.6 years);
+  the optimiser correctly declines 99% of trades.
+- research/alpha/bot_allocator.py + firm/alpha_book.py: most alpha for a fixed daily CVaR_95
+  budget (Rockafellar-Uryasev LP), BTC-hedged, walk-forward monthly: 13.0%/yr, Sharpe 0.91,
+  beta 0.00 out of sample (equal weight -14%/yr); depends on b18 + b21 (without both ~0).
+  firm/alpha_book.py runs it on paper from daily_review.ps1 (~/.cryptobotslab/alpha_book/).
+- **Replay finding:** the 25% circuit breaker halts main books for good, and in the 2022+ replay
+  b1 (Dec 2022), b14 (Aug 2024), b8 (Nov 2025) and others sat flat for years afterwards. Their
+  main-book replay returns are truncated; firm/alpha_book.strategy_returns uses shadow books
+  (never halted), else the main book cut at its halt.
+- firm/promotion.py: PROVEN now also needs BTC-hedged alpha t > 1.65 (per trade for trade bots,
+  daily for portfolio bots); a bot that passes the old rules but not this one is graded BETA.
+- New bot b47_crowd_fade_oi (see README), from research/alpha/oi_flow.py.
