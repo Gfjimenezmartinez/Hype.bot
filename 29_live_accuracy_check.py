@@ -56,7 +56,8 @@ from risk_guards import net_pnl
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS, SYMBOLS, COMMON_SYMBOLS, get_all_tickers, format_price
+from data_loader import (load_all_assets, LOOKBACK_DAYS, SYMBOLS, COMMON_SYMBOLS, get_all_tickers, format_price,
+                         drop_forming_bar)
 
 _r17 = _im("17_trade_planner")
 generate_plan = _r17.generate_plan
@@ -153,7 +154,9 @@ def grade_pending(log_df, assets_data):
         ticker = row["ticker"]
         if ticker not in assets_data:
             continue
-        df = assets_data[ticker]
+        # closed bars only (2026-11-26): the next bar is usually still forming
+        # when this runs, and a partial close graded once was never revisited.
+        df = drop_forming_bar(assets_data[ticker])
         call_date = pd.Timestamp(row["date"])
         after = df.index[df.index > call_date]
         if len(after) == 0:
@@ -207,7 +210,7 @@ def append_todays_calls(log_df, plans_with_date):
         bd = plan.get("bayes_detect")
         new_rows.append({
             "date": date_str, "ticker": plan["ticker"], "ml_signal": ml["signal"],
-            "ml_confidence": ml["confidence"], "close_at_call": plan["price"],
+            "ml_confidence": ml["confidence"], "close_at_call": plan.get("close_at_call", plan["price"]),
             "plan_direction": plan["direction"], "next_close": np.nan,
             "realized_return": np.nan, "ml_correct": np.nan,
             "bayes_signal": bd["signal"] if bd else np.nan,
@@ -215,7 +218,7 @@ def append_todays_calls(log_df, plans_with_date):
             "bayes_correct": np.nan,
             "quantile_signal": plan["direction"] if plan.get("quantile_signal") else np.nan,
             "quantile_correct": np.nan,
-            "max_psi": ml.get("max_psi", np.nan), "drift_flag": ml.get("drift_flag", False),
+            "max_psi": ml.get("max_psi", np.nan), "drift_flag": ml.get("drift_flag", np.nan),
             "ml_proba_up": ml.get("proba_up", np.nan), "ml_model": ml.get("model_used"),
             "ml_test_acc": ml.get("recent_test_acc", np.nan), "ml_significant": ml.get("perm_significant"),
             "ml_interval": ml.get("interval_used"), "ml_lean_correct": np.nan,
@@ -746,7 +749,12 @@ def main():
                 plan["ml_tracked"] = _r17.get_best_ml_signal(symbol, ticker_df=df)
             except Exception as e:
                 print(f"  {ticker}: ML track-record call failed -- {e}")
-        plans_with_date.append((plan, df.index[-1]))
+        # Key the call to the last CLOSED bar its signals were judged on
+        # (generate_plan drops today's forming bar, 2026-11-26) and grade
+        # close-to-close from that bar's close, not the partial live price.
+        closed = drop_forming_bar(df)
+        plan["close_at_call"] = float(closed["close"].iloc[-1])
+        plans_with_date.append((plan, closed.index[-1]))
 
         live_price = fetch_live_price(symbol) if symbol else None
         if live_price is None:
@@ -763,6 +771,21 @@ def main():
 
     print("\n" + pd.DataFrame(rows).to_string(index=False))
 
+    # Drift flag (2026-11-26): the absolute PSI cutoff can't discriminate here
+    # (see 25_ml_forecast_signal.PSI_SIGNIFICANT) -- 9 of 10 calls on 11/24 were
+    # flagged. Rank against this run's peers like the live executor does; with
+    # too few tickers to rank, record "unknown" (NaN), not a false alarm.
+    _mls = [p.get("ml") or p.get("ml_tracked") for p, _ in plans_with_date]
+    _mls = [m for m in _mls if m]
+    try:
+        _r25 = _im("25_ml_forecast_signal")
+        if len(_mls) >= _r25.PSI_MIN_UNIVERSE_FOR_CALIBRATION:
+            _r25.calibrate_drift_flags(_mls)
+        else:
+            for m in _mls:
+                m["drift_flag"] = np.nan
+    except Exception:
+        pass
     log_df = append_todays_calls(log_df, plans_with_date)
     log_df.to_csv(LOG_PATH, index=False)
     print(f"\n  Predictions logged to {LOG_PATH} for grading on a future run.")

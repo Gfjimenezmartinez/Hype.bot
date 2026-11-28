@@ -878,7 +878,7 @@ def main(interval="1d", plot=True):
         for s in all_summary:
             b = s["Best"]
             strat_wins[b] = strat_wins.get(b, 0) + 1
-        print(f"\n  Strategy win count:")
+        print("\n  Strategy win count:")
         for s, c in sorted(strat_wins.items(), key=lambda x: -x[1]):
             print(f"    {s}: {c}/{len(all_summary)} assets")
 

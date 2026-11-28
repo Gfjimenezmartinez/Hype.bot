@@ -69,7 +69,7 @@ from scipy.optimize import minimize
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import fetch_intraday, SYMBOLS, format_price
+from data_loader import fetch_intraday, SYMBOLS
 
 PLOT_STYLE = "seaborn-v0_8-darkgrid"
 BAR_INTERVAL = "1h"
@@ -346,7 +346,6 @@ def main():
         returns = np.diff(np.log(close))
         dates = df.index[1:]
         close_r = close[1:]   # align with returns (1 shorter)
-        n = len(returns)
 
         live_fits, val_results = {}, {}
         for direction in ["up", "down"]:

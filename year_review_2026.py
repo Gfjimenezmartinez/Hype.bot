@@ -12,7 +12,6 @@ Usage: python year_review_2026.py [--fig-dir DIR]
 Outputs: year_review_2026_*.csv, year_review_2026.json, figures in --fig-dir.
 """
 import argparse
-import json
 import os
 
 import numpy as np
@@ -139,7 +138,7 @@ def figures(px, mt, fig_dir):
     m = mt[ASSETS + ["GOLD", "NASDAQ"]].T * 100
     fig, ax = plt.subplots(figsize=(7.4, 2.9))
     lim = np.nanpercentile(np.abs(m.values), 95)
-    im = ax.imshow(m.values, cmap="RdYlGn", vmin=-lim, vmax=lim, aspect="auto")
+    ax.imshow(m.values, cmap="RdYlGn", vmin=-lim, vmax=lim, aspect="auto")
     ax.set_xticks(range(m.shape[1])); ax.set_xticklabels(m.columns)
     ax.set_yticks(range(m.shape[0])); ax.set_yticklabels(m.index)
     ax.grid(False)

@@ -63,7 +63,10 @@ UNRESOLVED = ("WAITING_FILL", "OPEN")
 COLUMNS = ["id", "opened_at", "strategy", "ticker", "coin", "direction", "leverage",
            "entry_plan", "sl1", "tp1", "tp2", "size", "notional", "risk_usd", "conviction",
            "exit_rules", "status", "fill_at", "fill_px", "exit_at", "exit_px", "outcome",
-           "peak_px", "last_px", "pnl_usd", "r_mult", "updated_at"]
+           "peak_px", "last_px", "pnl_usd", "r_mult", "updated_at",
+           # entry-time signal context (2026-11-26) so shadow outcomes can be scored
+           # per forecast: fc_total drives decisions, fc_v2 is logged alongside only.
+           "regime", "signal_type", "fc_total", "fc_v2"]
 
 
 def set_profile(profile):
@@ -113,7 +116,9 @@ def record(row, exit_rules):
            "entry_plan": entry, "sl1": sl, "tp1": _f(row.get("tp1")), "tp2": _f(row.get("tp2")),
            "size": size, "notional": size * entry, "risk_usd": size * abs(entry - sl),
            "conviction": row.get("conviction"), "exit_rules": json.dumps(exit_rules),
-           "status": "WAITING_FILL", "updated_at": _now_naive().isoformat()}
+           "status": "WAITING_FILL", "updated_at": _now_naive().isoformat(),
+           "regime": row.get("regime"), "signal_type": row.get("signal_type"),
+           "fc_total": _f(row.get("fc_total")), "fc_v2": _f(row.get("fc_v2"))}
     df = load()
     new = pd.DataFrame([rec]).reindex(columns=COLUMNS)
     df = new if df.empty else pd.concat([df.astype(object), new.astype(object)], ignore_index=True)

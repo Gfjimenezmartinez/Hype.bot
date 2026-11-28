@@ -321,7 +321,7 @@ def _bootstrap_range(df, horizon=HORIZON_DAYS, n=5000, blk=5, seed=0):
 
 def build_coin(coin):
     import daily_structure as ds
-    from data_loader import fetch_ohlcv
+    from data_loader import fetch_ohlcv, drop_forming_bar
     sym = f"{coin}/USDC:USDC"
     df = fetch_ohlcv(sym, period_days=365, use_cache=False)
     if df is None or len(df) < 30:
@@ -329,7 +329,7 @@ def build_coin(coin):
     px = float(df["close"].iloc[-1])
     cands = []
     for lb in (90, 180):
-        ph, pl = ds._find_pivots(df, lb, ds.PIVOT_WINDOW_DAYS)
+        ph, pl = ds._find_pivots(drop_forming_bar(df), lb, ds.PIVOT_WINDOW_DAYS)   # closed days only
         for l, n in ds._cluster_levels(ph, ds.CLUSTER_PCT) + ds._cluster_levels(pl, ds.CLUSTER_PCT):
             cands.append((l, float(n)))
     for tf in ("daily", "weekly"):
@@ -450,7 +450,7 @@ def maybe_spawn_weekly_refresh(levels, state, today, held_coins=()):
         with open(os.path.join(_DIR, "key_levels_refresh.log"), "a") as logf:
             subprocess.Popen(args, cwd=_DIR, stdout=logf, stderr=logf, creationflags=flags)
         state["refresh_spawned"] = today.isoformat()
-        print(f"  [key-levels] weekly research refresh launched in background")
+        print("  [key-levels] weekly research refresh launched in background")
         return True
     except Exception as e:
         print(f"  [key-levels] refresh spawn failed (non-fatal): {e}")

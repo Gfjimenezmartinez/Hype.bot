@@ -328,10 +328,10 @@ def main():
 
     # Pearson
     pearson = np.corrcoef(mat.T)
-    print(f"  Pearson correlation computed.")
+    print("  Pearson correlation computed.")
 
     # Rank correlations
-    print(f"  Computing Kendall tau + Spearman rho ...")
+    print("  Computing Kendall tau + Spearman rho ...")
     kendall, spearman = rank_correlations(mat, names)
 
     # Tail dependence
@@ -339,7 +339,7 @@ def main():
     lower_td, upper_td, U = tail_dependence_matrix(mat, names)
 
     # t-copula
-    print(f"  Fitting Student-t copula (this may take a moment) ...")
+    print("  Fitting Student-t copula (this may take a moment) ...")
     _, t_nu, t_lambda = fit_t_copula(U)
     print(f"  t-copula: nu={t_nu} (lower nu = heavier tails)")
 
@@ -349,7 +349,7 @@ def main():
     print(f"  Avg correlation increase in crisis: {avg_breakdown:+.3f}")
 
     # Print worst tail-dependent pairs
-    print(f"\n  HIGHEST TAIL DEPENDENCE PAIRS (lower tail):")
+    print("\n  HIGHEST TAIL DEPENDENCE PAIRS (lower tail):")
     pairs = []
     for i in range(N):
         for j in range(i + 1, N):
@@ -362,7 +362,7 @@ def main():
               f"{'!! HIDDEN RISK' if td > pearson_ij + 0.1 else ''}")
 
     # Print assets with highest avg tail dependence
-    print(f"\n  SYSTEMIC RISK RANKING (avg lower tail dependence):")
+    print("\n  SYSTEMIC RISK RANKING (avg lower tail dependence):")
     avg_td = lower_td.mean(axis=1)
     ranked = sorted(zip(names, avg_td), key=lambda x: -x[1])
     for name, atd in ranked:

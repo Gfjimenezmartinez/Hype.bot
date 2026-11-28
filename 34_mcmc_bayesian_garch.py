@@ -187,7 +187,7 @@ def plot_dashboard(ticker, mh_result, fc_vols, mle_params=None):
     # [1,1] Summary table
     ax3 = fig.add_subplot(gs[1, 1])
     ax3.axis("off")
-    mu_s, om_s, al_s, be_s = gs_samples[:, 0], gs_samples[:, 1], gs_samples[:, 2], gs_samples[:, 3]
+    al_s, be_s = gs_samples[:, 2], gs_samples[:, 3]
     rows = [
         ["Accept rate", f"{mh_result['accept_rate']:.1%}"],
         ["alpha (mean, 95% CI)", f"{al_s.mean():.4f}  [{np.percentile(al_s,2.5):.4f}, {np.percentile(al_s,97.5):.4f}]"],

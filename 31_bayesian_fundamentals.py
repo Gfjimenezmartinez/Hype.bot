@@ -286,7 +286,7 @@ def main():
         print(f"{'─'*55}")
         print(f"  Posterior predictive: t(df={post['pred_df']:.0f}, "
               f"loc={post['pred_loc']:+.5f}, scale={post['pred_scale']:.5f})")
-        print(f"  Bayes-factor model probs: " +
+        print("  Bayes-factor model probs: " +
               "  ".join(f"{k}={v:.1%}" for k, v in model_probs.items()) +
               f"  -> best={best_bayes}")
         print(f"  Win-rate posterior: mean={wr['mean']:.1%}  "

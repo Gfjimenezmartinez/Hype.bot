@@ -35,7 +35,7 @@ warnings.filterwarnings("ignore")
 
 from data_loader import (load_all_assets, LOOKBACK_DAYS,
                           format_price, price_decimals, SYMBOLS, COMMON_SYMBOLS, load_all_funding,
-                          CACHE_DIR, load_json_cache)
+                          CACHE_DIR, load_json_cache, drop_forming_bar)
 import macro_events   # FOMC/crypto-policy calendar + live news dampener (2026-08-19) --
                        # see that module's docstring. generate_plan() is meanrevert's own
                        # signal generator -- the strategy that actually opened the SOL/AVAX
@@ -1025,20 +1025,40 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     or changing their own results -- only 30_live_executor.py ever
     supplies a real function."""
     price   = float(df["close"].iloc[-1])
-    returns = df["log_return"].dropna()
+    # Signals are judged on CLOSED bars only (2026-11-26). df's last row is
+    # today's still-forming daily candle in live use (fetch_ohlcv keeps it);
+    # every replay/backtest of these rules judges closed bars, and a partial-
+    # day quantile signal at 04:00 UTC survived to the close only 57% of the
+    # time (58 coins, 4h-bar check). `price` (entry anchor, SL/TP levels)
+    # stays the latest value. Historical windows are unchanged -- their last
+    # bar is already closed, see data_loader.drop_forming_bar.
+    sig_df = drop_forming_bar(df)
+    if len(sig_df) < 30:
+        sig_df = df
+    returns = sig_df["log_return"].dropna()
     quantile_returns = quantile_returns_override if quantile_returns_override is not None else returns
 
     # 1. Regime -- ticker passed through 2026-07-30 so detect_regime() can
     # consult 57_regime_method_selector.py's per-ticker significance-tested
     # KMeans-vs-HMM cache instead of always defaulting to HMM (see that
     # function's own docstring). No-op for any ticker not in the cache.
-    regime_id, regime_name, regime_strat = detect_regime(df, ticker=ticker)
+    regime_id, regime_name, regime_strat = detect_regime(sig_df, ticker=ticker)
 
     # 2. Volatility
     vol = estimate_volatility(returns)
 
     # 3. Forecast (walk-forward-validated best model → adaptive → ARIMA fallback)
-    fc_total, fc_daily, fc_source = forecast_return(returns, horizon=5, df=df, ticker=ticker)
+    fc_total, fc_daily, fc_source = forecast_return(returns, horizon=5, df=sig_df, ticker=ticker)
+    # v2 forecast (MLE drift filter + RLS + shrinkage, 20_adaptive_forecast.py),
+    # computed alongside and logged only -- never drives direction -- so the
+    # shadow log scores both forecasts on the same live decisions.
+    fc_v2 = None
+    if ADAPTIVE_AVAILABLE:
+        try:
+            _v2 = _r20.adaptive_forecast_v2(sig_df, horizon=5)
+            fc_v2 = float(np.log(_v2["fc_prices"][-1] / float(sig_df["close"].iloc[-1])))
+        except Exception:
+            fc_v2 = None
 
     # 4. Quantile levels (60-day and 20-day)
     q60 = quantile_levels(returns, price, lookback=60)
@@ -1097,7 +1117,7 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
         # just gated far more strictly before it's allowed to fire here.
         if CONTROL_AVAILABLE and _flag("CONTROLLER_WALKFORWARD_SELECTION"):
             try:
-                eligible, _ = crisis_pilot_eligible(ticker, df)
+                eligible, _ = crisis_pilot_eligible(ticker, sig_df)
             except Exception:
                 eligible = False
             if eligible:
@@ -1202,7 +1222,7 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
         if override_name:
             try:
                 _r16 = _im("16_backtesting")
-                live_sig = float(_r16.STRATEGIES[override_name](df)[-1])
+                live_sig = float(_r16.STRATEGIES[override_name](sig_df)[-1])
                 if live_sig > 0:
                     direction, conviction = "LONG", override_conviction
                 elif live_sig < 0:
@@ -1222,7 +1242,7 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
             "leverage": 1.0, "entry": "-", "sl1": "-", "sl2": "-",
             "tp1": "-", "tp2": "-", "position_pct": 0, "shares": 0,
             "rr": 0, "vol": vol, "mc": mc, "gpd": gpd, "q60": q60, "q20": q20,
-            "fc_total": fc_total, "fc_source": fc_source, "ml": None, "bayes_detect": None,
+            "fc_total": fc_total, "fc_v2": fc_v2, "fc_source": fc_source, "ml": None, "bayes_detect": None,
             "control_filter": None,
             "crisis_pilot": False, "quantile_signal": False, "controller_method": "n/a",
             "event_risk": {"active": False}, "strategy_override": override_name,
@@ -1250,8 +1270,8 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     if _flag("ML_AVAILABLE"):
         try:
             symbol = SYMBOLS.get(ticker) or COMMON_SYMBOLS.get(ticker)
-            ml_result = (get_best_ml_signal(symbol, ticker_df=df) if symbol
-                         else get_ml_signal(df))
+            ml_result = (get_best_ml_signal(symbol, ticker_df=sig_df) if symbol
+                         else get_ml_signal(sig_df))
             agrees    = (ml_result["signal"] == "LONG"  and direction == "LONG") or \
                         (ml_result["signal"] == "SHORT" and direction == "SHORT")
             disagrees = (ml_result["signal"] == "LONG"  and direction == "SHORT") or \
@@ -1381,7 +1401,7 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
     # calc_leverage's own regime_cap (1.0 for regime_id==2) combined with its
     # max(1.0, ...) floor already forces exactly 1x for any Crisis-regime
     # call, pilot or not -- no separate clamp needed here.
-    leverage, controller_method = calc_leverage(regime_id, vol["ann_vol"], conviction, df=df, ticker=ticker,
+    leverage, controller_method = calc_leverage(regime_id, vol["ann_vol"], conviction, df=sig_df, ticker=ticker,
                                                  max_leverage=max_leverage)
 
     # ── Stop Loss & Take Profit ─────────────────────────────
@@ -1481,7 +1501,7 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
             "leverage": 1.0, "entry": "-", "sl1": "-", "sl2": "-",
             "tp1": "-", "tp2": "-", "position_pct": 0, "shares": 0,
             "rr": 0, "vol": vol, "mc": mc, "gpd": gpd, "q60": q60, "q20": q20,
-            "fc_total": fc_total, "fc_source": fc_source, "ml": ml_result, "bayes_detect": bayes_result,
+            "fc_total": fc_total, "fc_v2": fc_v2, "fc_source": fc_source, "ml": ml_result, "bayes_detect": bayes_result,
             "control_filter": control_result,
             "crisis_pilot": False, "quantile_signal": False, "controller_method": "n/a",
             "event_risk": event_risk, "strategy_override": override_name,
@@ -1529,7 +1549,7 @@ def generate_plan(ticker, df, capital=CAPITAL, max_risk_pct=MAX_RISK_PCT,
         "position_pct": position_pct, "shares": shares,
         "rr": rr, "hit_probability": round(hit_probability, 3), "layer_trace": layer_trace,
         "vol": vol, "mc": mc, "gpd": gpd, "q60": q60, "q20": q20,
-        "fc_total": fc_total, "fc_source": fc_source, "ml": ml_result, "bayes_detect": bayes_result,
+        "fc_total": fc_total, "fc_v2": fc_v2, "fc_source": fc_source, "ml": ml_result, "bayes_detect": bayes_result,
         "control_filter": control_result,
         "crisis_pilot": crisis_pilot, "quantile_signal": quantile_signal,
         "controller_method": controller_method,
@@ -1573,7 +1593,7 @@ def apply_portfolio_risk_adjustments(trades, assets_data=None):
 
     if COPULA_AVAILABLE and assets_data is not None:
         print(f"\n  {'─'*56}")
-        print(f"  CONCENTRATION RISK CHECK (Copula Tail Dependence)")
+        print("  CONCENTRATION RISK CHECK (Copula Tail Dependence)")
         print(f"  {'─'*56}")
         try:
             positions = [(p["ticker"], p["direction"], p["position_pct"])
@@ -1588,9 +1608,9 @@ def apply_portfolio_risk_adjustments(trades, assets_data=None):
                     p["position_pct"] *= adj_factor
                     p["shares"] *= adj_factor
             else:
-                print(f"  Concentration OK — no adjustment needed.")
+                print("  Concentration OK — no adjustment needed.")
             if pair_risks:
-                print(f"  Correlated pairs (tail dep > 15%):")
+                print("  Correlated pairs (tail dep > 15%):")
                 for pair, td in sorted(pair_risks.items(), key=lambda x: -x[1]):
                     print(f"    {pair}: {td:.3f}")
         except Exception as e:
@@ -1631,7 +1651,7 @@ def print_plan(plan):
               f"P(up|x)={bd['p_up']:.0%}, prior_P(up)={bd['prior_p_up']:.0%})")
 
     if d == "NO TRADE":
-        print(f"  Action:     STAY OUT — regime/conditions unfavorable")
+        print("  Action:     STAY OUT — regime/conditions unfavorable")
         v = plan["vol"]
         print(f"  Vol:        daily={v['daily_vol']*100:.2f}%  ann={v['ann_vol']*100:.1f}%"
               f"  garch={'%.2f%%' % (v['garch_vol']*100) if v['garch_vol'] else 'N/A'}")
@@ -1692,7 +1712,7 @@ def plot_plan(plan):
 
     mc = plan["mc"]
     ax.axhspan(mc["mc_var_95"], mc["mc_up_95"], alpha=0.04, color="blue",
-               label=f"MC 95% range")
+               label="MC 95% range")
 
     ax.set_ylim(y_min, y_max)
     ax.set_xlim(0, 1)

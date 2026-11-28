@@ -380,7 +380,7 @@ def main():
 
             # Print BS Greeks
             g = result["greeks"]["call"]
-            print(f"  BS Greeks (ATM Call):")
+            print("  BS Greeks (ATM Call):")
             print(f"    Delta={g['delta']:.4f}  Gamma={g['gamma']:.6f}  "
                   f"Theta={g['theta']:.4f}  Vega={g['vega']:.4f}  Rho={g['rho']:.4f}")
 

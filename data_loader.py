@@ -298,6 +298,37 @@ def _cache_valid(path: str, max_age_hours: float = 12.0) -> bool:
     return age_h < max_age_hours
 
 
+def _written_since_utc_midnight(path: str) -> bool:
+    """Daily-bar cache rule (2026-11-26): a file written before today's UTC
+    midnight holds YESTERDAY's bar as a partial candle that now looks closed
+    (drop_forming_bar can't tell -- its timestamp is a past day). Refetch once
+    per symbol after each midnight so the closed bar has its real close."""
+    midnight = pd.Timestamp(time.time(), unit="s").normalize().timestamp()
+    return os.path.getmtime(path) >= midnight
+
+
+def drop_forming_bar(df, interval: str = "1d"):
+    """Return df without its last row if that row is a bar still forming
+    right now (bar open + interval > current UTC time). ccxt/Hyperliquid
+    candles are indexed by OPEN time and the last one updates intraday.
+    Historical windows (backtests, replays) are returned unchanged.
+    2026-11-26: signals in 17_trade_planner were judged on today's partial
+    daily bar while every replay judged closed bars -- a 04:00 UTC quantile
+    signal survived to the close only 57% of the time."""
+    if df is None or len(df) == 0:
+        return df
+    try:
+        last_open = pd.Timestamp(df.index[-1])
+        if last_open.tzinfo is not None:
+            last_open = last_open.tz_convert("UTC").tz_localize(None)
+        now = pd.Timestamp(time.time(), unit="s")
+        if last_open + pd.Timedelta(interval) > now:
+            return df.iloc[:-1]
+    except Exception:
+        pass
+    return df
+
+
 def clear_cache():
     """Delete all cached parquet files."""
     for f in os.listdir(CACHE_DIR):
@@ -549,7 +580,7 @@ def fetch_ohlcv(symbol: str, period_days: int = LOOKBACK_DAYS,
     cpath = _cache_path(symbol, period_days)
 
     # ── Try cache first ──────────────────────────────────────
-    if use_cache and _cache_valid(cpath):
+    if use_cache and _cache_valid(cpath) and _written_since_utc_midnight(cpath):
         try:
             return pd.read_parquet(cpath)
         except Exception:

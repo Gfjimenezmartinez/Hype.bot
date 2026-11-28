@@ -40,7 +40,6 @@ import warnings
 warnings.filterwarnings("ignore")
 
 import numpy as np
-import pandas as pd
 from scipy.special import comb
 from scipy.signal import detrend
 
@@ -199,13 +198,13 @@ def main():
         print("  frequency domain. Not wiring anything in.")
     else:
         sig_tickers = [r["ticker"] for r in results if r["significant"]]
-        print(f"\n  MORE than chance alone would explain -- real signal here, worth a closer")
+        print("\n  MORE than chance alone would explain -- real signal here, worth a closer")
         print(f"  look. Significant tickers: {sig_tickers}")
         print(f"  IMPORTANT: statistical significance with {len(results)} tickers x hundreds")
-        print(f"  of bars each does not imply economically exploitable significance --")
-        print(f"  the next step would be a real walk-forward backtest trading on the")
-        print(f"  identified period per ticker (net of costs), not assuming this number")
-        print(f"  alone is tradeable. Not done here, not wired into anything live.")
+        print("  of bars each does not imply economically exploitable significance --")
+        print("  the next step would be a real walk-forward backtest trading on the")
+        print("  identified period per ticker (net of costs), not assuming this number")
+        print("  alone is tradeable. Not done here, not wired into anything live.")
 
     print("\nSpectral analysis complete.")
 

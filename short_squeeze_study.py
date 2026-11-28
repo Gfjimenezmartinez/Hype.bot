@@ -33,7 +33,6 @@ import argparse
 import os
 import time
 
-import numpy as np
 import pandas as pd
 
 from vol_breakout_study import _post, boot_ci

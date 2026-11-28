@@ -815,7 +815,10 @@ def _quantile_tranche2_target(ticker: str, direction: str, entry: float, sl1: fl
         symbol = dl.SYMBOLS.get(ticker) or dl.COMMON_SYMBOLS.get(ticker)
         if not symbol:
             return fallback
-        df = dl.fetch_ohlcv(symbol, period_days=90)
+        # closed bars only (2026-11-27): the planner's own quantiles are built from
+        # closed daily bars since 2026-11-26; a partial day's return here put the
+        # add level on a different distribution than tranche 1's.
+        df = dl.drop_forming_bar(dl.fetch_ohlcv(symbol, period_days=90))
         if df is None or len(df) < 30:
             return fallback
         returns = df["log_return"].dropna()
@@ -1601,7 +1604,10 @@ LOG_COLS = ["timestamp", "mode", "ticker", "coin", "direction", "leverage",
             "origin",
             # "sl_orig" (2026-11-21): entry-time stop, kept because sl1 is overwritten
             # whenever the stop moves -- the momentum profit lock measures R from it.
-            "sl_orig"]
+            "sl_orig",
+            # "fc_v2" (2026-11-26): 20_adaptive_forecast.adaptive_forecast_v2's 5d
+            # forecast, logged next to fc_total (which still drives decisions).
+            "fc_v2"]
 
 
 def _load_log():
@@ -2260,10 +2266,17 @@ def _weekly_fade_confirmed(ticker: str, side: str) -> bool:
         symbol = dl.SYMBOLS.get(ticker) or dl.COMMON_SYMBOLS.get(ticker)
         if not symbol:
             return True
-        df = dl.fetch_ohlcv(symbol, period_days=400)
+        df = dl.drop_forming_bar(dl.fetch_ohlcv(symbol, period_days=400))
         if df is None or len(df) < 60:
             return True
-        weekly_close = df["close"].resample("W").last().dropna()
+        # BUG FIXED 2026-11-27: resample("W") made the "most recent week" the
+        # in-progress CALENDAR week incl. today's forming bar -- 1-2 days old on
+        # a Monday/Tuesday (rarely extreme -> this hard gate vetoed), ~7 on a
+        # Sunday, so the same setup passed or failed by weekday. Weeks are now
+        # non-overlapping 7-closed-day blocks ending at the last CLOSED day (the
+        # day the daily signal itself judges), so the latest week is always a
+        # full one.
+        weekly_close = df["close"].iloc[::-1].iloc[::7].iloc[::-1]
         weekly_returns = np.log(weekly_close).diff().dropna()
         if len(weekly_returns) < 20:
             return True
@@ -2961,8 +2974,9 @@ def _fetch_price_and_vol(ticker):
         df = dl.fetch_ohlcv(symbol)
         if df is None or len(df) < NEWS_VOL_WINDOW + 5:
             return None, None
-        price = float(df["close"].iloc[-1])
-        cv = float(df["log_return"].tail(NEWS_VOL_WINDOW).std())
+        price = float(df["close"].iloc[-1])                       # live price = entry anchor
+        closed = dl.drop_forming_bar(df)                          # vol from closed days only
+        cv = float(closed["log_return"].tail(NEWS_VOL_WINDOW).std())
         if not cv or cv <= 0 or not np.isfinite(cv):
             return None, None
         return price, cv
@@ -6202,6 +6216,7 @@ def _process_ticker(plan, broker, dl, mode, args, open_positions, resting_coins,
                  "tp1": plan["tp1"], "tp2": plan["tp2"], "strategy": "meanrevert", "origin": "bot_entry",
                  "regime": plan.get("regime"), "conviction": plan.get("conviction"),
                  "fc_source": plan.get("fc_source"), "fc_total": plan.get("fc_total"),
+                 "fc_v2": plan.get("fc_v2"),
                  "ml_signal": ml["signal"] if ml else None,
                  "ml_confidence": ml["confidence"] if ml else None,
                  "bayes_signal": bd["signal"] if bd else None,
@@ -6244,8 +6259,13 @@ def _process_ticker(plan, broker, dl, mode, args, open_positions, resting_coins,
         print(f"  {ticker} ({coin}): loss-streak guard active -- {guard_reason} -- skipping.")
         return {**base_row, "size": 0, "status": "SKIPPED", "detail": f"loss-streak guard: {guard_reason}"}
 
-    # 2026-11-21 guards (see entry_guards.py). One-per-signal is daily_breakout-only, so not here.
+    # 2026-11-21 guards (see entry_guards.py). One-per-signal (2026-11-26) also covers
+    # meanrevert: its signals are now judged on yesterday's CLOSED bar, so they stay on
+    # all day like daily_breakout's; the replay takes one entry per signal.
     for _gname, (_blocked, _why) in (
+            ("one-per-signal", entry_guards.check_daily_signal_once(
+                coin, plan["direction"], None, guard_log_df, strategy="meanrevert",
+                include_shadow=bool(getattr(args, "shadow", False)))),
             ("squeeze", entry_guards.check_spike_squeeze(coin, plan["direction"])),
             ("chop", entry_guards.check_chop_er(coin, plan["direction"]))):
         if _blocked:
@@ -6634,7 +6654,7 @@ def _log_shadow_quantile_tranche(ticker, coin, direction, strategy, entry, sl1, 
         symbol = dl.SYMBOLS.get(ticker) or dl.COMMON_SYMBOLS.get(ticker)
         if not symbol:
             return
-        df = dl.fetch_ohlcv(symbol, period_days=90)
+        df = dl.drop_forming_bar(dl.fetch_ohlcv(symbol, period_days=90))   # same bars as the live add
         if df is None or len(df) < 30:
             return
         returns = df["log_return"].dropna()
@@ -7187,8 +7207,9 @@ def _process_momentum_ticker(plan, broker, mode, args, open_positions, resting_c
 
     # 2026-11-21 guards (see entry_guards.py's docstring for the evidence behind each).
     for _gname, (_blocked, _why) in (
-            ("one-per-signal", entry_guards.check_daily_signal_once(coin, plan["direction"],
-                                                                   plan.get("signal_type"), guard_log_df)),
+            ("one-per-signal", entry_guards.check_daily_signal_once(
+                coin, plan["direction"], plan.get("signal_type"), guard_log_df,
+                include_shadow=bool(getattr(args, "shadow", False)))),
             ("squeeze", entry_guards.check_spike_squeeze(coin, plan["direction"])),
             ("chop", entry_guards.check_chop_er(coin, plan["direction"]))):
         if _blocked:
@@ -8769,6 +8790,8 @@ def run_once(broker, dl, args, mode, do_meanrevert=True, do_momentum=False):
                         q_interval = get_cached_quantile_timeframe(symbol)
                         if q_interval != "1d":
                             alt_df = fetch_intraday(symbol, interval=q_interval)
+                            # closed bars only, same as the daily signals (2026-11-26)
+                            alt_df = dl.drop_forming_bar(alt_df, q_interval)
                             if alt_df is not None and len(alt_df) >= 60:
                                 quantile_returns_override = alt_df["log_return"].dropna()
                 except Exception:

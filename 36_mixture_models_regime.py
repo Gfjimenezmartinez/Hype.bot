@@ -204,7 +204,7 @@ def main():
         print(f"{'─'*55}")
         print(f"  Best K (BIC): {fit_result['best_k']}  "
               f"(BICs: {np.round(fit_result['bics'], 1)})")
-        print(f"  Regime persistence: " +
+        print("  Regime persistence: " +
               "  ".join(f"comp{k}={v:.1%}" for k, v in persistence.items() if not np.isnan(v)) +
               f"  (avg={avg_persist:.1%})")
         print(f"  VaR(5%): mixture={mix_var:+.5f}  single-Gaussian={gauss_var:+.5f}  "

@@ -426,7 +426,7 @@ def main():
         for s in summary:
             r = s["Current"]
             regime_counts[r] = regime_counts.get(r, 0) + 1
-        print(f"\n  Market regime distribution:")
+        print("\n  Market regime distribution:")
         for r, c in sorted(regime_counts.items(), key=lambda x: -x[1]):
             print(f"    {r}: {c}/{len(summary)} assets")
 

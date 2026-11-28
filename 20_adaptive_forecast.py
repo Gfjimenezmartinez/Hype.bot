@@ -736,7 +736,7 @@ def plot_adaptive(ticker, df, result):
     ax1.set_aspect("equal")
     ax1.axhline(0, color="gray", lw=0.3)
     ax1.axvline(0, color="gray", lw=0.3)
-    ax1.set_title(f"Observer Eigenvalues (|λ|<1 = stable)", fontsize=9)
+    ax1.set_title("Observer Eigenvalues (|λ|<1 = stable)", fontsize=9)
     ax1.grid(alpha=0.3)
 
     # [1,0] Extracted trend

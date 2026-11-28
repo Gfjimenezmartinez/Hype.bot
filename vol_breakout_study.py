@@ -28,7 +28,6 @@ Usage: python vol_breakout_study.py [--no-garch]
 """
 import argparse
 import os
-import pickle
 import time
 
 import numpy as np

@@ -40,7 +40,7 @@ from sklearn.model_selection import TimeSeriesSplit
 import clock
 from data_loader import (load_all_assets, LOOKBACK_DAYS, format_price,
                           fetch_intraday, fetch_funding_history, attach_funding, CACHE_DIR,
-                          get_or_refresh_cache, load_json_cache)
+                          get_or_refresh_cache, load_json_cache, drop_forming_bar)
 
 _r23 = _im("23_ml_alpha_model")
 _r24 = _im("24_classification_signals")
@@ -555,7 +555,10 @@ def get_best_ml_signal(symbol: str, ticker_df=None):
     """
     interval = get_cached_best_timeframe(symbol)
     limit = TIMEFRAME_CANDIDATES.get(interval, 2000)
-    df = fetch_intraday(symbol, interval=interval, limit=limit)
+    # closed bars only (2026-11-27): the live prediction reads the LAST row's
+    # features, which on an unfinished bar (a 1-day-old weekly bar, say) are
+    # not what the model was trained on
+    df = drop_forming_bar(fetch_intraday(symbol, interval=interval, limit=limit), interval)
 
     if df is None or len(df) < MIN_ROWS:
         if ticker_df is None:
