@@ -35,7 +35,7 @@ _spent = deque()            # (time, weight)
 _memo = {}                  # key -> (fetched_at, value)
 _candles = {}               # (coin, interval) -> (fetched_at, df, bars_kept)
 _cooldown_until = 0.0       # global pause after a 429
-stats = {"requests": 0, "http_429": 0, "failures": 0}
+stats = {"requests": 0, "http_429": 0, "failures": 0, "weight": 0}
 
 
 def now_ms():
@@ -53,6 +53,7 @@ def _throttle(weight):
                 _spent.popleft()
             if sum(w for _, w in _spent) + weight <= WEIGHT_BUDGET_PER_MIN:
                 _spent.append((t, weight))
+                stats["weight"] += weight
                 return
             time.sleep(1.0)
 
@@ -221,6 +222,65 @@ def spot_markets(ttl_s=300):
                         "day_vlm": float(c.get("dayNtlVlm") or 0.0)})
         return out
     return _cached(("spot",), ttl_s, fetch)
+
+
+# ---- hourly funding snapshot (one request for every coin) -------------------------------
+# Booking funding with one fundingHistory call per held coin cost ~3,200 weight/hour once the
+# copy-trader bots held 161 coins -- ~9 min of the lab's budget, stalling every bot behind it
+# (found 2026-11-28). The asset-context `funding` field is the rate that settles at the next
+# hour, but it only converges in the last minute: vs settled rates on 400 coin-hours, a sample
+# at minute 50 was 10% off, minute 55 5%, the last sample before the hour 0.6% (60% exact).
+# So a thread takes ONE metaAndAssetCtxs snapshot at :59:00 and :59:40 every hour (outside the
+# throttle queue so a backlog can't push it past the hour; its weight is still recorded).
+# paper.Book.accrue_funding uses it when present and falls back to fundingHistory otherwise
+# (lab was down at :59, a new listing, and always in the replay, which never starts the thread).
+_fund_snap = {}             # hour index -> (sample_ms, {coin: hourly rate settling at the next hour})
+SNAP_MAX_AGE_MS = 120_000   # a snapshot taken more than 2 min before the settlement is not used
+
+
+def snapshot_funding():
+    """Take one snapshot now; ignored if the reply lands after the hour turned."""
+    t0 = now_ms()
+    r = requests.post(INFO_URL, json={"type": "metaAndAssetCtxs"}, timeout=10)
+    t1 = now_ms()
+    with _lock:
+        _spent.append((time.time(), 20))
+    stats["requests"] += 1
+    r.raise_for_status()
+    if t1 // 3_600_000 != t0 // 3_600_000:
+        return None
+    meta, ctxs = r.json()
+    rates = {a["name"]: float(c["funding"]) for a, c in zip(meta["universe"], ctxs)
+             if not a.get("isDelisted") and c.get("funding") not in (None, "")}
+    h = t0 // 3_600_000
+    _fund_snap[h] = (t0, rates)
+    for k in [k for k in _fund_snap if k < h - 48]:
+        del _fund_snap[k]
+    return h
+
+
+def settled_funding(coin, settle_ms):
+    """Hourly rate that settled at hour boundary settle_ms, from the snapshot taken just
+    before it; None if there is no usable snapshot (caller falls back to fundingHistory)."""
+    snap = _fund_snap.get(settle_ms // 3_600_000 - 1)
+    if not snap or settle_ms - snap[0] > SNAP_MAX_AGE_MS:
+        return None
+    return snap[1].get(coin)
+
+
+def start_funding_snapshots():
+    """Live lab only (run_all.py): background thread, snapshots at :59:00 and :59:40."""
+    def loop():
+        while True:
+            t = time.time()
+            base = t - t % 3600
+            nxt = [base + s for s in (3540, 3580) if base + s > t + 0.5] or [base + 3600 + 3540]
+            time.sleep(nxt[0] - t)
+            try:
+                snapshot_funding()
+            except Exception:
+                pass                       # the broker falls back to fundingHistory for that hour
+    threading.Thread(target=loop, name="funding-snapshot", daemon=True).start()
 
 
 def funding_history(coin, start_ms, ttl_s=300):

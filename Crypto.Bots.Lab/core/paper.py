@@ -98,6 +98,32 @@ class Book:
             self.last_equity_log = s.get("last_equity_log")
             self.last_exit = s.get("last_exit", {})
             self.peak_equity, self.halted = s.get("peak_equity", self.start_equity), s.get("halted")
+        self.reconciled = self._reconcile_closed()
+
+    def _reconcile_closed(self):
+        """Drop positions that state.json still holds open but trades.csv already shows closed.
+
+        A close appends its trade row at once; state.json is saved after the tick. If that save
+        fails (Windows "Access is denied" while another process has state.json open -- seen
+        2026-11-28, 10+ s locks) and the lab then restarts, or the lab is killed between the two,
+        the reloaded state is older than the trade log: the position would be closed AGAIN and
+        its P&L counted twice (b7 shadow: 5 duplicate rows, +$295). The trade row is the truth:
+        the position goes, and cash takes the close as the row booked it, so the audit invariant
+        cash = start + sum(closed net) + sum(open funding - fees) holds."""
+        if not self.positions or not os.path.exists(self.trades_path):
+            return []
+        try:
+            with open(self.trades_path, newline="", encoding="utf-8") as f:
+                closed = {r["trade_id"]: r for r in csv.DictReader(f)}
+        except (OSError, csv.Error):
+            return []
+        fixed = []
+        for pid in [i for i in self.positions if i in closed]:
+            p = self.positions.pop(pid)
+            self.cash += float(closed[pid]["net_pnl"]) - (p.funding - p.fees)
+            self.last_exit[p.coin] = closed[pid]["exit_time"]
+            fixed.append(pid)
+        return fixed
 
     # ---- persistence -------------------------------------------------
     def save(self):
@@ -269,18 +295,27 @@ class Book:
         if not perps:
             return
         prices = hl.mids()
+        H = 3_600_000
         for coin, ps in perps.items():
             start = min(p.last_funding_ms for p in ps)
-            try:
-                hist = hl.funding_history(coin, start + 1)
-            except Exception:
-                continue
+            # settlements due: every hour boundary after the oldest booked one (+90s publish lag)
+            due = range(start // H + 1, (now_ms - 90_000) // H + 1)
+            snap = [(h * H, hl.settled_funding(coin, h * H)) for h in due]
+            if snap and all(r is not None for _, r in snap):
+                hist = snap                       # one shared snapshot request, no per-coin call
+            else:
+                try:
+                    hist = hl.funding_history(coin, start + 1)
+                except Exception:
+                    continue
             px = prices.get(coin)
             if px is None:
                 continue
             for p in ps:
                 for t, rate in hist:
-                    if t > p.last_funding_ms:
+                    # compare HOURS: fundingHistory stamps land 3-70ms after the hour, snapshots
+                    # exactly on it -- by raw ms a mix of the two could book one hour twice
+                    if t // H > p.last_funding_ms // H:
                         pay = -p.side * p.qty * px * rate
                         p.funding += pay
                         self.cash += pay
