@@ -1637,6 +1637,13 @@ def _load_log():
             log_df[col] = np.nan
     if "closed" not in log_df.columns:
         log_df["closed"] = False
+    # Text columns (2026-11-27): read_csv types a column that is empty in every
+    # row as float64, and writing a string into it (exit_time, detail, ...) is a
+    # FutureWarning in pandas 2.x that becomes a TypeError in pandas 3 -- i.e.
+    # reconcile/force-close would start failing after a pandas upgrade.
+    for col in ("status", "detail", "exit_time", "tranche2_status"):
+        log_df[col] = log_df[col].astype(object) if col in log_df.columns else pd.Series(
+            np.nan, index=log_df.index, dtype=object)
     return log_df
 
 
@@ -6790,6 +6797,8 @@ def _btc_vol_ratio():
         closes = df["close"].iloc[:-1]   # drop the still-forming bar
         r = (100 * np.log(closes.astype(float)).diff().dropna()).clip(-25, 25)
         res = arch_model(r, mean="Zero", vol="GARCH", p=1, q=1, dist="t").fit(disp="off")
+        if res.convergence_flag != 0:   # 2026-11-27: don't log a ratio from a failed fit
+            raise ValueError(f"BTC GARCH fit did not converge (flag {res.convergence_flag})")
         now = float(np.sqrt(res.forecast(horizon=1).variance.values[-1, 0]))
         base = float(np.median(res.conditional_volatility.iloc[-720:]))
         _btc_vol_ratio_cache.clear()

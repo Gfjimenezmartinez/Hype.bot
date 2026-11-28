@@ -364,8 +364,12 @@ def estimate_volatility(returns):
         try:
             res = arch_model(returns * 100, mean="Constant", vol="GARCH",
                              p=1, q=1, dist="normal").fit(disp="off")
-            garch_vol = float(np.sqrt(res.forecast(horizon=1)
-                              .variance.iloc[-1].values[0])) / 100
+            # 2026-11-27: only trust a converged fit (0/232 daily windows failed
+            # in a replay, but the hourly vol-breakout fit did fail live); a
+            # failed one falls back to daily_vol like any other fit error.
+            if res.convergence_flag == 0:
+                garch_vol = float(np.sqrt(res.forecast(horizon=1)
+                                  .variance.iloc[-1].values[0])) / 100
         except Exception:
             pass
 
