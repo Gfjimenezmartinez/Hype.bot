@@ -1,0 +1,37 @@
+BTC done
+ETH done
+HYPE done
+ZEC done
+SOL done
+XMR done
+NEAR done
+XRP done
+VVV done
+LIT done
+PUMP done
+ENA done
+ZRO done
+UNI done
+ADA done
+INIT done
+PONS done
+LINK done
+DOGE done
+AAVE done
+SUI done
+BLUR done
+BNB done
+
+panel: 8117 coin-windows, 23 coins, 2026-07-31 00:00:00 -> 2026-11-26 16:00:00
+spread (HL - Binance), bp per hour: median 0.016 | 5%/95%: [-0.148  0.287]
+
+== (a) cross-section: short top-quintile spread, long bottom quintile (bp per 24h) ==
+  price only       mean   +0.11 bp  t= 0.00 (p=0.996, 119 days)   1st half +16.24 (t=0.40)  2nd half -14.63 (t=-0.52)
+  price + funding  mean   +6.51 bp  t= 0.27 (p=0.791, 119 days)   1st half +17.50 (t=0.43)  2nd half -3.19 (t=-0.12)
+  next 8h price    mean   -3.13 bp  t=-0.28 (p=0.778, 119 days)   1st half +5.09 (t=0.29)  2nd half -12.50 (t=-0.94)
+  cost to rebalance a 24h hold (taker round trip on both legs): ~13 bp
+
+== (b) per coin: corr(spread, next-24h return) ==
+C:\Users\lfjim\OneDrive\Desktop\Crypto.Bots.Lab\research\edge\funding_spread_study.py:143: FutureWarning: DataFrameGroupBy.apply operated on the grouping columns. This behavior is deprecated, and in a future version of pandas the grouping columns will be excluded from the operation. Either pass `include_groups=False` to exclude the groupings or explicitly select the grouping columns after groupby to silence this warning.
+  pc = p.groupby("coin").apply(lambda g: pd.Series({"n": len(g), "corr": g["spread"].corr(g["fwd24"])}))
+  negative (thesis direction) on 14 of 23 coins; median corr -0.018

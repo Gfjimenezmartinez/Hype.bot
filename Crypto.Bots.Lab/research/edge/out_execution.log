@@ -1,0 +1,43 @@
+281 perp signals within HL's 1m history, 18 bots, 49 coins
+cumulative: 281 signals over 38 signal-hours
+
+== Entry: maker-first vs taker (bp of notional saved per trade; + = maker better) ==
+ off_bp  W_min   n  fill_rate  chase_saving_bp  chase_t  skip_saving_bp  skip_t  n_skip_graded  filled_trades_ret_bp  missed_trades_ret_bp  bh_chase
+      0      1 281      0.648            -2.66    -2.34           -4.25   -0.28            244                 -93.2                  49.2      True
+      0      5 281      0.932             4.34    17.49            1.98    0.58            268                 -49.0                  74.5      True
+      0     15 281      0.957             4.35    13.16            5.24   21.55            270                 -44.9                 -69.7      True
+      2      1 281      0.544            -2.01    -1.75           -3.84   -0.25            224                -102.8                  46.1     False
+      2      5 281      0.861             5.52    12.53           10.50    2.12            255                 -38.3                -132.0      True
+      2     15 281      0.904             5.41     8.88            9.87    4.85            260                 -37.9                -254.5      True
+      5      1 281      0.438            -1.04    -0.88            0.61    0.04            212                 -90.3                   2.8     False
+      5      5 281      0.747             6.63    11.08           12.25    1.92            246                 -48.0                 -32.7      True
+      5     15 281      0.833             6.90     8.53           12.50    4.92            251                 -41.3                 -81.1      True
+     10      1 281      0.295            -0.72    -0.55           24.42    1.07            202                 -57.0                 -38.6     False
+     10      5 281      0.598             7.58     8.06           20.20    1.59            233                 -53.3                 -29.9      True
+     10     15 281      0.744             7.93     5.68           23.10    2.78            244                 -45.0                 -44.9      True
+
+== Exit: 34 of 183 closed trades exited at a TARGET -> resting the target as a maker limit saves 5.0 bp on each (0.93 bp per closed trade on average)
+
+best chase policy: limit 10 bp better than mid, wait 15 min -> +7.93 bp/trade (t=5.68), fill rate 74%
+
+by bot at that policy:
+                             n  fill  saving_bp
+bot                                            
+b0_random_baseline           6  0.83      13.24
+b10_vol_target_tsmom        14  0.07     -21.51
+b11_low_vol_factor          10  0.80       3.79
+b12_funding_carry_xsec      16  0.69      -2.16
+b13_capitulation_reversal    5  1.00      15.00
+b14_regime_switching         2  0.00     -45.98
+b16_xsec_reversal_1d        21  0.71      -6.54
+b17_drift_reversal           6  0.00     -18.98
+b18_funding_crowding_fade    2  1.00      15.00
+b19_spike_continuation       3  1.00      15.00
+b23_pair_relative_fade       3  0.67       6.90
+b2_pullback_in_trend         1  1.00      15.00
+b3_majors_breakout           2  1.00      15.00
+b4_xsec_momentum            16  0.88       8.80
+b5_xsec_zfade                9  1.00      15.00
+b7_momentum                158  0.79       8.33
+b8_meanrevert                4  0.75      13.06
+b9_short_squeeze             3  1.00      15.00

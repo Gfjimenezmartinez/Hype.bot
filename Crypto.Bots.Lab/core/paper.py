@@ -23,6 +23,7 @@ from . import hl
 from .paths import atomic_write
 
 PERP_TAKER, SPOT_TAKER, SLIPPAGE = 0.00045, 0.0007, 0.0002
+PERP_MAKER = 0.00015   # resting limit orders (b24+ maker-first bots only; see open()/close())
 # How often a position is bar-checked, by distance from price to its nearest
 # stop/target. Fills are always computed by replaying EVERY bar since the last
 # check, so a longer interval only delays noticing a fill -- it never changes
@@ -132,11 +133,14 @@ class Book:
 
     # ---- orders ------------------------------------------------------
     def open(self, coin, side, qty, ref_px, now, kind="perp", stop=None, target=None, time_stop_h=None,
-             group=None, tag="", meta=None):
+             group=None, tag="", meta=None, fill_px=None, fee_rate=None):
+        """Market entry at ref_px moved SLIPPAGE against us + taker fee. A maker
+        (limit) fill passes fill_px (the limit price, no slippage) and fee_rate."""
         if qty <= 0 or ref_px <= 0:
             return None
-        fill = ref_px * (1 + side * SLIPPAGE)
-        fee = qty * fill * (PERP_TAKER if kind == "perp" else SPOT_TAKER)
+        fill = fill_px if fill_px is not None else ref_px * (1 + side * SLIPPAGE)
+        rate = fee_rate if fee_rate is not None else (PERP_TAKER if kind == "perp" else SPOT_TAKER)
+        fee = qty * fill * rate
         ms = int(now.timestamp() * 1000) if now.tzinfo else int(now.replace(tzinfo=timezone.utc).timestamp() * 1000)
         p = Position(id=uuid.uuid4().hex[:10], coin=coin, kind=kind, side=side, qty=qty, entry_px=fill,
                      entry_time=iso(now), stop=stop, target=target, time_stop_h=time_stop_h, init_stop=stop,
@@ -146,15 +150,16 @@ class Book:
         self.positions[p.id] = p
         return p
 
-    def close(self, p, now, reason, ref_px=None, fill_px=None):
+    def close(self, p, now, reason, ref_px=None, fill_px=None, fee_rate=None):
         """Close at fill_px exactly (already includes gap/slippage) or at
-        ref_px moved SLIPPAGE against us."""
+        ref_px moved SLIPPAGE against us. fee_rate overrides the taker fee."""
         if p.id not in self.positions:
             return None
         if fill_px is None:
             ref_px = ref_px if ref_px is not None else hl.mids().get(p.coin, p.entry_px)
             fill_px = ref_px * (1 - p.side * SLIPPAGE)
-        fee = p.qty * fill_px * (PERP_TAKER if p.kind == "perp" else SPOT_TAKER)
+        rate = fee_rate if fee_rate is not None else (PERP_TAKER if p.kind == "perp" else SPOT_TAKER)
+        fee = p.qty * fill_px * rate
         gross = p.side * p.qty * (fill_px - p.entry_px)
         self.cash += gross - fee
         fees = p.fees + fee
@@ -237,7 +242,14 @@ class Book:
                 p.best_px = fav
             if (adv - p.worst_px) * p.side < 0:
                 p.worst_px = adv
-            if hit_tgt:
+            if hit_tgt and p.meta.get("maker_target"):
+                # a RESTING limit at the target: fills only if price trades THROUGH it
+                # (a touch may leave us in the queue), at the limit or a better open, maker fee
+                if (fav - p.target) * p.side > 0:
+                    px = o if (o - p.target) * p.side > 0 else p.target
+                    self.close(p, now, "target", fill_px=px, fee_rate=PERP_MAKER)
+                    return
+            elif hit_tgt:
                 px = o if (o - p.target) * p.side > 0 else p.target
                 self.close(p, now, "target", fill_px=px * (1 - p.side * SLIPPAGE))
                 return

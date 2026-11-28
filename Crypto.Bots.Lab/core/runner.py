@@ -99,12 +99,13 @@ class Ctx:
         return False
 
     def emit(self, coin, side, px, stop, risk_pct, target=None, time_stop_h=None, tag="", meta=None,
-             main=True, shadow=None, max_notional_pct=risk.MAX_NOTIONAL_PCT):
+             main=True, shadow=None, max_notional_pct=risk.MAX_NOTIONAL_PCT, fill_px=None, fee_rate=None):
         """Log one signal and open it. main: the caller's verdict on whether the
         main book has room. shadow: None = open unless the shadow book already
         holds the coin. The main book's risk is scaled by the optimal controller
         and limited by the gross cap and circuit breaker; the shadow book is
-        flat-sized. Returns (main_position, shadow_position)."""
+        flat-sized. fill_px/fee_rate: a maker (limit) fill, passed to Book.open.
+        Returns (main_position, shadow_position)."""
         ctrl = control.evaluate(coin, side, self.now) if self.cfg.get("control", True) else {"ctrl_mult": 1.0}
         meta = dict(meta or {})
         meta.update(ctrl)
@@ -128,7 +129,8 @@ class Ctx:
                     opened.append(None)
                     continue
             opened.append(book.open(coin, side, qty, px, self.now, stop=stop, target=target,
-                                    time_stop_h=time_stop_h, tag=tag, meta=dict(meta, size_mult=mult)))
+                                    time_stop_h=time_stop_h, tag=tag, meta=dict(meta, size_mult=mult),
+                                    fill_px=fill_px, fee_rate=fee_rate))
         main_p, shadow_p = opened
         if main_p is None and shadow_p is None:
             return None, None

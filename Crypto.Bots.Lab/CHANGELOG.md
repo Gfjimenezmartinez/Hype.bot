@@ -113,3 +113,33 @@ Any parameter change goes in a new bot folder instead.
   actual-vs-consensus feed the lab doesn't have; edges marginal after multiple testing).
 - b22 reads the parent's token_unlock_calendar.csv read-only (covers to 2027-03-21).
 - tests/test_new_bots_b20_b23.py (4 tests); 63 pass. The lab now runs 24 bots.
+
+## 2026-11-27 — edge research: collectors, validation toolkit, studies (no bot rules changed)
+- `docs/EDGE_RESEARCH_PLAN.md`: five structural edge sources (positioning/liquidation maps,
+  maker-first execution, cross-venue funding, lead-lag, meta-labeling), with tests and kill
+  rules written before the data existed.
+- `run_collectors.py` + `collectors/` (census, market, ws_recorder; own 250 weight/min
+  budget, read-only), started by `start_collectors.ps1`; `keepalive.ps1` now restarts both
+  the lab and the collectors. Data in `~/.cryptobotslab/collect/`. `health.py` checks them.
+- `core/validation.py`: PSR/deflated Sharpe, purged k-fold, stationary bootstrap, BH, cluster t.
+- `research/edge/`: execution, lead-lag (1m), funding spread, positioning, meta-label studies.
+  The evening `daily_review.ps1` run adds execution (cumulative), positioning and meta-label.
+- Fix (same day, before any study used the data): liquidation-map bins used floor(d/BIN)
+  in float, so a position exactly on a bin edge (e.g. -0.50%) landed one bin further out.
+
+## 2026-11-27 — bots b24-b28 (edge forward tests) + broker maker-fill option
+- New bots b24_momentum_maker, b25_liq_magnet, b26_crowding_fade, b27_smart_money_follow,
+  b28_xvenue_funding (see README). Existing bots' rules unchanged.
+- core/paper.py: Book.open/close accept fill_px and fee_rate (maker fills, PERP_MAKER 1.5bp);
+  a position with meta maker_target fills its target only on a trade-through, at maker fee.
+  Without those options every fill is exactly as before (tests unchanged and passing).
+- core/runner.py: Ctx.emit passes fill_px/fee_rate through. core/census_feed.py reads the
+  census_latest.json the collectors now publish every 5 minutes.
+- Fix: census account states are now saved with the address book and reloaded on start
+  (a restart left the map at ~0% coverage for up to 6h because nothing was due for re-poll).
+
+## 2026-11-27 — historical replay (research tooling; no bot or broker behaviour changed)
+- research/replay/: fetch_history.py (HL history, own 250/min budget, pauses during edge
+  studies), engine.py (as-of market data + clock for the unchanged bots and paper broker),
+  run_replay.py (parallel, writes ~/.cryptobotslab/replay/runs/<stamp>/), report.py
+  (deflated Sharpe ranking + live-fidelity check). tests/test_replay.py.

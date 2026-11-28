@@ -83,7 +83,35 @@ def main():
             shadow += f" 429s={api['http_429']}"
         print(f"{'PROBLEM' if problems else ('warming' if warming else 'ok'):10s} {name:22s} equity={hb.get('equity')} open={hb.get('open_positions')}"
               f"{shadow} ml={hb.get('ml_status')}({hb.get('ml_labeled')}) {'; '.join(problems)}")
+    bad += collectors_health(now)
     sys.exit(1 if bad else 0)
+
+
+def collectors_health(now):
+    """Data collectors (run_collectors.py): heartbeat fresh, streams growing, census polling."""
+    from collectors.store import collect_root
+    path = os.path.join(collect_root(), "heartbeat.json")
+    if not os.path.exists(path):
+        print("PROBLEM    collectors             never ran (start_collectors.ps1)")
+        return 1
+    hb = json.load(open(path))
+    problems = []
+    age = (now - datetime.fromisoformat(hb["time"])).total_seconds()
+    if age > 300:
+        problems.append(f"no heartbeat for {age / 60:.0f} min")
+    if hb.get("uptime_min", 0) > 30:
+        if hb.get("polls_per_hour", 0) < 1000:
+            problems.append(f"census polling slow ({hb.get('polls_per_hour')}/h)")
+        ws = hb.get("ws", {})
+        if not ws.get("hl_trades"):
+            problems.append("no HL trades on the WebSocket")
+    if hb.get("errors"):
+        problems.append(f"component errors {hb['errors']}")
+    api = hb.get("api", {})
+    print(f"{'PROBLEM' if problems else 'ok':10s} {'collectors':22s} up={hb.get('uptime_min')}m "
+          f"book={hb.get('address_book')} with_pos={hb.get('accounts_with_positions')} "
+          f"polls/h={hb.get('polls_per_hour')} 429s={api.get('http_429')} {'; '.join(problems)}")
+    return int(bool(problems))
 
 
 if __name__ == "__main__":
