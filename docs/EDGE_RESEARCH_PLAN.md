@@ -169,3 +169,7 @@ FIDELITY column: how many of the bot's live signals the replay reproduced over t
 Verdict bar: EDGE = deflated >= 0.95; LOSES = PSR <= 0.10 (retirement candidate, user decides).
 Not replayable: b6, b15, b24, b25-b27, b28 (their inputs were never recorded historically).
 Replayed signals also feed meta-labeling (#5) without waiting for live grading.
+| 11-27 | Replay, 22 bots x ~163 days (b3/b7: 45), 36 books, deflated N=36 | no book clears deflated 0.95. b2 pullback-in-trend best: +53% main, +0.48R/trade t=4.5, DD -4.7%, deflated 0.93; b19 spike continuation +112% shadow but per-trade t=1.36. Reliably losing (PSR <= 0.10): b3, b5 main, b18 shadow (and b0, the random control) | b2 = the one candidate; rest NO EDGE. One regime (falling market) -- not proof |
+| 11-27 | Look-ahead audit (audit.py) b2, b19 | entries 100% known at entry time; independent raw-bar re-walk agrees 100% on exits; b2 +0.48 -> +0.43 -> +0.40R with 1h/2h entry delay, positive 6/6 months (Aug flat) | b2 PASSES the leak checks |
+| 11-27 | Replay fidelity, fresh start at each live book's creation | b10 14/14, b23 5/5, b0 6/6, b17 5/6, b3 2/2 (misses = MOVE, outside the top-60 history). b7 103/178: cross-sectional ranks shift with universe and live-vs-settled funding | replay trusted except b7 (approximate) |
+| 11-27 | #5 meta-labeling A on 9,772 replayed signals (22 bots) | purged-CV lift +0.009R/signal, permutation p=0.21 | FAIL -- the bots' own features cannot pick their good signals; B (context) waits for collector history |
