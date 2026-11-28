@@ -1,0 +1,131 @@
+
+b1_trend_donchian  (931 out-of-sample trades)
+variant  taken_pct  R_per_trade  R_all  total_R_kept_pct  lift_1st_half  lift_2nd_half
+      A         44       -0.120  0.133               -39         -0.132         -0.362
+      B         40        0.193  0.133                59         -0.148          0.323
+      C         59        0.081  0.133                36         -0.183          0.090
+      D         77        0.115  0.133                66         -0.100          0.058
+      E         71        0.069  0.133                37         -0.156          0.015
+      F        100        0.116  0.133                89         -0.094          0.060
+
+b21_weekly_rsi_short  (1337 out-of-sample trades)
+variant  taken_pct  R_per_trade  R_all  total_R_kept_pct  lift_1st_half  lift_2nd_half
+      A         49        0.109  0.195                27          0.024         -0.192
+      B         48        0.135  0.195                33         -0.008         -0.125
+      C         62        0.168  0.195                54         -0.051         -0.036
+      D         71        0.234  0.195                85          0.010          0.049
+      E         71        0.163  0.195                59         -0.036         -0.042
+      F        100        0.188  0.195                93          0.013         -0.038
+
+b31_td_sequential  (459 out-of-sample trades)
+variant  taken_pct  R_per_trade  R_all  total_R_kept_pct  lift_1st_half  lift_2nd_half
+      A         49        0.139  0.007               918          0.092          0.175
+      B         51        0.104  0.007               718          0.053          0.144
+      C         58        0.060  0.007               473          0.005          0.100
+      D         77       -0.000  0.007                -1         -0.008         -0.010
+      E         74        0.028  0.007               286         -0.016          0.057
+      F        100        0.034  0.007               471         -0.007          0.063
+
+b19_spike_continuation  (5230 out-of-sample trades)
+variant  taken_pct  R_per_trade  R_all  total_R_kept_pct  lift_1st_half  lift_2nd_half
+      A         51        0.060   0.03               102          0.034          0.026
+      B         58        0.048   0.03                94          0.009          0.026
+      C         59        0.068   0.03               136          0.042          0.029
+      D         76        0.034   0.03                88          0.004          0.004
+      E         74        0.049   0.03               122          0.015          0.024
+      F        100        0.050   0.03               173          0.020          0.018
+
+b8_meanrevert  (2578 out-of-sample trades)
+variant  taken_pct  R_per_trade  R_all  total_R_kept_pct  lift_1st_half  lift_2nd_half
+      A         46        0.049  0.028                81          0.011          0.031
+      B         49        0.046  0.028                81          0.005          0.032
+      C         60        0.041  0.028                87         -0.006          0.034
+      D         99        0.028  0.028                98          0.000         -0.001
+      E         67        0.034  0.028                80         -0.003          0.014
+      F        100        0.036  0.028               119          0.000          0.016
+
+b2_pullback_in_trend  (902 out-of-sample trades)
+variant  taken_pct  R_per_trade  R_all  total_R_kept_pct  lift_1st_half  lift_2nd_half
+      A         51        0.084  0.064                66          0.028          0.010
+      B         47        0.082  0.064                60          0.001          0.030
+      C         53        0.065  0.064                54          0.012         -0.012
+      D         70        0.053  0.064                58          0.027         -0.048
+      E         74        0.099  0.064               114          0.015          0.054
+      F        100        0.068  0.064               102          0.009         -0.002
+
+b7_momentum  (2127 out-of-sample trades)
+variant  taken_pct  R_per_trade  R_all  total_R_kept_pct  lift_1st_half  lift_2nd_half
+      A         41        0.160  0.077                85          0.143          0.008
+      B         38        0.153  0.077                76          0.127          0.002
+      C         35        0.142  0.077                65          0.117         -0.016
+      D         56        0.109  0.077                79          0.026          0.034
+      E         59        0.131  0.077               101          0.087          0.014
+      F        100        0.104  0.077               115          0.052         -0.006
+
+b1_trend_donchian: top 10% of trades = 291% of total R; without them mean R -0.334
+b1_trend_donchian + regime features (931 OOS trades)
+variant  taken_pct  R_per_trade  R_all  total_R_kept_pct  lift_1st_half  lift_2nd_half
+      A         44       -0.144  0.133               -48         -0.216         -0.344
+      B         42        0.084  0.133                27         -0.143          0.054
+      C         55       -0.002  0.133                -1         -0.212         -0.046
+      D         76        0.102  0.133                58         -0.108          0.045
+      E         71        0.001  0.133                 1         -0.186         -0.079
+      F        100        0.074  0.133                56         -0.101         -0.015
+
+b21_weekly_rsi_short: top 10% of trades = 91% of total R; without them mean R +0.022
+b21_weekly_rsi_short + regime features (1337 OOS trades)
+variant  taken_pct  R_per_trade  R_all  total_R_kept_pct  lift_1st_half  lift_2nd_half
+      A         44       -0.031  0.195                -7         -0.124         -0.311
+      B         39        0.007  0.195                 1         -0.054         -0.312
+      C         55        0.094  0.195                26         -0.099         -0.112
+      D         67        0.169  0.195                58         -0.007         -0.052
+      E         70        0.097  0.195                35         -0.035         -0.145
+      F        100        0.133  0.195                61         -0.026         -0.092
+
+b19_spike_continuation: top 10% of trades = 419% of total R; without them mean R -0.124
+b19_spike_continuation + regime features (5230 OOS trades)
+variant  taken_pct  R_per_trade  R_all  total_R_kept_pct  lift_1st_half  lift_2nd_half
+      A         53        0.022   0.03                40         -0.027          0.023
+      B         59        0.030   0.03                60         -0.018          0.028
+      C         63        0.046   0.03                99         -0.003          0.040
+      D         78        0.034   0.03                89          0.002          0.009
+      E         75        0.038   0.03                95         -0.011          0.031
+      F        100        0.038   0.03               139         -0.000          0.022
+
+b31_td_sequential: top 10% of trades = -12739% of total R; without them mean R -0.221
+b31_td_sequential + regime features (459 OOS trades)
+variant  taken_pct  R_per_trade  R_all  total_R_kept_pct  lift_1st_half  lift_2nd_half
+      A         49        0.039  0.007               259          0.002          0.062
+      B         49        0.079  0.007               532          0.131          0.036
+      C         56        0.042  0.007               320          0.076         -0.003
+      D         76        0.026  0.007               269          0.078         -0.026
+      E         73       -0.017  0.007              -173          0.011         -0.055
+      F        100        0.032  0.007               438          0.044          0.012
+
+b1_trend_donchian: 967 trades, mean R +0.159, total +154R, median hold 13.2d
+  day 2: 915 trades still open; final R by open-R quartile at day 2: Q1 worst -0.46 (n=229.0), Q2 -0.11 (n=229.0), Q3 +0.15 (n=228.0), Q4 best +1.32 (n=229.0)
+     rule: exit at day 2 if open R < -0.5 -> cuts 76 trades; total R +154 -> +151; tail winners (final R>=3) cut: 1 of 45
+     rule: exit at day 2 if open R < +0.0 -> cuts 465 trades; total R +154 -> +153; tail winners (final R>=3) cut: 7 of 45
+  day 3: 878 trades still open; final R by open-R quartile at day 3: Q1 worst -0.56 (n=220.0), Q2 -0.03 (n=219.0), Q3 +0.18 (n=219.0), Q4 best +1.52 (n=220.0)
+     rule: exit at day 3 if open R < -0.5 -> cuts 101 trades; total R +154 -> +150; tail winners (final R>=3) cut: 1 of 45
+     rule: exit at day 3 if open R < +0.0 -> cuts 421 trades; total R +154 -> +141; tail winners (final R>=3) cut: 10 of 45
+  day 5: 799 trades still open; final R by open-R quartile at day 5: Q1 worst -0.56 (n=200.0), Q2 -0.14 (n=200.0), Q3 +0.55 (n=199.0), Q4 best +1.76 (n=200.0)
+     rule: exit at day 5 if open R < -0.5 -> cuts 71 trades; total R +154 -> +158; tail winners (final R>=3) cut: 0 of 45
+     rule: exit at day 5 if open R < +0.0 -> cuts 342 trades; total R +154 -> +178; tail winners (final R>=3) cut: 2 of 45
+  day 7: 717 trades still open; final R by open-R quartile at day 7: Q1 worst -0.33 (n=180.0), Q2 -0.08 (n=179.0), Q3 +0.60 (n=179.0), Q4 best +2.05 (n=179.0)
+     rule: exit at day 7 if open R < -0.5 -> cuts 59 trades; total R +154 -> +155; tail winners (final R>=3) cut: 0 of 45
+     rule: exit at day 7 if open R < +0.0 -> cuts 255 trades; total R +154 -> +143; tail winners (final R>=3) cut: 3 of 45
+
+b21_weekly_rsi_short: 1360 trades, mean R +0.218, total +297R, median hold 28.0d
+  day 2: 1353 trades still open; final R by open-R quartile at day 2: Q1 worst -0.05 (n=339.0), Q2 +0.12 (n=338.0), Q3 +0.26 (n=338.0), Q4 best +0.58 (n=338.0)
+     rule: exit at day 2 if open R < -0.5 -> cuts 28 trades; total R +297 -> +300; tail winners (final R>=3) cut: 0 of 0
+     rule: exit at day 2 if open R < +0.0 -> cuts 607 trades; total R +297 -> +172; tail winners (final R>=3) cut: 0 of 0
+  day 3: 1336 trades still open; final R by open-R quartile at day 3: Q1 worst +0.04 (n=334.0), Q2 +0.10 (n=334.0), Q3 +0.30 (n=334.0), Q4 best +0.51 (n=334.0)
+     rule: exit at day 3 if open R < -0.5 -> cuts 57 trades; total R +297 -> +286; tail winners (final R>=3) cut: 0 of 0
+     rule: exit at day 3 if open R < +0.0 -> cuts 637 trades; total R +297 -> +98; tail winners (final R>=3) cut: 0 of 0
+  day 5: 1284 trades still open; final R by open-R quartile at day 5: Q1 worst -0.13 (n=321.0), Q2 +0.12 (n=321.0), Q3 +0.34 (n=321.0), Q4 best +0.79 (n=321.0)
+     rule: exit at day 5 if open R < -0.5 -> cuts 104 trades; total R +297 -> +269; tail winners (final R>=3) cut: 0 of 0
+     rule: exit at day 5 if open R < +0.0 -> cuts 560 trades; total R +297 -> +151; tail winners (final R>=3) cut: 0 of 0
+  day 7: 1214 trades still open; final R by open-R quartile at day 7: Q1 worst -0.31 (n=304.0), Q2 +0.22 (n=303.0), Q3 +0.56 (n=303.0), Q4 best +0.87 (n=304.0)
+     rule: exit at day 7 if open R < -0.5 -> cuts 79 trades; total R +297 -> +300; tail winners (final R>=3) cut: 0 of 0
+     rule: exit at day 7 if open R < +0.0 -> cuts 453 trades; total R +297 -> +246; tail winners (final R>=3) cut: 0 of 0
