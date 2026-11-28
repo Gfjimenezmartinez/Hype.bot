@@ -1,0 +1,116 @@
+b1_trend_donchian: 967 trades, total +154R, mean +0.159R (2022-02-19 .. 2026-11-28)
+
+Add one unit at day N if open R >= thr (add-on R in original-risk units, net of costs):
+ day  thr_R  adds  mean_add_R    t  added_R      total_R  BE_stopped_%  1st_half  2nd_half
+   3    0.5   192       0.551 1.22     69.9 +154 -> +224            44     0.327     0.401
+   3    1.0    87       1.131 1.27     65.4 +154 -> +220            25     0.578     0.899
+   3    1.5    35       2.522 1.49     69.7 +154 -> +224            14     1.831     2.145
+   3    2.0    16       3.308 0.92     38.9 +154 -> +193            12     5.473    -1.483
+   5    0.5   231       0.289 1.05     46.0 +154 -> +200            38     0.064     0.336
+   5    1.0   110       0.510 1.03     44.4 +154 -> +199            24     0.276     0.531
+   5    1.5    66       1.410 1.38     62.2 +154 -> +216            11     0.754     1.131
+   5    2.0    36       1.794 1.20     52.6 +154 -> +207             6     0.641     2.281
+   7    0.5   254       0.202 0.85     42.9 +154 -> +197            32     0.114     0.222
+   7    1.0   129       0.550 1.20     61.7 +154 -> +216            12     0.346     0.609
+   7    1.5    71       0.900 1.42     60.8 +154 -> +215             6     0.573     1.131
+   7    2.0    42       1.502 1.14     41.0 +154 -> +195             7     0.084     1.869
+  10    0.5   257       0.318 1.31     67.2 +154 -> +221            22     0.135     0.389
+  10    1.0   159       0.614 1.64     84.4 +154 -> +239            12     0.432     0.629
+  10    1.5    84       1.633 1.99     93.4 +154 -> +248             4     0.922     1.285
+  10    2.0    59       2.168 1.90     85.2 +154 -> +239             3     1.512     1.380
+
+100% of the 16 grid cells add R; median cell +1.016R per add
+
+Central cell (day 5, +1R) by year:
+      adds   mean   total
+year                     
+2022    15 -0.957 -14.348
+2023    34  0.965  32.815
+2024    26  1.534  39.894
+2025    14 -0.968 -13.550
+2026    21 -0.021  -0.432
+  without adds: total +154R, worst peak-to-trough -54.2R
+  with    adds: total +199R, worst peak-to-trough -70.8R
+
+=== The clear winners: 45 trades with final R >= 3 (4.7% of trades) ===
+they made +331R; all other 922 trades -177R
+median hold: winners 39d vs others 13d
+by direction: {'LONG': 37, 'SHORT': 8}  | all trades: {'LONG': 488, 'SHORT': 479}
+by year: {2022: 4, 2023: 14, 2024: 15, 2025: 1, 2026: 11}
+coins (top 12): {'BTC': 5, 'AVAX': 4, 'NEAR': 4, 'ADA': 4, 'ETH': 4, 'SOL': 3, 'XRP': 3, 'LINK': 3, 'BCH': 3, 'DOT': 2, 'UNI': 2, 'DOGE': 2}
+largest: coin direction entry_time  hold_d  r_multiple
+ XRP      LONG 2024-11-11    77.0        46.9
+ SOL      LONG 2023-10-21    75.0        23.2
+AVAX      LONG 2023-11-02    58.0        20.5
+DOGE      LONG 2024-10-19    52.0        16.7
+ ADA      LONG 2023-10-24    72.0        15.0
+ ADA      LONG 2024-11-08    32.0        13.8
+NEAR      LONG 2023-10-25    54.0        10.2
+ BCH      LONG 2023-06-22    24.0        10.0
+  day  1: winners median open R +0.12 (all still open: 45/45); others -0.02 (894 open); P(final R >= 3 | open R >= 1) = 15%
+  day  3: winners median open R +0.74 (all still open: 45/45); others +0.01 (833 open); P(final R >= 3 | open R >= 1) = 18%
+  day  5: winners median open R +0.98 (all still open: 45/45); others +0.04 (754 open); P(final R >= 3 | open R >= 1) = 19%
+  day 10: winners median open R +2.19 (all still open: 45/45); others +0.27 (574 open); P(final R >= 3 | open R >= 1) = 21%
+  day 20: winners median open R +4.21 (all still open: 44/45); others +1.03 (251 open); P(final R >= 3 | open R >= 1) = 24%
+
+entry features, winners vs others (standardised mean difference; |d| < 0.2 = negligible):
+  stop_pct -0.68, m_atr_pct -0.68, atr_pct -0.68, side +0.67, m_ctrl_pull +0.62, m_ctrl_pull_lqr +0.62, m_ctrl_pull_rslqr +0.61, m_ctrl_pull_hinf +0.53, m_breakout_pct +0.35, breakout_pct +0.35
+base: total +154R, worst drawdown -54.2R, return/drawdown 2.84  (biggest trade: XRP 2024-11-11 +46.9R)
+base without it: total +107R, drawdown -58.2R, ratio 1.84
+
+ day  thr  total  drawdown  ratio  base_ratio  add_R_from_top_trade  ratio_without_top  base_ratio_without_top
+   3  0.5    224     -64.0   3.50        2.84                  44.8               1.85                    1.84
+   3  1.0    220     -60.4   3.64        2.84                  44.8               1.96                    1.84
+   3  1.5    224     -55.8   4.01        2.84                  44.8               2.21                    1.84
+   3  2.0    193     -54.2   3.56        2.84                  44.8               1.74                    1.84
+   5  0.5    200     -69.4   2.89        2.84                  40.5               1.57                    1.84
+   5  1.0    199     -70.8   2.81        2.84                  40.5               1.49                    1.84
+   5  1.5    216     -61.5   3.52        2.84                  40.5               1.97                    1.84
+   5  2.0    207     -57.2   3.62        2.84                  40.5               1.95                    1.84
+   7  0.5    197     -67.6   2.92        2.84                  37.0               1.53                    1.84
+   7  1.0    216     -56.9   3.79        2.84                  37.0               2.17                    1.84
+   7  1.5    215     -54.9   3.91        2.84                  37.0               2.23                    1.84
+   7  2.0    195     -54.3   3.59        2.84                  37.0               1.91                    1.84
+  10  0.5    221     -74.4   2.98        2.84                  36.0               1.79                    1.84
+  10  1.0    239     -69.4   3.44        2.84                  36.0               2.13                    1.84
+  10  1.5    248     -60.5   4.09        2.84                  36.0               2.55                    1.84
+  10  2.0    239     -58.5   4.09        2.84                  36.0               2.51                    1.84
+
+cells with a better return/drawdown than the base: 15/16; without the top trade: 11/16
+
+by direction:
+           trades  mean_R  total_R  winners
+direction                                  
+LONG          488   0.378  184.475       37
+SHORT         479  -0.063  -30.253        8
+
+by year and direction (total R):
+direction    LONG  SHORT
+entry_time              
+2022        -20.0   16.0
+2023         96.0  -15.0
+2024        112.0  -22.0
+2025        -10.0  -39.0
+2026          7.0   30.0
+
+by entry volatility (ATR % of price, quintiles):
+            atr_pct  trades  mean_R  total_R  winners
+atr_pct                                              
+Q1 calmest    0.033     194   0.598  115.939       17
+Q2            0.049     193   0.535  103.309       17
+Q3            0.060     193  -0.146  -28.108        6
+Q4            0.072     193  -0.163  -31.387        3
+Q5 wildest    0.097     194  -0.029   -5.530        2
+
+the 45 winners fall into 10 episodes (entries within 30 days of each other):
+     start  n     R                                  coins
+2022-04-07  4  17.2                       XRP,AVAX,SOL,ETH
+2023-01-07  6  24.5              ADA,DOT,AAVE,SOL,BTC,AVAX
+2023-06-22  1  10.0                                    BCH
+2023-10-21  7  81.5         SOL,LINK,ETH,BTC,ADA,NEAR,AVAX
+2024-02-08  6  34.4              BTC,UNI,BCH,ETH,NEAR,DOGE
+2024-09-16  9 106.8 SUI,BTC,DOGE,LINK,ADA,AVAX,DOT,LTC,XRP
+2025-07-10  1   3.9                                    TRX
+2026-01-21  2   6.4                                ETH,BTC
+2026-05-07  3  15.5                           NEAR,BCH,ADA
+2026-07-31  6  30.8             BNB,LINK,HYPE,XRP,UNI,NEAR

@@ -27,6 +27,7 @@ WEIGHT_BUDGET_PER_MIN = 350
 # its own package sandbox, which made the cache invisible -- found 2026-11-25).
 CACHE_DIR = os.path.join(os.path.expanduser("~"), ".cryptobotslab", "candles")
 PERSIST_INTERVALS = {"15m", "1h", "4h", "1d"}
+CLOSED_LAG_S = 5          # a bar counts as final once fetched this long after it closed
 
 _session = requests.Session()
 _lock = threading.Lock()
@@ -143,6 +144,13 @@ def candles(coin, interval, bars, include_forming=False, max_age_s=50):
     need = bars + 2
     ent = _candles.get(key) or _disk_load(coin, interval)
     fresh = ent is not None and time.time() - ent[0] < max_age_s
+    if not fresh and not include_forming and ent is not None and not ent[1].empty:
+        # Closed bars don't change: if the cache already holds the newest CLOSED bar, fetched
+        # after it closed (+CLOSED_LAG_S), a closed-bar caller needs nothing new until the next
+        # bar closes. Without this, every bot re-fetched every coin once the 50s ttl lapsed.
+        last_closed = end // step * step - step
+        have = int(ent[1].index[-1].value // 1_000_000)
+        fresh = have >= last_closed and ent[0] * 1000 >= last_closed + step + CLOSED_LAG_S * 1000
     if ent is None or ent[2] < need or (ent[1].empty and not fresh) or             (not ent[1].empty and (end - ent[1].index[-1].value // 1_000_000) // step > 3000):
         df = _fetch_candles(coin, interval, end - need * step, end)
         ent = (time.time(), df, need)
