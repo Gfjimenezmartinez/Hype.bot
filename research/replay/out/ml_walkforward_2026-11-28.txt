@@ -1,0 +1,28 @@
+                      bot  graded   oos   auc  perm_p  take_pct  R_all  R_taken  R_skipped  lift_R
+       b0_random_baseline    4392  4269 0.503   0.363      52.0 -0.081   -0.059     -0.105   0.022
+     b10_vol_target_tsmom     731   630 0.581   0.002      50.0 -0.008    0.003     -0.019   0.011
+       b11_low_vol_factor      74     0   NaN     NaN       NaN    NaN      NaN        NaN     NaN
+   b12_funding_carry_xsec       0     0   NaN     NaN       NaN    NaN      NaN        NaN     NaN
+b13_capitulation_reversal   21177 21092 0.746   0.002      43.0 -0.116   -0.079     -0.143   0.036
+     b14_regime_switching     104    64 0.414   0.890      41.0  0.093    0.064      0.113  -0.029
+     b16_xsec_reversal_1d     936   783 0.526   0.112      60.0 -0.008   -0.014      0.000  -0.006
+       b17_drift_reversal    2512  2464 0.544   0.002      49.0 -0.009    0.001     -0.019   0.010
+b18_funding_crowding_fade      37     0   NaN     NaN       NaN    NaN      NaN        NaN     NaN
+   b19_spike_continuation    5308  5230 0.553   0.002      51.0  0.030    0.060     -0.001   0.030
+        b1_trend_donchian     977   931 0.433   0.998      44.0  0.133   -0.120      0.329  -0.253
+  b20_support_break_short      33     0   NaN     NaN       NaN    NaN      NaN        NaN     NaN
+     b21_weekly_rsi_short    1379  1337 0.440   0.998      49.0  0.195    0.109      0.277  -0.086
+       b22_unlock_prefade      32     0   NaN     NaN       NaN    NaN      NaN        NaN     NaN
+   b23_pair_relative_fade     392   330 0.463   0.888      48.0 -0.002   -0.022      0.016  -0.020
+   b29_mayne_monday_range    3370  3271 0.571   0.002      42.0 -0.131   -0.095     -0.157   0.036
+         b30_cme_gap_fill     256   215 0.544   0.138      42.0 -0.047    0.013     -0.091   0.060
+        b31_td_sequential     504   459 0.584   0.004      49.0  0.007    0.139     -0.117   0.131
+         b4_xsec_momentum     155   109 0.496   0.523      47.0 -0.047   -0.045     -0.049   0.003
+            b5_xsec_zfade   11520 11449 0.532   0.002      51.0 -0.047   -0.051     -0.043  -0.004
+            b8_meanrevert    2649  2578 0.553   0.002      46.0  0.028    0.049      0.010   0.021
+         b9_short_squeeze       2     0   NaN     NaN       NaN    NaN      NaN        NaN     NaN
+                 bot  graded  oos   auc  perm_p  take_pct  R_all  R_taken  R_skipped  lift_R
+b2_pullback_in_trend     968  902 0.557   0.004        51  0.064    0.084      0.044    0.02
+               bot  graded  oos   auc  perm_p  take_pct  R_all  R_taken  R_skipped  lift_R
+b3_majors_breakout      28    0   NaN     NaN       NaN    NaN      NaN        NaN     NaN
+       b7_momentum    3865 2127 0.573   0.002      41.0  0.077     0.16      0.019   0.084
