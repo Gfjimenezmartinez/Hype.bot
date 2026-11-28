@@ -53,6 +53,8 @@ def walk(h, side, entry, stop, target, t0, hold_h):
 def main(bot, run_dir=None):
     run_dir = run_dir or sorted(d for d in os.listdir(RUNS) if d[:2] == "20")[-1]
     run_dir = run_dir if os.path.isabs(run_dir) else os.path.join(RUNS, run_dir)
+    global HIST
+    HIST = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(run_dir))), "hist")  # <root>/runs/<stamp> -> <root>/hist
     sys.path.insert(0, os.path.join(LAB, "bots", bot))
     import importlib.util
     spec = importlib.util.spec_from_file_location("b", os.path.join(LAB, "bots", bot, "bot.py"))
@@ -106,6 +108,10 @@ def main(bot, run_dir=None):
     for c in ("engine_gross_R", "rewalk_R", "delay1h_R", "delay2h_R"):
         mR, t, n = cluster_t(df[c].values, days.values)
         print(f"  {c:>15}: mean {mR:+.3f}R  t={t:5.2f}  (n={df[c].notna().sum()}, {n} days)")
+    if df["E"].dt.year.nunique() > 1:
+        for y, g in df.groupby(df["E"].dt.year):
+            mR, t, n = cluster_t(g["engine_gross_R"].values, g["E"].dt.date.values)
+            print(f"  {y}: {len(g)} trades, mean {mR:+.3f}R t={t:5.2f}, win {(g['engine_gross_R'] > 0).mean():.0%}")
     by = df.groupby(df["E"].dt.to_period("M"))["engine_gross_R"].agg(["size", "mean"]).round(3)
     print("  by month (engine gross R):", by.to_dict("index"))
     return df
