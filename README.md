@@ -42,6 +42,10 @@ fills; it has no keys and cannot place a real order.
 | `b26_crowding_fade` | **Positioning-crowding fade**: tracked long/short imbalance z >= 2.5 vs its own 7-day history, crowded side also the more levered -> fade | 1h | 3 ATR stop, 24h | 1% × control, max 5 | new, untested: edge #1d (crowding read directly, not via funding) |
 | `b27_smart_money_follow` | **Follow smart-money flow**: 1h change in profitable whales' net position, z >= 2.5 vs its own history, >= 5 smart accounts | 1h | 3 ATR stop, 24h | 1% × control, max 5 | new, untested: edge #1e (changes only; levels are hedger-dominated) |
 | `b28_xvenue_funding` | **Cross-venue funding spread**: short the 5 coins where HL funding is richest vs Binance/Bybit, long the 5 cheapest, market-neutral | 4h | top/bottom-10 buffer, 25% disaster stop | 1.5x gross | new, untested: edge #3a (HL predictedFundings) |
+| `b29_mayne_monday_range` | **Trader Mayne's Monday Range** (@Tradermayne on X): Monday NY high/low/open; with the daily SuperTrend, (1) a 1h close beyond the Monday high/low then back inside, or (2) a sweep of the Monday open + close back across it (longs: open in the bottom half, green close; shorts mirrored) | 1h | stop at the sweep extreme, target the far side of the range, >= 2R or no trade; (1) stop to break-even at the midpoint; no trades Fri/Sat; max 2 attempts per coin per week; closed at next Monday 00:00 NY | 1% × control, max 4 | copy-trader: Mayne's published checklist (FX Replay guide); his results are self-reported, this tests them |
+| `b30_cme_gap_fill` | **CME weekend gap fill** (Daan Crypto Trades, @DaanCrypto): BTC/ETH price at Fri 17:00 NY vs Sun 18:00 NY reopen; gap >= 1% -> trade back toward the Friday close | 1h (Sun reopen only) | target = the fill, stop = gap size beyond entry, 72h | 1% × control | copy-trader: Daan's "gaps tend to fill within 1-3 days"; stop/time/min gap are ours |
+| `b31_td_sequential` | **TD Sequential 9 / 13** (Tone Vays, @ToneVays): perfected buy/sell setup 9 or qualified countdown 13 on daily bars -> fade the exhausted move | 1d | stop beyond the count's extreme, 2R target, 4d (9) / 10d (13) | 1% × control, max 5 | copy-trader: standard DeMark rules (Vays' variant is unpublished, ~99% the same counts) |
+| `b32_ict_silver_bullet` | **ICT Silver Bullet** (@I_Am_The_ICT): NY windows 03-04, 10-11, 14-15; sweep of the 2h pre-window high/low, displacement FVG, entry on the first return into the FVG | 5m (windows only) | stop beyond the sweep, target = opposite liquidity or 2R if further, 4h | 1% × control, max 3 | copy-trader: strict reading of a discretionary model; tests whether the hours matter in 24/7 crypto |
 
 ### By strategy family
 
@@ -55,6 +59,7 @@ fills; it has no keys and cannot place a real order.
 | Structure / events | b20 (support-break short), b21 (weekly RSI short), b22 (token-unlock pre-fade) | price levels vs indicator regime vs known supply events |
 | Positioning (HL census) | b25 (liquidation magnet), b26 (crowding fade), b27 (smart-money flow) | where forced orders sit vs who is crowded vs who is informed |
 | Execution | b24 (= b7 + maker-first fills) | compare to b7 directly: same signals, different fills |
+| Copy-traders (X) | b29 (Trader Mayne's Monday range), b30 (Daan's CME gap fill), b31 (Tone Vays' TD Sequential), b32 (ICT Silver Bullet) | published rules of traders from the crypto community on X, tested as written |
 | Control | b0 random | the null every bot must beat |
 
 ## Risk profile: moderate-plus (`core/risk.py`)
