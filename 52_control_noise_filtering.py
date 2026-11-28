@@ -254,7 +254,7 @@ if __name__ == "__main__":
     forecast = 0.05
     fc_error_std = 0.025
     should_trade, thresholded = dz.should_trade(forecast, fc_error_std)
-    print(f"\nDead-Zone Test:")
+    print("\nDead-Zone Test:")
     print(f"  Forecast: {forecast:.4f}")
     print(f"  Forecast error std: {fc_error_std:.4f}")
     print(f"  Noise floor: {dz.noise_floor():.4f}")

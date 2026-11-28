@@ -38,7 +38,7 @@ both executors) decide what to do with DAILY_LEVEL_PROXIMITY_PCT.
 import numpy as np
 import pandas as pd
 
-from data_loader import fetch_ohlcv, COMMON_SYMBOLS
+from data_loader import fetch_ohlcv, COMMON_SYMBOLS, drop_forming_bar
 
 # ~1 quarter of daily bars -- long enough to be "the bigger picture"
 # relative to swing's 33-day/4h lookback (about 3x further back), short
@@ -118,7 +118,9 @@ def get_daily_structure(ticker: str, price: float = None, symbol: str = None,
         return empty
 
     price = price if price is not None else float(df["close"].iloc[-1])
-    pivot_highs, pivot_lows = _find_pivots(df, lookback_days, PIVOT_WINDOW_DAYS)
+    # pivots from CLOSED days (2026-11-27): a forming bar's partial high/low
+    # could confirm a pivot that the finished bar would cancel
+    pivot_highs, pivot_lows = _find_pivots(drop_forming_bar(df), lookback_days, PIVOT_WINDOW_DAYS)
     res_levels = [(lvl, n) for lvl, n in _cluster_levels(pivot_highs, CLUSTER_PCT) if lvl > price]
     sup_levels = [(lvl, n) for lvl, n in _cluster_levels(pivot_lows, CLUSTER_PCT) if lvl < price]
 

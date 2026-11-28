@@ -39,7 +39,12 @@ def garch_squeeze(log_returns):
     from arch import arch_model
     r = log_returns[-FIT_BARS:] * 100
     res = arch_model(r, vol="GARCH", p=1, q=1, mean="Zero", rescale=False).fit(disp="off")
-    fc = float(np.sqrt(res.forecast(horizon=1, reindex=False).variance.values[-1, 0]))
+    # BUG FIXED 2026-11-27: a non-converged fit (SLSQP code 8 seen live) was
+    # used as-is -- its conditional-vol path is arbitrary, so the percentile
+    # could read as a false "squeeze". Raise so scan() skips the coin this hour.
+    if res.convergence_flag != 0:
+        raise ValueError(f"GARCH fit did not converge (flag {res.convergence_flag})")
+    fc =float(np.sqrt(res.forecast(horizon=1, reindex=False).variance.values[-1, 0]))
     hist = np.asarray(res.conditional_volatility)[-PCTILE_BARS:]
     return fc / 100, float((hist < fc).mean())
 

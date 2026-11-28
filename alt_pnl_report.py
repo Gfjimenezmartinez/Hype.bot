@@ -260,7 +260,7 @@ def classify_exit(direction, entry, exit_px, stop, tp1, tp2, pnl):
 # -- alt book rows --
 
 def _setup_alt(pkg):
-    s, prm, legs = pkg["strategy"], pkg.get("params") or {}, pkg["legs"]
+    s, prm = pkg["strategy"], pkg.get("params") or {}
     if s in alt_executor.BREAKOUT_STRATEGIES:
         parts = [f"box {_fmt(prm.get('box_lo'))}-{_fmt(prm.get('box_hi'))}"
                  + (f" ({prm['box_width_pct']:.1f}% wide)" if prm.get("box_width_pct") is not None else "")]

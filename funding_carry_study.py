@@ -32,7 +32,6 @@ margin is separate from the spot leg's, so that run-up is what liquidates it.
 
 Usage: python funding_carry_study.py
 """
-import json
 import os
 import time
 

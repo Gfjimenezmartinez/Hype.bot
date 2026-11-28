@@ -34,8 +34,6 @@ import os
 import sys
 import glob
 import time
-import json
-import itertools
 import importlib
 import warnings
 from multiprocessing import Pool
@@ -84,7 +82,7 @@ def _features_for_coin(coin):
     out_path = os.path.join(FEAT_DIR, f"{coin}.pkl")
     if os.path.exists(out_path):
         return coin, "cached"
-    import builtins, io, contextlib
+    import io, contextlib
     tp = importlib.import_module("17_trade_planner")
     rd = importlib.import_module("15_regime_detection")
     bars_path = os.path.join(FEAT_DIR, f"{coin}_4h.pkl")
@@ -106,7 +104,7 @@ def _features_for_coin(coin):
                 fc_total, _, fc_src = tp.forecast_return(r, horizon=5, df=df, ticker=None)
                 dist, params = tp._fit_return_distribution(r.iloc[-60:].values)
                 trend, strength = tp.detect_trend(df["close"].iloc[:-1])
-        except Exception as e:
+        except Exception:
             continue
         row = {"date": df.index[-1], "close": price, "regime": int(regime_id),
                "cv": vol["current_vol"], "sigma": float(r.std()),
@@ -320,7 +318,7 @@ def simulate(plan, bars, P):
     return None   # still open at the end of data
 
 
-def run_config(P, feats, bars, tp_mod, keep_trades=False):
+def run_config(P, feats, bars, tp_mod):
     trades = []
     for coin, f in feats.items():
         b = bars[coin]

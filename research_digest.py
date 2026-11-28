@@ -679,8 +679,8 @@ def write_digest(out_dir, meta, snapshot, results, tables, context, per_script_c
     L.append(f"- Assets: {', '.join(meta['assets'])}")
     L.append(f"- Window: last {w} days | tier: {meta['tier']} | scripts run: {len(results)} "
              f"({sum(r['status'] == 'ok' for r in results)} ok)")
-    L.append(f"- Data: Hyperliquid perps (daily + intraday), bot logs; trade ledger only since "
-             f"the current data epoch (CLEAN_DATA_START).")
+    L.append("- Data: Hyperliquid perps (daily + intraday), bot logs; trade ledger only since "
+             "the current data epoch (CLEAN_DATA_START).")
     L.append(f"- Bundle folder: `{out_dir}`\n")
     L.append("## Notes for the summarizer\n")
     L.append("- Every section below is raw script output. Range/volatility/tail models are the "

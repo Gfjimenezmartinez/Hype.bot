@@ -215,7 +215,6 @@ def plot_dashboard(ticker, dates, close, live_fit, val_result):
     ax0 = fig.add_subplot(gs[0, :])
     ax0.plot(dates, close, color="steelblue", lw=1.0, label="Price")
     if live_fit is not None:
-        n = len(close)
         t = np.arange(FIT_WINDOW_HOURS, dtype=float)
         fitted_prices = np.exp(live_fit["fitted"])
         ax0.plot(dates[-FIT_WINDOW_HOURS:], fitted_prices, color="crimson", lw=1.6,
@@ -314,7 +313,7 @@ def main():
                   f"oscillation gain={live_fit['oscillation_gain']:+.4f})  "
                   f"Tc in ~{live_fit['Tc']-t_live[-1]:.0f}h")
         else:
-            print(f"  LIVE: no confident bubble signature right now")
+            print("  LIVE: no confident bubble signature right now")
         print(f"  Validation: {val_result['n_confident']}/{val_result['n_checkpoints']} checkpoints "
               f"were confident bubble fits, {val_result['n_scored']} scorable  "
               f"mean_err={val_result['mean_error_hours']:.1f}h  "

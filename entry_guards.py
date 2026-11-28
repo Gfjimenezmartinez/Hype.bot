@@ -42,17 +42,30 @@ def _utc_now():
     return pd.Timestamp.now(tz="UTC").tz_localize(None)
 
 
-def check_daily_signal_once(coin, direction, signal_type, log_df, as_of=None):
+def check_daily_signal_once(coin, direction, signal_type, log_df, as_of=None,
+                            strategy=None, include_shadow=False):
     """Block a daily_breakout entry if this coin already had a FILLED
     daily_breakout trade in the same direction since today's UTC midnight
-    (= the same daily signal bar). Unfilled/cancelled brackets don't count."""
+    (= the same daily signal bar). Unfilled/cancelled brackets don't count.
+
+    strategy="meanrevert" (2026-11-26): same rule for meanrevert entries,
+    whose signals are judged on yesterday's closed daily bar since that date
+    (17_trade_planner.generate_plan) and so also stay on all day.
+    include_shadow (2026-11-26): also count status SHADOW rows (a --shadow
+    run's would-be entries never get realized_pnl in this log, so the guard
+    never fired there -- VVV daily_breakout LONG 11/26 re-entered at 08:01
+    after the 00:44 entry stopped out at -1.05R). Pass True only from a
+    shadow run, so paper entries never block real ones."""
     try:
-        if signal_type != "daily_breakout" or log_df is None or log_df.empty:
+        if log_df is None or log_df.empty:
+            return False, ""
+        meanrevert = strategy == "meanrevert"
+        if not meanrevert and signal_type != "daily_breakout":
             return False, ""
         now = as_of if as_of is not None else _utc_now()
         day_start = now.normalize()
         df = log_df
-        need = {"coin", "direction", "signal_type", "timestamp"}
+        need = {"coin", "direction", "timestamp"} | ({"strategy"} if meanrevert else {"signal_type"})
         if not need <= set(df.columns):
             return False, ""
         origin = df["origin"].fillna("bot_entry") if "origin" in df.columns else "bot_entry"
@@ -62,12 +75,16 @@ def check_daily_signal_once(coin, direction, signal_type, log_df, as_of=None):
             filled |= df["realized_pnl"].notna()
         if "closed" in df.columns:
             filled &= df["closed"].fillna(False).astype(bool)
+        if include_shadow and "status" in df.columns:
+            filled |= df["status"] == "SHADOW"
+        same_signal = (df["strategy"] == "meanrevert") if meanrevert else (df["signal_type"] == "daily_breakout")
         m = ((df["coin"] == coin) & (df["direction"] == direction)
-             & (df["signal_type"] == "daily_breakout") & (origin == "bot_entry")
+             & same_signal & (origin == "bot_entry")
              & (ts >= day_start) & filled)
         if m.any():
             first = ts[m].min()
-            return True, (f"already traded today's {direction} daily_breakout on {coin} "
+            label = "meanrevert" if meanrevert else "daily_breakout"
+            return True, (f"already traded today's {direction} {label} on {coin} "
                           f"(opened {first:%H:%M} UTC) -- one trade per daily signal")
         return False, ""
     except Exception:

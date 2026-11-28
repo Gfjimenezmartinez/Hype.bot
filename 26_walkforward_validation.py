@@ -523,12 +523,18 @@ def single_forecast(model_name: str, returns, horizon_days: int = 5, df=None,
     if model_name == "Kalman":
         if not KALMAN_AVAILABLE or df is None:
             return None
+        # 2026-11-26: deploy the SAME quantity the walk-forward scored --
+        # the filtered trend state decayed over the horizon (_kalman_trend_states
+        # + _ar1_decaying_sum, as in walk_forward_forecasts_multi). This used to
+        # return adaptive_forecast()'s price path instead, which is ~98%
+        # (filtered level - price), a different signal that was never validated
+        # here: "Kalman won" selected one forecast and traded another.
         try:
-            result = _r20.adaptive_forecast(df, horizon=horizon_days)
-            last_price = float(df["close"].iloc[-1])
-            fc_prices = result["fc_prices"]
-            fc_rets = np.diff(np.log(np.concatenate([[last_price], fc_prices])))
-            return float(np.sum(fc_rets))
+            A, C, _, Q, R = _r20.fit_state_space(arr)
+            init_vol = float(np.std(arr[-60:])) if len(arr) > 5 else 0.02
+            log_prices = np.concatenate([[0.0], np.cumsum(arr)])
+            x_hat, _, _, _ = _r20.kalman_observer(log_prices, A, C, Q, R, init_vol=init_vol)
+            return float(_ar1_decaying_sum(float(x_hat[-1, 1]), 0.0, float(A[1, 1]), horizon_days))
         except Exception:
             return None
     return None

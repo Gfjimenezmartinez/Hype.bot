@@ -18,7 +18,7 @@ from reportlab.lib.pagesizes import letter
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import inch
 from reportlab.platypus import (Image, KeepTogether, ListFlowable, ListItem, PageBreak, Paragraph,
-                                SimpleDocTemplate, Spacer, Table, TableStyle)
+                                SimpleDocTemplate, Table, TableStyle)
 
 import support_break_scenarios as sbs
 
@@ -230,7 +230,7 @@ def bullets(items):
                         bulletType="bullet", start="•", leftIndent=12, bulletFontSize=9)
 
 
-def table(rows, widths, zebra=True, bold_first_col=False):
+def table(rows, widths, zebra=True):
     data = [[P(str(x), HCELL) for x in rows[0]]]
     for r in rows[1:]:
         data.append([P(str(x), CELL) for x in r])
@@ -291,7 +291,6 @@ def build():
         return float(r[col].iloc[0])
 
     fb = FILT[(FILT["coin"] == "BTC") & (FILT["side"] == "support")].set_index("filter")
-    fbr = FILT[(FILT["coin"] == "BTC") & (FILT["side"] == "resistance")].set_index("filter")
     fe = FILT[(FILT["coin"] == "ETH") & (FILT["side"] == "support")].set_index("filter")
     ru = RULES[RULES["coin"] == "BTC+ETH"].set_index("rule")
     rb = RULES[RULES["coin"] == "BTC"].set_index("rule")

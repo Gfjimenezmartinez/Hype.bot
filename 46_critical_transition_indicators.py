@@ -53,7 +53,6 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from matplotlib.gridspec import GridSpec
-from scipy import stats
 import warnings
 warnings.filterwarnings("ignore")
 
@@ -148,7 +147,6 @@ def find_extreme_events(close, horizon=FORWARD_HORIZON, n_events=N_EVENTS):
                 break
         return chosen
 
-    valid = ~np.isnan(fwd_ret)
     rally_idx = top_nonoverlapping(fwd_ret, n_events, largest=True)
     crash_idx = top_nonoverlapping(fwd_ret, n_events, largest=False)
     return crash_idx, rally_idx, fwd_ret
@@ -169,7 +167,6 @@ def validate_csd(score, event_idx, lookback=LOOKBACK_WINDOW_FOR_EVENT,
     """
     rng = np.random.default_rng(seed)
     valid_scores = score[~np.isnan(score)]
-    valid_positions = np.where(~np.isnan(score))[0]
 
     pre_event_scores = [score[t - 1] for t in event_idx if t - 1 >= 0 and not np.isnan(score[t - 1])]
     if len(pre_event_scores) == 0 or len(valid_scores) < 10:

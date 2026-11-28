@@ -219,7 +219,7 @@ def break_events(df, side, bear_only=True):
             continue
         if side == "support":
             # still unbroken: no close below since formed
-            cands = [(j, v) for j, v in cands if cl[j + 1:i].min() >= v] if True else cands
+            cands = [(j, v) for j, v in cands if cl[j + 1:i].min() >= v]
             hits = [(j, v) for j, v in cands if cl[i] < v and cl[i - 1] >= v]
             if not hits:
                 continue

@@ -33,7 +33,7 @@ except ImportError:
     print("arch package not installed — run: pip install arch")
     ARCH_AVAILABLE = False
 
-from data_loader import load_all_assets, SYMBOLS, LOOKBACK_DAYS
+from data_loader import load_all_assets, LOOKBACK_DAYS
 
 SCALE            = 100        # multiply returns for numerical stability
 FORECAST_HORIZON = 10         # days
@@ -175,7 +175,7 @@ def main():
 
         fitted  = fit_all_models(scaled)
         cmp_df  = compare_models(fitted, SCALE)
-        print(f"\n  Model comparison:")
+        print("\n  Model comparison:")
         print(cmp_df.to_string(index=False))
         all_compare[ticker] = cmp_df
 

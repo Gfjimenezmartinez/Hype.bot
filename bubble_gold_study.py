@@ -379,7 +379,7 @@ def main():
     pd.set_option("display.max_columns", 40)
     fmt = lambda df: df.map(lambda v: f"{v:+.1%}" if isinstance(v, float) and abs(v) < 20 else v)
     print("=" * 80 + "\nBUBBLE POPS vs GOLD\n" + "=" * 80)
-    print(fmt(ep.T).to_string(header=False) if False else fmt(ep).T.to_string())
+    print(fmt(ep).T.to_string())
     print(f"\nDEPTH-ALIGNED ANALOGS (index first {depth:+.1%} below its peak, like today):")
     print(fmt(analogs).to_string(index=False))
     print("\nNASDAQ BEAR-MARKET ENTRIES since 1971 (first close 20% below the running high):")

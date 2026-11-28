@@ -44,7 +44,6 @@ import numpy as np
 import pandas as pd
 import requests
 from arch import arch_model
-from scipy.stats import norm
 
 mc = importlib.import_module("3_montecarlo_options_pricing")
 

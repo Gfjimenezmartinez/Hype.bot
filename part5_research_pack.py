@@ -752,7 +752,6 @@ def s_outlook():
         w = btc[t - pd.Timedelta(days=20): t + pd.Timedelta(days=20)]
         pk = w.idxmax()
         after = btc[pk: pk + pd.Timedelta(days=900)]
-        days_now = (btc.index[-1] - pk).days if pk.year == 2025 else None
         tr = after.idxmin()
         r = dict(top=pk.date(), top_px=float(btc[pk]), bottom=tr.date(), bottom_dd=float(after.min() / btc[pk] - 1),
                  days_to_bottom=(tr - pk).days)

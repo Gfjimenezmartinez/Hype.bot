@@ -15,11 +15,10 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 from scipy import stats
-from matplotlib.gridspec import GridSpec
 import warnings
 warnings.filterwarnings("ignore")
 
-from data_loader import load_all_assets, LOOKBACK_DAYS, DISPLAY_NAMES, format_price
+from data_loader import load_all_assets, LOOKBACK_DAYS, format_price
 
 try:
     from importlib import import_module as _im
@@ -275,24 +274,13 @@ def plot_signals_summary(all_results):
     fig, axes = plt.subplots(1, 2, figsize=(16, max(6, n * 0.4)))
 
     # Quantile position chart
-    ax = axes[0]
-    positions = []
-    for i, ticker in enumerate(tickers):
-        tf = all_results[ticker][0]
-        if "entry" not in tf:
-            continue
-        qp    = tf["entry"]["q_prices"]
-        price = float(next(iter(all_results[ticker][0].values())).get("q_prices", {}).get(0.50, 0))
-        actual = float([d for d in all_results[ticker][0].values()][0].get("q_prices", {}).get(0.50, 0))
-
-    # Simpler: signal strength heatmap
+    # signal strength heatmap
     ax = axes[0]
     signal_data = []
     for ticker in tickers:
         tf, sigs = all_results[ticker]
         if "entry" not in tf:
             continue
-        price = float(tf["entry"]["q_prices"].get(0.50, 0))
         pos   = tf["entry"]["position"]
         pos_map = {"EXTREME_LOW": -3, "OVERSOLD": -2, "LOW": -1,
                    "NEUTRAL": 0, "HIGH": 1, "OVERBOUGHT": 2, "EXTREME_HIGH": 3}
@@ -380,7 +368,7 @@ def main():
                     print(f"    {label:<11}: ${qp.get(level, 0):>12,.2f}{marker}")
 
             if signals:
-                print(f"\n  SIGNALS:")
+                print("\n  SIGNALS:")
                 for direction, sig in signals.items():
                     print(f"    {direction}  {sig['strength']}")
                     print(f"      Type:    {sig['type']}")
