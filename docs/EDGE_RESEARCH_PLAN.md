@@ -158,3 +158,14 @@ Census coverage is logged with every b25-b27 signal (bots use >= 10%; the study'
 | 11-27 | #4a lead-lag 1m (22 coins, 3.4 days) | HL closes the Binance gap on 22/22 coins; 5-min catch-up after extreme gaps beats 13bp on 11 | SUSPECT -- 1m closes are last TRADES (stale on thin coins); #4b decides |
 | 11-27 | #4b lead-lag on 1s QUOTES (preview, 1h, majors) | gross catch-up +0.5 to +1.1bp vs ~9.5bp fees+spread | preview FAIL; full test at >= 6h, now incl. the alts |
 | 11-27 | #3a funding spread HL vs Binance (23 coins, 119 days) | long/short quintile spread +0.1bp/day price (t=0.00), +6.5bp with funding (t=0.27); halves disagree | FAIL -- per the rule above b28 should be retired (user to decide) |
+
+## Update 2026-11-27 evening -- historical replay (user: "how can we speed up, can't we backtest")
+research/replay/ runs each bot's UNCHANGED bot.py over Hyperliquid history through the live
+paper broker (engine.py patches core.hl and the clock to answer "as of T"; no look-ahead --
+tests/test_replay.py). fetch_history.py downloads the top-60 perps: 1h (~208 days), 15m
+(~52 days), 1d (since listing), hourly funding. run_replay.py replays all replayable bots in
+parallel; report.py ranks books by DEFLATED Sharpe (N = all books), BH across books, and a
+FIDELITY column: how many of the bot's live signals the replay reproduced over the overlap.
+Verdict bar: EDGE = deflated >= 0.95; LOSES = PSR <= 0.10 (retirement candidate, user decides).
+Not replayable: b6, b15, b24, b25-b27, b28 (their inputs were never recorded historically).
+Replayed signals also feed meta-labeling (#5) without waiting for live grading.

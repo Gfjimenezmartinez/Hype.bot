@@ -137,3 +137,9 @@ Any parameter change goes in a new bot folder instead.
   census_latest.json the collectors now publish every 5 minutes.
 - Fix: census account states are now saved with the address book and reloaded on start
   (a restart left the map at ~0% coverage for up to 6h because nothing was due for re-poll).
+
+## 2026-11-27 — historical replay (research tooling; no bot or broker behaviour changed)
+- research/replay/: fetch_history.py (HL history, own 250/min budget, pauses during edge
+  studies), engine.py (as-of market data + clock for the unchanged bots and paper broker),
+  run_replay.py (parallel, writes ~/.cryptobotslab/replay/runs/<stamp>/), report.py
+  (deflated Sharpe ranking + live-fidelity check). tests/test_replay.py.
