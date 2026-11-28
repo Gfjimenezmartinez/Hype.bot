@@ -143,3 +143,15 @@ Any parameter change goes in a new bot folder instead.
   studies), engine.py (as-of market data + clock for the unchanged bots and paper broker),
   run_replay.py (parallel, writes ~/.cryptobotslab/replay/runs/<stamp>/), report.py
   (deflated Sharpe ranking + live-fidelity check). tests/test_replay.py.
+
+## 2026-11-28 — b33_momentum_short_v2 (new bot; b7 unchanged)
+- research/distribution/b7_timeframes.py replays b7's own scoring (verified identical) on
+  15m / 1h / 4h / 1d and reports EV with day-clustered CIs, R quantiles, density, MFE/MAE,
+  target-quantile calibration and EV by score quartile, per book.
+- Findings on b7 (rules frozen, so not changed there): the vol stop sits at its 3% cap on
+  81% of 15m trades (~100% on 1h+); the 85th-pct target, estimated from 88 overlapping moves,
+  is beaten 23-28% of the time instead of 15%; a higher score never meant a higher EV, yet
+  the main book fills slots by explosion score (shorts by the long score); longs lose on
+  every timeframe. Only 15m is above zero (+0.056R/trade shadow, CI includes 0).
+- b33 = b7 shorts only, lowest exhaustion first, stop cap 25%, target from 720 moves.
+  Replay 15m before launch: main +0.056R/trade (b7 main +0.014R), shadow +0.066R.
