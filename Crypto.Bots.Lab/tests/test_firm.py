@@ -83,11 +83,15 @@ def test_promotion_rules():
     rng = np.random.default_rng(0)
     base = pd.Series(rng.normal(-0.05, 1.0, 200))
     assert pr.grade_trades(pd.Series(rng.normal(0.5, 1.0, 20)), base)[0] == "PROMISING"   # too few trades
-    assert pr.grade_trades(pd.Series(rng.normal(0.5, 1.0, 300)), base)[0] == "PROVEN"
+    assert pr.grade_trades(pd.Series(rng.normal(0.5, 1.0, 300)), base, (0.5, 4.0))[0] == "PROVEN"
+    assert pr.grade_trades(pd.Series(rng.normal(0.5, 1.0, 300)), base)[0] == "BETA"        # no BTC-hedged evidence
     assert pr.grade_trades(pd.Series(rng.normal(-0.2, 1.0, 300)), base)[0] == "NOT YET"
     t = pd.date_range("2026-01-01", periods=90, freq="D")
     good = pd.DataFrame({"time": t, "equity": 10_000 * np.cumprod(1 + rng.normal(0.004, 0.01, 90))})
-    assert pr.grade_equity(good)[0] == "PROVEN"
+    btc = pd.Series(30_000 * np.cumprod(1 + rng.normal(0, 0.004, 90 * 24)),
+                    index=pd.date_range("2025-12-31", periods=90 * 24, freq="h"))
+    assert pr.grade_equity(good, btc)[0] == "PROVEN"
+    assert pr.grade_equity(good)[0] == "BETA"                                               # BTC unavailable
     assert pr.grade_equity(good.iloc[:20])[0] in ("PROMISING", "NOT YET")                 # too few days
 
 

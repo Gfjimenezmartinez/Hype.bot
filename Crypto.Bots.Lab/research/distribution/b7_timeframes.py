@@ -246,7 +246,7 @@ def books(P):
                 out = walk(P, t, coin, side, sp, tp)
                 fq_s, fq_l = P["q"][("short", side)].iat[t, j], P["q"][("long", side)].iat[t, j]
                 fw = P["fwd"].iat[t, j]
-                out.update(t=t, time=sig.index[t], coin=coin, side=side, stop_pct=sp, tp=tp,
+                out.update(t=t, time=sig.index[t], exit_time=sig.index[out["exit_t"]], coin=coin, side=side, stop_pct=sp, tp=tp,
                            explosion=float(exp.iat[t, j]), exhaustion=float(P["exh"].iat[t, j]),
                            fwd_r=side * fw / sp if np.isfinite(fw) else np.nan,
                            beat_q_short=(side * fw >= fq_s) if np.isfinite(fw) and np.isfinite(fq_s) else np.nan,

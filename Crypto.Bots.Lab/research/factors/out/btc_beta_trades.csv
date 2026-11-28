@@ -1,0 +1,11 @@
+source,bot,book,sides,trades,mean_R,alpha_R,alpha_t,beta_btc_r,t_btc,R2,btc_r_mean,mean_R_when_btc_flat,n_btc_flat
+C_per_trade_15m,b7_momentum (15m replay),shadow,all,4242,0.056,-0.01,-0.38,0.991,12.0,0.282,0.067,-0.04,2378
+C_per_trade_15m,b7_momentum (15m replay),shadow,shorts,3753,0.077,-0.002,-0.05,1.021,14.2,0.294,0.077,-0.033,2098
+C_per_trade_15m,b7_momentum (15m replay),shadow,longs,489,-0.105,-0.094,-2.14,0.797,4.2,0.206,-0.014,-0.095,280
+C_per_trade_15m,b7_momentum (15m replay),main,all,905,0.014,-0.019,-0.55,0.846,5.4,0.276,0.039,-0.067,440
+C_per_trade_15m,b7_momentum (15m replay),main,shorts,783,0.045,-0.007,-0.16,0.942,8.0,0.302,0.055,-0.054,378
+C_per_trade_15m,b7_momentum (15m replay),main,longs,122,-0.185,-0.153,-1.83,0.543,2.6,0.19,-0.06,-0.146,62
+C_per_trade_15m,b33_momentum_short_v2 (15m replay),shadow,all,3187,0.066,0.016,0.63,0.741,7.8,0.261,0.067,0.04,2090
+C_per_trade_15m,b33_momentum_short_v2 (15m replay),shadow,shorts,3187,0.066,0.016,0.63,0.741,7.8,0.261,0.067,0.04,2090
+C_per_trade_15m,b33_momentum_short_v2 (15m replay),main,all,668,0.056,0.021,0.7,0.488,3.8,0.191,0.071,0.02,419
+C_per_trade_15m,b33_momentum_short_v2 (15m replay),main,shorts,668,0.056,0.021,0.7,0.488,3.8,0.191,0.071,0.02,419

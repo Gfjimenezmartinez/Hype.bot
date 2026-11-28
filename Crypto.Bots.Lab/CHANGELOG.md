@@ -155,3 +155,80 @@ Any parameter change goes in a new bot folder instead.
   every timeframe. Only 15m is above zero (+0.056R/trade shadow, CI includes 0).
 - b33 = b7 shorts only, lowest exhaustion first, stop cap 25%, target from 720 moves.
   Replay 15m before launch: main +0.056R/trade (b7 main +0.014R), shadow +0.066R.
+
+## 2026-11-28 — copy-trader bots b34–b43 (new bots; no existing bot changed)
+- Ten portfolio bots that mirror Hyperliquid accounts and vaults picked by research/copytrade/SELECTION_2026-11-28.md (leaderboard + vaults -> whole-history consistency -> copyability; market makers, near-flat and dormant books excluded).
+- core/copytrade.py: every 5 min read the leader's clearinghouseState, target = leader notional / leader equity x our equity, per-coin 1x and 3x gross caps (scaled across the whole book), traded by core/portfolio.rebalance (30% band, 25% disaster stop). The leader's book is logged each cycle to data/<bot>/leader_book.csv for a later imitation model. Control multiplier off (sizes follow the leader).
+- Leaders are frozen; a different leader is a new bot.
+
+## 2026-11-28 — funding booked from one hourly snapshot (performance fix, no rule change)
+- **Problem:** `Book.accrue_funding` made one `fundingHistory` call (weight 20) per held
+  coin every hour. With the copy-trader bots holding 161 coins, that was ~3,200 weight per
+  hour, about 9 minutes of the lab's 350/min budget. Because the bots tick one after
+  another, a full pass took ~50 minutes and every bot's signals were late. Fills were not
+  affected: a late check replays the missed bars.
+- **Fix:** `core/hl.py` takes one `metaAndAssetCtxs` snapshot at :59:00 and :59:40 every
+  hour on a background thread started by run_all.py, so it's one request for every coin.
+  The broker books each hour from that snapshot and falls back to `fundingHistory` when
+  none is usable: after lab downtime, for a new listing, and in the replay, which never
+  starts the thread.
+- **Accuracy, checked against 400 settled coin-hours:** the last pre-hour sample is 60%
+  exact and its total error is 0.6% of funding paid. Samples at minute 55 and 50 were 5%
+  and 10% off, so snapshots older than 2 minutes are not used.
+- **Double-booking guard:** payments are now matched by hour rather than by raw ms.
+  fundingHistory stamps land 3–70 ms after the hour, so mixing the two sources could
+  otherwise book one hour twice. Tests: tests/test_funding_snapshot.py.
+
+## 2026-11-28 — copy bots: disaster stop on the live mid (performance fix, no rule change)
+- copy bots: disaster stop checked on the live mid every cycle (core/copytrade.disaster_check)
+  instead of the broker bar-checking each position, ~6,500 weight/h saved; run_all.py writes
+  logs/tick_cost.csv (seconds and weight per bot per pass).
+
+## 2026-11-28 — b46_imitate_leaders (new bot; no existing bot changed)
+- Model of WHEN the b34–b43 leaders open positions, frozen in bots/b46_imitate_leaders/model.pkl
+  (research/copytrade/train_b46.py: a year of their fills -> 4,491 opens/adds on 50 coins vs 67k
+  no-entry hours; features in core/imitation.py, shared by training and live). Hourly: enter a
+  coin whose P(long/short) clears the training 99.5th percentile; 24h hold, 3x-vol stop, 1% risk.
+- Study before launch (research/copytrade/out/imitate_*.md): AUC 0.66, but test trades not better
+  than random, and the leaders' own entries taken an hour late lost. Runs as a live test.
+- research/copytrade/imitate_study.py: leader trades are rebuilt from fills grouped per
+  millisecond (pieces of one order were mis-ordered by tid) and include scale-ins; P&L matches
+  Hyperliquid's closedPnl. run_all.py --once no longer writes logs/tick_cost.csv.
+
+## 2026-11-28 — duplicate trades after a stale state reload (bug fix + data repair)
+- **Bug:** a close appends its trade row at once; state.json is saved at the end of the tick.
+  When that save failed (Windows "Access is denied", the file held open by another process
+  for longer than atomic_write's ~10 s of retries) and the lab restarted before a later save
+  worked -- or the lab was killed between the two -- the reloaded state still held the
+  position, which was then closed a second time and its P&L counted twice. Found by audit.py
+  check A: b7 shadow had 5 duplicate rows (+$295 overstated), b24 shadow 2.
+- **Fix:** `Book._reconcile_closed` (core/paper.py) runs on every load: a position whose id is
+  already in trades.csv is dropped and cash takes the close as the row booked it; the runner
+  logs a WARNING and saves. Test: tests/test_debug_fixes.py.
+- **Repair (done with the lab stopped, files backed up as *.bak_2026-11-28_dups):** kept the
+  first row of each duplicated trade; cash reset to the audit invariant: b7 shadow
+  11611.33 -> 11606.86, b24 shadow 10994.74 -> 10994.66, b33 shadow (a close in flight when the
+  lab was stopped) 9972.02 -> 9867.78. equity.csv history between the duplicate closes and the
+  repair is left as it was logged.
+- **audit.py check E (funding):** payments are matched by hour, not raw ms (the hourly snapshot
+  books an hour at exactly h*3600000; fundingHistory stamps it 3-70 ms later, so the last
+  snapshot-booked hour was dropped from "expected"), and expected uses each hour's price.
+
+## 2026-11-28 — alpha: BTC factor test, alpha book, hedged promotion gate, b47 (this session)
+- research/factors/btc_beta.py: every replayed book's daily return on BTC and EW-alts-minus-BTC
+  (Newey-West), plus b7/b33 per trade vs BTC's move over the trade. b7's short profits were
+  entirely BTC falling (alpha -0.002R/trade, t -0.05); b33 +0.016R, t 0.6 (not significant).
+- research/alpha/alpha_opt.py: b7's signal BTC-hedged, walk-forward alpha estimates, slots by a
+  0/1 knapsack (scipy milp), quarter-Kelly. Hedged, every signal cell loses on 1h (3.6 years);
+  the optimiser correctly declines 99% of trades.
+- research/alpha/bot_allocator.py + firm/alpha_book.py: most alpha for a fixed daily CVaR_95
+  budget (Rockafellar-Uryasev LP), BTC-hedged, walk-forward monthly: 13.0%/yr, Sharpe 0.91,
+  beta 0.00 out of sample (equal weight -14%/yr); depends on b18 + b21 (without both ~0).
+  firm/alpha_book.py runs it on paper from daily_review.ps1 (~/.cryptobotslab/alpha_book/).
+- **Replay finding:** the 25% circuit breaker halts main books for good, and in the 2022+ replay
+  b1 (Dec 2022), b14 (Aug 2024), b8 (Nov 2025) and others sat flat for years afterwards. Their
+  main-book replay returns are truncated; firm/alpha_book.strategy_returns uses shadow books
+  (never halted), else the main book cut at its halt.
+- firm/promotion.py: PROVEN now also needs BTC-hedged alpha t > 1.65 (per trade for trade bots,
+  daily for portfolio bots); a bot that passes the old rules but not this one is graded BETA.
+- New bot b47_crowd_fade_oi (see README), from research/alpha/oi_flow.py.
