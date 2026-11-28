@@ -180,6 +180,11 @@ class Bot:
             h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s", "%Y-%m-%d %H:%M:%S"))
             self.log.addHandler(h)
             self.log.setLevel(logging.INFO)
+        for b in self.books:
+            if b.reconciled:            # stale state.json vs trade log -- see Book._reconcile_closed
+                self.log.warning("%s: dropped %d position(s) already closed in trades.csv: %s",
+                                 b.bot, len(b.reconciled), b.reconciled)
+                b.save()
         self.last_exit_check = 0.0
         self.last_error = None
 

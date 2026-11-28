@@ -80,13 +80,16 @@ def main():
         # C risk limits (main books)
         if not is_shadow:
             check("C", f"{label} gross <= 3x", gross <= 3.0 * eq * 1.05, f"gross {gross:.0f} equity {eq:.0f} ({gross / eq:.2f}x)")
+            # bots size off their equity AT ENTRY, which can exceed start equity once a book is up:
+            # the largest equity it can have sized from is its peak (b24 at +6% failed vs start)
+            base = max(st["start_equity"], st.get("peak_equity") or 0)
             for p in pos:
                 notional = p["qty"] * p["entry_px"]
-                check("C", f"{label} {p['coin']} notional <= 1x", notional <= 1.0 * st["start_equity"] * 1.02 + 1,
+                check("C", f"{label} {p['coin']} notional <= 1x", notional <= 1.0 * base * 1.02 + 1,
                       f"{notional:.0f}")
                 m = p["meta"].get("size_mult")
                 if m and p["risk_usd"]:
-                    lim = 0.01 * m * st["start_equity"] * 1.03
+                    lim = 0.01 * m * base * 1.03
                     check("C", f"{label} {p['coin']} risk <= 1% x mult", p["risk_usd"] <= lim,
                           f"risk {p['risk_usd']:.1f} limit {lim:.1f} (mult {m})")
         else:
@@ -123,12 +126,24 @@ def main():
             seen.add(p["coin"])
             entry_ms = int(datetime.fromisoformat(p["entry_time"]).replace(tzinfo=timezone.utc).timestamp() * 1000)
             hist = hl.info({"type": "fundingHistory", "coin": p["coin"], "startTime": entry_ms + 1})
-            booked_until = p["last_funding_ms"]
-            exp = sum(-p["side"] * p["qty"] * mids.get(p["coin"], p["entry_px"]) * float(h["fundingRate"])
-                      for h in hist if entry_ms < int(h["time"]) <= booked_until)
-            tol = max(0.02, abs(exp) * 0.05)      # booked at the then-current mid; checked at today's mid
+            # Match payments by HOUR, as the broker does: the hourly snapshot books an hour at exactly
+            # h*3600000 but fundingHistory stamps it 3-70 ms later, so a raw-ms "<= booked_until"
+            # dropped the last snapshot-booked hour (fixed 2026-11-28).
+            H = 3_600_000
+            due = [h for h in hist if entry_ms // H < int(h["time"]) // H <= p["last_funding_ms"] // H]
+            # Booked at each hour's then-current mid: expected uses the mid at each settlement hour
+            # where the 1h candle is available, else today's mid.
+            try:
+                bars = hl.info({"type": "candleSnapshot", "req": {"coin": p["coin"], "interval": "1h",
+                                "startTime": entry_ms - H, "endTime": p["last_funding_ms"] + H}})
+                px_at = {int(b["t"]) // H: float(b["o"]) for b in bars}
+            except Exception:
+                px_at = {}
+            exp = sum(-p["side"] * p["qty"] * px_at.get(int(h["time"]) // H, mids.get(p["coin"], p["entry_px"]))
+                      * float(h["fundingRate"]) for h in due)
+            tol = max(0.02, abs(exp) * 0.05)      # booking mid is within the settlement hour's range
             check("E", f"{label} {p['coin']} funding", abs(p["funding"] - exp) <= tol,
-                  f"booked {p['funding']:+.4f} expected {exp:+.4f} ({sum(1 for h in hist if int(h['time']) <= booked_until)} payments)")
+                  f"booked {p['funding']:+.4f} expected {exp:+.4f} ({len(due)} payments)")
             if len(seen) >= 12:
                 break
 

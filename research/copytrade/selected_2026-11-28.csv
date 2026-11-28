@@ -1,0 +1,11 @@
+bot,leader,label,days,pos_30d,n_30d,pnl_all_musd,giveback,best_step,equity_musd,positions,gross_lev,fills_day,maker,top_coins
+b34_copy_0xfce053,0xfce053a5e461683454bf37ad66d20344c0e3f4c0,account 0xfce0...c4f0,709,0.61,23,12.21,0.53,0.35,0.77,3,9.12,6.7,0.72,"BTC,io:PRL"
+b35_copy_0x418aa6,0x418aa6bf98a2b2bc93779f810330d88cde488888,account 0x418a...8888,492,0.62,16,40.86,0.74,0.2,0.53,2,6.31,8.1,0.93,"ETH,TRUMP"
+b36_copy_0x8e0969,0x8e096995c3e4a3f0bc5b3ea1cba94de2aa4d70c9,account 0x8e09...70c9 (display name 憨巴小龙),716,0.65,23,61.02,0.79,0.2,2.51,2,6.99,37.6,0.0,BTC
+b37_copy_wonderland,0x9a88dd4eacc3aa561c4f50ec66bcede831bec813,vault Wonderland,499,0.75,16,0.12,0.51,0.53,0.15,10,1.59,7.3,0.8,"BTC,HYPE,SUI,LIT,SOL"
+b38_copy_long_hype_short_garbage,0xac26cf5f3c46b5e102048c65b977d2551b72a9c7,vault Long HYPE & BTC | Short Garbage,597,0.74,19,2.57,0.19,0.33,2.73,40,1.61,0.4,0.0,"HYPE,ETH"
+b39_copy_futurai_medvol,0x53375ca9a649f337d83d0834fec0db97640a2a06,"vault FuturAI Labs - High Sharpe, Medium Volatility",240,1.0,8,0.01,0.01,0.54,0.14,40,2.09,52.4,0.0,"TRX,BCH,LTC,SOL,XMR"
+b40_copy_hyperneutral1,0x8bb033130be354eed1110ce7228d7095f001d9fe,vault HyperNeutral #1,513,0.82,17,0.02,0.08,0.2,0.15,115,0.53,43.4,0.0,"TRX,BTC,CASHCAT,0G,BNB"
+b41_copy_quant_mkt_neutral,0x14ecb3f4932522b8d508fa6e237e2746a4999feb,vault Quantitative Market Neutral Strategy,226,0.86,7,0.04,0.02,0.34,0.7,166,0.93,86.6,0.0,"OP,POL,POLYX,BIO,WIF"
+b42_copy_22cap,0xba939edf38c0ae0cc689c98b492e0535f43e4550,vault 22Cap,940,0.65,31,0.11,0.19,0.33,0.25,5,0.21,7.4,0.88,"BTC,ETH,UNI,ZEC,NEAR"
+b43_copy_systemic_hypergrowth,0xd6e56265890b76413d1d527eb9b75e334c0c5b42,vault [ Systemic Strategies ] HyperGrowth,450,0.53,15,6.58,0.34,0.34,6.72,37,1.26,140.0,1.0,HYPE

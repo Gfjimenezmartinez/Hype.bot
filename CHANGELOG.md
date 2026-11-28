@@ -184,6 +184,36 @@ Any parameter change goes in a new bot folder instead.
   instead of the broker bar-checking each position, ~6,500 weight/h saved; run_all.py writes
   logs/tick_cost.csv (seconds and weight per bot per pass).
 
+## 2026-11-28 — b46_imitate_leaders (new bot; no existing bot changed)
+- Model of WHEN the b34–b43 leaders open positions, frozen in bots/b46_imitate_leaders/model.pkl
+  (research/copytrade/train_b46.py: a year of their fills -> 4,491 opens/adds on 50 coins vs 67k
+  no-entry hours; features in core/imitation.py, shared by training and live). Hourly: enter a
+  coin whose P(long/short) clears the training 99.5th percentile; 24h hold, 3x-vol stop, 1% risk.
+- Study before launch (research/copytrade/out/imitate_*.md): AUC 0.66, but test trades not better
+  than random, and the leaders' own entries taken an hour late lost. Runs as a live test.
+- research/copytrade/imitate_study.py: leader trades are rebuilt from fills grouped per
+  millisecond (pieces of one order were mis-ordered by tid) and include scale-ins; P&L matches
+  Hyperliquid's closedPnl. run_all.py --once no longer writes logs/tick_cost.csv.
+
+## 2026-11-28 — duplicate trades after a stale state reload (bug fix + data repair)
+- **Bug:** a close appends its trade row at once; state.json is saved at the end of the tick.
+  When that save failed (Windows "Access is denied", the file held open by another process
+  for longer than atomic_write's ~10 s of retries) and the lab restarted before a later save
+  worked -- or the lab was killed between the two -- the reloaded state still held the
+  position, which was then closed a second time and its P&L counted twice. Found by audit.py
+  check A: b7 shadow had 5 duplicate rows (+$295 overstated), b24 shadow 2.
+- **Fix:** `Book._reconcile_closed` (core/paper.py) runs on every load: a position whose id is
+  already in trades.csv is dropped and cash takes the close as the row booked it; the runner
+  logs a WARNING and saves. Test: tests/test_debug_fixes.py.
+- **Repair (done with the lab stopped, files backed up as *.bak_2026-11-28_dups):** kept the
+  first row of each duplicated trade; cash reset to the audit invariant: b7 shadow
+  11611.33 -> 11606.86, b24 shadow 10994.74 -> 10994.66, b33 shadow (a close in flight when the
+  lab was stopped) 9972.02 -> 9867.78. equity.csv history between the duplicate closes and the
+  repair is left as it was logged.
+- **audit.py check E (funding):** payments are matched by hour, not raw ms (the hourly snapshot
+  books an hour at exactly h*3600000; fundingHistory stamps it 3-70 ms later, so the last
+  snapshot-booked hour was dropped from "expected"), and expected uses each hour's price.
+
 ## 2026-11-28 — alpha: BTC factor test, alpha book, hedged promotion gate, b47 (this session)
 - research/factors/btc_beta.py: every replayed book's daily return on BTC and EW-alts-minus-BTC
   (Newey-West), plus b7/b33 per trade vs BTC's move over the trade. b7's short profits were

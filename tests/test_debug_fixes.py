@@ -145,3 +145,24 @@ def test_tick_survives_a_save_that_keeps_failing(tmp_path, monkeypatch):
     monkeypatch.setattr(bot.book, "save", lambda: (_ for _ in ()).throw(PermissionError(5, "Access is denied")))
     assert bot.tick(force_cycle=True) == "error"        # reported, not raised
     assert "save failed" in bot.last_error
+
+
+def test_book_drops_position_already_closed_in_trade_log(tmp_path):
+    """2026-11-28: a stale state.json (failed save, then a restart) held positions that
+    trades.csv already showed closed; they were closed again and counted twice."""
+    import shutil
+    from datetime import datetime as _dt
+    from core.paper import Book
+    now = _dt(2026, 11, 28, 12, 0)
+    b = Book("t", str(tmp_path), 10_000)
+    p = b.open("ETH", 1, 1.0, 100.0, now, stop=90.0)
+    q = b.open("BTC", -1, 0.1, 1000.0, now, stop=1100.0)
+    b.save()
+    shutil.copy(b.state_path, str(tmp_path / "stale.json"))     # the last save that succeeded
+    b.close(p, now, "target", fill_px=110.0)                     # trade row written...
+    shutil.copy(str(tmp_path / "stale.json"), b.state_path)      # ...but the state save was lost
+    r = Book("t", str(tmp_path), 10_000)
+    assert r.reconciled == [p.id] and p.id not in r.positions and q.id in r.positions
+    assert abs(r.cash - b.cash) < 1e-3          # same cash as if the save had worked (rows round to 1e-4)
+    r.save()
+    assert Book("t", str(tmp_path), 10_000).reconciled == []    # idempotent once saved

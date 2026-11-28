@@ -63,7 +63,8 @@ def main():
                 print(f"{time.strftime('%H:%M:%S')} {b.name}: {status} {b.last_error or ''} "
                       f"open={len(b.book.positions)}", flush=True)
             costs.append((b.name, time.time() - b0, hl.stats.get("weight", 0) - w0))
-        _log_costs(cost_path, t0, costs)
+        if not a.once:                    # one-off/dry runs don't write the live lab's cost log
+            _log_costs(cost_path, t0, costs)
         if a.once:
             return
         a.force = False
