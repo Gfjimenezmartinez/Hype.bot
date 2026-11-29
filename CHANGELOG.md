@@ -407,3 +407,13 @@ Any parameter change goes in a new bot folder instead.
   strike) across venues. The runner shares every venue's snapshots and locks the bot's ledger.
 - Sources (read only): Crypto.Quant.AI.Bot.Auto scripts 1, 2, 15/36/56-57, 25/31-32, 58 and the
   main bot's order-book imbalance study.
+
+## 2026-11-29 — debug pass over the day's new bots (bug fixes only)
+- All 46 bots added since Nov 28 checked live: fresh heartbeats, no errors since the 14:23 restart;
+  open positions' stops/targets on the right side (incl. the mirrored anti-bots); event bots dry-run
+  on real past data with a fake context (b72 on the Oct 28 FOMC, b100 on Nov 24, b47 at the current
+  hour) -- all produce the intended orders; b97/b114 gates verified on live pairs.
+- b47: the daily rebalance needed the snapshot from EXACTLY 24h earlier; one missed hourly cycle (a
+  stalled pass, a restart) skipped the day. Now takes the nearest snapshot within 2h. Rule unchanged.
+- b100: the 168h hold expired at the same minute as the next Tuesday's decision, so the old position
+  could block the new week's signal. Hold 166h.

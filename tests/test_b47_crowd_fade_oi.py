@@ -39,3 +39,43 @@ def test_beta_estimate():
     c = 2.0 * b + np.cumsum(rng.normal(0, 0.001, 200))
     assert m.beta(np.exp(c), np.exp(b)) == pytest.approx(2.0, abs=0.1)
     assert m.beta(np.exp(c[:20]), np.exp(b[:20])) == 1.0           # too little history -> 1
+
+
+def test_rebalance_uses_a_nearby_snapshot_when_the_exact_hour_is_missing():
+    """Fix 2026-11-29: one missed hourly cycle must not skip the day's rebalance."""
+    import datetime as dt
+    m = load("b47_crowd_fade_oi")
+    hour = dt.datetime(2026, 11, 30, 0, 0)
+    coins = [f"C{i}" for i in range(20)]
+    snaps = {(hour - dt.timedelta(hours=23)).isoformat(): {c: [100.0, 10.0] for c in coins}}  # 24h-ago missing, 23h present
+    calls = {}
+
+    class HL:
+        def perp_ctx(self):
+            return {c: {"oi": 100.0 + i, "mark": 10.0 + 0.1 * i} for i, c in enumerate(coins + ["BTC"])}
+
+        def liquid_perps(self, *a):
+            return coins
+
+        def mids(self):
+            return {c: 10.0 for c in coins + ["BTC"]}
+
+    class Log:
+        def info(self, *a): calls.setdefault("log", []).append(a[0] % a[1:] if len(a) > 1 else a[0])
+        warning = info
+
+    class Book:
+        def equity(self, *a): return 10_000.0
+
+    class Port:
+        def rebalance(self, ctx, tg, **k): calls["targets"] = tg
+
+    class Ctx:
+        cfg, state, now, hl, log, book, portfolio = m.CONFIG, {"snaps": snaps}, hour, HL(), Log(), Book(), Port()
+
+        def candles(self, coin, iv, n):
+            import pandas as pd
+            return pd.DataFrame({"c": np.linspace(10, 11, 50)})
+
+    m.on_cycle(Ctx())
+    assert "targets" in calls and any("+1h" in s for s in calls["log"])
