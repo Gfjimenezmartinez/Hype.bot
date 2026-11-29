@@ -2,10 +2,17 @@
 
     python -m firm.run_firm --demo --once     # synthetic targets end-to-end, writes firm/demo_data/
     python -m firm.run_firm                    # real bus (empty until bots are connected)
+    python -m firm.run_firm --alpha-book --once   # the alpha book's bots, read from their books
+                                                  # (firm/feed.py), into ~/.cryptobotslab/firm_alpha/
 
 NOT CONNECTED (user, 2026-11-25): bots don't publish to the bus yet, so the
 real loop has nothing to trade; it exists so the plumbing can be built and
 tested while the bots collect a week of independent data. Paper only.
+ALPHA-BOOK MODE (2026-11-29): firm/feed.py reads the books of the bots the alpha book
+allocates to and publishes them, with each bot's BTC hedge, so the firm runs the alpha
+book's weights through ONE netted paper ledger. Passes run from daily_review.ps1 (twice a
+day); firm/run_firm_alpha.ps1 is the wrapper for an hourly scheduled task (not registered
+yet: the user decides). Still paper only.
 """
 import argparse
 import json
@@ -18,7 +25,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
 from core import hl                                   # noqa: E402
-from firm import allocator, executor, riskman         # noqa: E402
+from firm import allocator, executor, feed, riskman   # noqa: E402
 from firm.bus import Bus                              # noqa: E402
 
 FIRM_EQUITY = 10_000
@@ -67,19 +74,33 @@ def main():
     ap.add_argument("--demo", action="store_true")
     ap.add_argument("--once", action="store_true")
     ap.add_argument("--interval", type=int, default=60)
+    ap.add_argument("--alpha-book", action="store_true")
     a = ap.parse_args()
     from core.paths import data_root
-    data = os.path.join(data_root(), "_firm_demo" if a.demo else "_firm")
+    data = (os.path.join(os.path.expanduser("~"), ".cryptobotslab", "firm_alpha") if a.alpha_book
+            else os.path.join(data_root(), "_firm_demo" if a.demo else "_firm"))
     os.makedirs(data, exist_ok=True)
     bus = Bus(os.path.join(data, "bus.sqlite"))
     state = os.path.join(data, "firm_state.json")
     while True:
         prices = hl.mids()
-        bots = demo_publish(bus, prices) if a.demo else PROMOTED
-        r = run_pass(bus, state, allocator.equal_weights(bots), prices)
+        if a.alpha_book:
+            aw = feed.alpha_weights()
+            feed.publish_all(bus, prices, aw)
+            weights = {b: w for b, (w, _) in aw.items()}
+        else:
+            bots = demo_publish(bus, prices) if a.demo else PROMOTED
+            weights = allocator.equal_weights(bots)
+        r = run_pass(bus, state, weights, prices)
         print(f"{time.strftime('%H:%M:%S')} equity={r['equity']:.2f} bots={r['bots']} fills={len(r['fills'])} "
               f"vetoes={len(r['vetoes'])} net={ {k: round(v) for k, v in r['net'].items()} } "
               f"shortfall={r['shortfall']:.2f}", flush=True)
+        if a.alpha_book:
+            from core.paths import atomic_write
+            atomic_write(os.path.join(data, "last_pass.json"), json.dumps(
+                {"time": datetime.now(timezone.utc).isoformat(timespec="seconds"), "equity": r["equity"],
+                 "net": r["net"], "virtual_pnl": r["virtual_pnl"], "shortfall": r["shortfall"],
+                 "vetoes": r["vetoes"], "weights": weights}, indent=1, default=str))
         if a.once:
             return
         time.sleep(a.interval)

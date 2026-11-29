@@ -1,0 +1,25 @@
+replaying 2 bots -> C:\Users\lfjim\.cryptobotslab\replay_bn\runs\2026-11-28_1833
+b50_td_sequential_mlgate: 1748 cycles in 512.9s, 0 errors
+b51_spike_continuation_mlsize: 41935 cycles in 2040.0s, 0 errors
+# Replay report 2026-11-28_1833
+
+2 bots replayed, 4 books graded (deflated Sharpe uses N = 4).
+Frozen rules, live paper broker (taker 4.5bp + 2bp slippage, real funding), no tuning.
+Caveats: today's universe (survivorship); exits on 15m/1h bars (stop wins ties -> conservative);
+no OI history; ML off. Fidelity = live signals the replay reproduced over the overlap.
+
+| bot | book | days | return % | Sharpe (ann.) | PSR | deflated | max DD % | trades | win % | mean R | t(R) | BH 10% | verdict | fidelity |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| b51_spike_continuation_mlsize | shadow | 1747 | 3872.14 | 1.6 | 1.0 | 0.996 | -48.82 | 5282 | 50.9 | 0.043 | 2.17 | yes | EDGE | no live overlap |
+| b50_td_sequential_mlgate | shadow | 1747 | 77.97 | 1.3 | 0.999 | 0.977 | -6.66 | 248 | 56.9 | 0.239 | 3.08 | yes | EDGE | no live overlap |
+| b50_td_sequential_mlgate | main | 1747 | 68.78 | 1.27 | 0.998 | 0.967 | -6.66 | 243 | 56.4 | 0.244 | 3.14 | yes | EDGE | no live overlap |
+| b51_spike_continuation_mlsize | main | 1747 | -13.5 | -0.31 | 0.248 | 0.04 | -23.89 | 212 | 46.7 | -0.089 | -1.17 |  | NO EDGE | no live overlap |
+
+## Not replayable
+- b6_funding_carry: spot books not recorded
+- b15_god_candle: 5m cycle (17 days of bars)
+- b24_momentum_maker: needs 1m bars for maker fills
+- b25_liq_magnet: positions census
+- b26_crowding_fade: positions census
+- b27_smart_money_follow: positions census
+- b28_xvenue_funding: predicted funding across venues

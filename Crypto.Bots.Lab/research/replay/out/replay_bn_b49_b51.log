@@ -1,0 +1,28 @@
+replaying 3 bots -> C:\Users\lfjim\.cryptobotslab\replay_bn\runs\2026-11-28_1755
+b50_td_sequential_mlgate: 1748 cycles in 590.1s, 0 errors
+b49_donchian_calm_pyramid: 1748 cycles in 706.7s, 0 errors
+b51_spike_continuation_mlsize: 41935 cycles in 2151.5s, 0 errors
+# Replay report 2026-11-28_1755
+
+3 bots replayed, 6 books graded (deflated Sharpe uses N = 6).
+Frozen rules, live paper broker (taker 4.5bp + 2bp slippage, real funding), no tuning.
+Caveats: today's universe (survivorship); exits on 15m/1h bars (stop wins ties -> conservative);
+no OI history; ML off. Fidelity = live signals the replay reproduced over the overlap.
+
+| bot | book | days | return % | Sharpe (ann.) | PSR | deflated | max DD % | trades | win % | mean R | t(R) | BH 10% | verdict | fidelity |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| b50_td_sequential_mlgate | main | 1747 | 68.78 | 1.27 | 0.998 | 0.942 | -6.66 | 243 | 56.4 | 0.244 | 3.14 | yes | MAYBE | no live overlap |
+| b49_donchian_calm_pyramid | shadow | 1747 | 443.24 | 0.93 | 0.98 | 0.771 | -48.46 | 593 | 34.7 | 0.401 | 2.76 |  | MAYBE | no live overlap |
+| b51_spike_continuation_mlsize | shadow | 1747 | 167.93 | 0.66 | 0.92 | 0.556 | -75.31 | 5282 | 50.9 | 0.043 | 2.17 |  | MAYBE | no live overlap |
+| b50_td_sequential_mlgate | shadow | 1747 | -6.35 | -0.02 | 0.485 | 0.091 | -26.77 | 505 | 42.8 | -0.007 | -0.11 |  | NO EDGE | no live overlap |
+| b49_donchian_calm_pyramid | main | 1747 | -13.31 | -0.15 | 0.362 | 0.043 | -31.84 | 40 | 30.0 | 0.012 | 0.05 |  | NO EDGE | no live overlap |
+| b51_spike_continuation_mlsize | main | 1747 | -13.5 | -0.31 | 0.248 | 0.022 | -23.89 | 212 | 46.7 | -0.089 | -1.17 |  | NO EDGE | no live overlap |
+
+## Not replayable
+- b6_funding_carry: spot books not recorded
+- b15_god_candle: 5m cycle (17 days of bars)
+- b24_momentum_maker: needs 1m bars for maker fills
+- b25_liq_magnet: positions census
+- b26_crowding_fade: positions census
+- b27_smart_money_follow: positions census
+- b28_xvenue_funding: predicted funding across venues
