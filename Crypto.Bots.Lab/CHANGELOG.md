@@ -295,3 +295,13 @@ Any parameter change goes in a new bot folder instead.
   on both, and +1.23R on trades before a >10% BTC move -> b73. The gain over the control is all in
   the second half of the Binance sample.
 - Numbered b72/b73: b64-b71 are the prediction-market bots in predbots/ (another session).
+
+## 2026-11-29 — firm map, bear-market study, b74
+- research/firm_map/firm_map.py: 21 replayed bots = ~7.8 independent bets (BTC-hedged correlation
+  eigenvalues); the Donchian family (b1/b44/b45/b49/b61) is one bet (rho 0.93). The alpha book
+  earns +7.5%/yr (t 0.46) on BEAR days (BTC 30d < -10%) vs +28% chop / +27% bull.
+- research/bear/bear_study.py: rally-fade short, breakdown short, crowded-short squeeze long on bear
+  days -- no BTC-hedged alpha (q 0.56 each); their raw profit is BTC falling. b73's quiet breakout
+  also loses on bear days (-0.29R, 191 trades). No bear bot.
+- New bot b74 (b44 with no new entries on bear days): b44's bear-day entries -0.078R vs +0.214R,
+  negative 4 of 5 years (positive in 2026). Twin of b44 in firm/promotion.TWINS.
