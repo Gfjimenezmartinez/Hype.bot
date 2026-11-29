@@ -1,0 +1,31 @@
+replaying 4 bots -> C:\Users\lfjim\.cryptobotslab\replay_bn\runs\2026-11-28_2021
+b60_pullback_mlgate: 10484 cycles in 1334.6s, 0 errors
+b59_weekly_rsi_short_mlgate: 1748 cycles in 1706.8s, 0 errors
+b61_donchian_long_only: 1748 cycles in 627.0s, 0 errors
+b62_drift_reversal_calm: 1748 cycles in 4272.9s, 0 errors
+# Replay report 2026-11-28_2021
+
+4 bots replayed, 8 books graded (deflated Sharpe uses N = 8).
+Frozen rules, live paper broker (taker 4.5bp + 2bp slippage, real funding), no tuning.
+Caveats: today's universe (survivorship); exits on 15m/1h bars (stop wins ties -> conservative);
+no OI history; ML off. Fidelity = live signals the replay reproduced over the overlap.
+
+| bot | book | days | return % | Sharpe (ann.) | PSR | deflated | max DD % | trades | win % | mean R | t(R) | BH 10% | verdict | fidelity |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| b60_pullback_mlgate | shadow | 1747 | 121.5 | 1.15 | 0.994 | 0.853 | -18.46 | 735 | 64.5 | 0.109 | 2.91 | yes | MAYBE | no live overlap |
+| b59_weekly_rsi_short_mlgate | shadow | 1747 | 525.34 | 0.88 | 0.979 | 0.687 | -58.82 | 1069 | 60.4 | 0.168 | 2.52 |  | MAYBE | no live overlap |
+| b60_pullback_mlgate | main | 1747 | 63.85 | 0.89 | 0.972 | 0.683 | -15.21 | 651 | 62.4 | 0.104 | 2.76 |  | MAYBE | no live overlap |
+| b61_donchian_long_only | shadow | 1747 | 206.66 | 0.74 | 0.946 | 0.56 | -45.17 | 488 | 32.6 | 0.388 | 2.16 |  | MAYBE | no live overlap |
+| b59_weekly_rsi_short_mlgate | main | 1747 | 55.99 | 0.68 | 0.934 | 0.509 | -21.24 | 329 | 54.7 | 0.157 | 2.07 |  | MAYBE | no live overlap |
+| b61_donchian_long_only | main | 1747 | 67.13 | 0.57 | 0.892 | 0.412 | -26.38 | 144 | 35.4 | 0.376 | 1.38 |  | NO EDGE | no live overlap |
+| b62_drift_reversal_calm | main | 1747 | 1.79 | 0.09 | 0.575 | 0.102 | -19.5 | 1147 | 52.1 | 0.017 | 0.78 |  | NO EDGE | no live overlap |
+| b62_drift_reversal_calm | shadow | 1747 | -7.3 | -0.04 | 0.468 | 0.062 | -31.59 | 1435 | 53.0 | 0.017 | 0.82 |  | NO EDGE | no live overlap |
+
+## Not replayable
+- b6_funding_carry: spot books not recorded
+- b15_god_candle: 5m cycle (17 days of bars)
+- b24_momentum_maker: needs 1m bars for maker fills
+- b25_liq_magnet: positions census
+- b26_crowding_fade: positions census
+- b27_smart_money_follow: positions census
+- b28_xvenue_funding: predicted funding across venues
