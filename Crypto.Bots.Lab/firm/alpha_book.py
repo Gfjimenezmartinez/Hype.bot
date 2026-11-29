@@ -47,6 +47,12 @@ W_SUM_MAX = 12.0        # total bot multiples
 MIN_LIVE_DAYS, MIN_ACTIVE = 90, 30
 START_EQUITY = 10_000.0
 SKIP = {"b0_random_baseline"}
+# Out-of-venue check (added 2026-11-28): the 2022+ prior is a BINANCE replay; we trade on
+# Hyperliquid. A bot whose hedged alpha is negative on the Hyperliquid replay gets no capital
+# until its live days say otherwise. b18 was the replay allocator's biggest holding on
+# Binance-2025 evidence alone and lost -138%/yr (t -1.67) on the Hyperliquid replay.
+HL_REPLAY = os.path.join(HOME, ".cryptobotslab", "replay", "runs", "2026-11-27_2012")
+HL_MIN_T = 0.0
 
 
 def cvar_lp(H, mu, cvar_cap=None, alpha=ALPHA, w_bot=None, w_sum=None):
@@ -151,8 +157,34 @@ def scenarios(today):
     return S[eligible], live_days
 
 
+def venue_check(bots):
+    """{bot: hedged-alpha t on the Hyperliquid replay} for bots that have one."""
+    import statsmodels.api as sm
+    out = {}
+    p = os.path.join(os.path.dirname(os.path.dirname(HL_REPLAY)), "hist", "BTC_1d.pkl")
+    if not os.path.exists(p):
+        return out
+    b = pd.read_pickle(p)["c"]
+    b.index = b.index + pd.Timedelta("1D")
+    b = b.pct_change()
+    for bot in bots:
+        d = os.path.join(HL_REPLAY, bot)
+        r = strategy_returns(d) if os.path.isdir(d) else None
+        if r is None:
+            continue
+        j = pd.concat([r.rename("y"), b.rename("b")], axis=1, join="inner").dropna()
+        if len(j) < 60 or j.y.std() == 0:
+            continue
+        m = sm.OLS(j.y, sm.add_constant(j.b)).fit(cov_type="HAC", cov_kwds={"maxlags": 5})
+        out[bot] = round(float(m.tvalues["const"]), 2)
+    return out
+
+
 def rebalance(today):
     S, live_days = scenarios(today)
+    venue = venue_check(list(S.columns))
+    vetoed = [b for b, t in venue.items() if t < HL_MIN_T and live_days.get(b, 0) < MIN_LIVE_DAYS]
+    S = S.drop(columns=vetoed)
     win = S[S.index > today - pd.Timedelta(days=LOOKBACK)]
     btc = btc_returns().reindex(win.index).fillna(0.0)
     win = win.fillna(0.0)
@@ -172,7 +204,8 @@ def rebalance(today):
             "insample_vol": round(vol, 4), "risk_price": round(d_budget, 4),
             "insample_alpha_ann": round(float(365 * mu @ w), 4),
             "capped": [b for b, x in zip(bots, w) if x >= W_BOT_MAX - 1e-3],
-            "live_days": {b: int(live_days.get(b, 0)) for b in bots}, "scenario_days": int(len(win))}
+            "live_days": {b: int(live_days.get(b, 0)) for b in bots}, "scenario_days": int(len(win)),
+            "hl_alpha_t": venue, "vetoed_out_of_venue": vetoed}
 
 
 def book_days(state, today):
@@ -212,6 +245,8 @@ def report(state, eq):
     for b, w, be, m in sorted(zip(state["bots"], state["weights"], state["beta"], state["mu_bp_day"]), key=lambda z: -z[1]):
         if w > 0:
             lines.append(f"| {b} | {w:.2f}x | {be:+.3f} | {m:+.2f} | {state['live_days'].get(b, 0)} |")
+    if state.get("vetoed_out_of_venue"):
+        lines += ["", "No capital (hedged alpha negative on the Hyperliquid replay): " + ", ".join(state["vetoed_out_of_venue"])]
     if len(eq):
         last = eq.iloc[-1]
         lines += ["", f"Equity ({len(eq)} live days booked): alpha book ${last['alpha_book']:,.2f}, "

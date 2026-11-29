@@ -232,3 +232,7 @@ Any parameter change goes in a new bot folder instead.
 - firm/promotion.py: PROVEN now also needs BTC-hedged alpha t > 1.65 (per trade for trade bots,
   daily for portfolio bots); a bot that passes the old rules but not this one is graded BETA.
 - New bot b47_crowd_fade_oi (see README), from research/alpha/oi_flow.py.
+- firm/alpha_book.py out-of-venue check: a bot with negative BTC-hedged alpha on the Hyperliquid
+  replay gets no capital until it has 90 live days (b18 won on Binance-2025 only, -138%/yr on HL).
+  By-year hedged alpha (Binance): b21 positive every year 2022-26 (t 2.75 overall, HL t 1.87),
+  b8 4 of 5 years, b20 every year; b17 and b31 decayed to negative in 2025-26.
