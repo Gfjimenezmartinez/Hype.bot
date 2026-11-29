@@ -84,7 +84,41 @@ def main():
         print(f"{'PROBLEM' if problems else ('warming' if warming else 'ok'):10s} {name:22s} equity={hb.get('equity')} open={hb.get('open_positions')}"
               f"{shadow} ml={hb.get('ml_status')}({hb.get('ml_labeled')}) {'; '.join(problems)}")
     bad += collectors_health(now)
+    bad += predmkt_health(now)
     sys.exit(1 if bad else 0)
+
+
+def predmkt_health(now):
+    """Prediction-market bots (run_predmkt.py, predbots/): runner heartbeat fresh, books polled."""
+    from core.paths import data_root
+    path = os.path.join(data_root(), "predmkt_runner", "heartbeat.json")
+    if not os.path.exists(path):
+        print("PROBLEM    predmkt                never ran (start_predmkt.ps1)")
+        return 1
+    hb = json.load(open(path))
+    problems = []
+    age = (now - datetime.fromisoformat(hb["time"])).total_seconds()
+    if age > 180:
+        problems.append(f"no heartbeat for {age / 60:.0f} min")
+    mk = hb.get("markets", {})
+    if hb.get("uptime_min", 0) > 10 and not (mk.get("polymarket") and mk.get("hyperliquid")):
+        problems.append(f"a venue has no live markets {mk}")
+    errs = {k: v for k, v in (hb.get("errors") or {}).items() if v >= 20}
+    if errs:
+        problems.append(f"repeated errors {errs}")
+    print(f"{'PROBLEM' if problems else 'ok':10s} {'predmkt':22s} up={hb.get('uptime_min')}m markets={mk} "
+          f"awaiting={hb.get('awaiting_result')} settled={hb.get('settled')} {'; '.join(problems)}")
+    bots_dir = os.path.join(ROOT, "predbots")
+    for name in sorted(os.listdir(bots_dir)) if os.path.isdir(bots_dir) else []:
+        p = os.path.join(data_root(), name, "heartbeat.json")
+        if not os.path.exists(p):
+            print(f"NEVER RAN  {name}")
+            problems.append(name)
+            continue
+        b = json.load(open(p))
+        print(f"{'ok':10s} {name:22s} equity={b.get('equity')} open={b.get('open_positions')} "
+              f"resting={b.get('resting')} trades={b.get('trades')}")
+    return int(bool(problems))
 
 
 def collectors_health(now):
