@@ -52,6 +52,24 @@ class BinaryBook:
             self.cash, self.start_equity = s["cash"], s["start_equity"]
             self.positions, self.resting = s.get("positions", {}), s.get("resting", {})
             self.n_trades, self.realized = s.get("n_trades", 0), s.get("realized", 0.0)
+            self._reconcile()
+
+    def _reconcile(self):
+        """A position whose settlement is already in trades.csv was settled after the last
+        state save (process killed in between): book that settlement instead of settling it
+        again. Found 2026-11-29: a restart duplicated 5 b64 and 3 b70 trade rows."""
+        path = os.path.join(self.dir, "trades.csv")
+        if not self.positions or not os.path.exists(path):
+            return
+        with open(path, newline="", encoding="utf-8") as f:
+            done = {(r["market"], r["entry_time"], r["side"]): r for r in csv.DictReader(f)}
+        for mid, p in list(self.positions.items()):
+            r = done.get((str(mid), _iso(p["t"]), p["side"]))
+            if r:
+                self.positions.pop(mid)
+                self.cash += float(r["payout"])
+                self.realized += float(r["net"])
+                self.n_trades += 1
 
     # ---------------------------------------------------------------- orders
     def held(self, mid, side=None):
@@ -166,6 +184,7 @@ class BinaryBook:
             if new:
                 w.writeheader()
             w.writerow(row)
+        self.save()                       # the trade row and the state change land together
         return row
 
     # ---------------------------------------------------------------- state

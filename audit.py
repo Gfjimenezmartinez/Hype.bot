@@ -94,6 +94,11 @@ def main():
                           f"risk {p['risk_usd']:.1f} limit {lim:.1f} (mult {m})")
         else:
             for p in pos:
+                if "mlsize" in label:   # b51: ML sizing on BOTH books is the experiment, clipped 0.5x-1.5x
+                    m = p["meta"].get("size_mult")
+                    check("C", f"{label} {p['coin']} ML size in [0.5, 1.5]", m is not None and 0.5 <= m <= 1.5,
+                          f"size_mult {m}")
+                    continue
                 if p["meta"].get("size_mult") not in (None, 1.0):
                     check("C", f"{label} {p['coin']} shadow flat-sized", False, f"size_mult {p['meta'].get('size_mult')}")
         # D control formula

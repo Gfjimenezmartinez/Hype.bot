@@ -305,3 +305,18 @@ Any parameter change goes in a new bot folder instead.
   also loses on bear days (-0.29R, 191 trades). No bear bot.
 - New bot b74 (b44 with no new entries on bear days): b44's bear-day entries -0.078R vs +0.214R,
   negative 4 of 5 years (positive in 2026). Twin of b44 in firm/promotion.TWINS.
+
+## 2026-11-29 — debugging pass (bug fixes only, no rule changes)
+- Lab: the hourly funding snapshot is saved to `~/.cryptobotslab/funding_snapshots.json`
+  and reloaded at start. Before, a restart between the :59 snapshot and the booking pass
+  sent every open position to fundingHistory (~6,300 weight, ~20 min of budget; stops
+  unchecked up to 80 min after the 10:10 restart). Takes effect at the next lab restart.
+- predbots: a restart between a settlement and the next state save settled the position
+  twice (5 duplicate b64 rows, 3 b70). Cash was right; the trade log was not. Settlements
+  now save state at once, and a loaded position already in trades.csv is booked from it.
+  The duplicate rows were removed (backups: trades.csv.bak_2026-11-29_dups); both books
+  reconcile to the cent.
+- audit.py: b51's shadow book is ML-sized on purpose; check its size is within 0.5x-1.5x
+  instead of failing it as "not flat-sized".
+- Checked and fine: Polymarket strike estimate and spot (final S >= K matched 37/38
+  settled results, the miss an exact tie), Hyperliquid 13/13; predbot accounting; tests.

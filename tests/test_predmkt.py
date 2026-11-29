@@ -162,3 +162,18 @@ def test_every_predbot_config_is_valid():
         pairs.setdefault(cfg["strategy"], {})[cfg["venue"]] = {k: v for k, v in cfg.items() if k != "venue"}
     for strat, v in pairs.items():         # same strategy, same parameters on both venues
         assert v["polymarket"] == v["hyperliquid"], strat
+
+
+def test_restart_after_unsaved_settlement_does_not_settle_twice(tmp_path):
+    bk, m = BinaryBook("t", data_dir=str(tmp_path)), _m(min_size=1)
+    bk.take(m, "yes", 0.5, 50, {})
+    bk.on_snapshot(m, _snap(0.48, 0.50, 0.50, 0.52))
+    bk.save()                                         # last periodic save: position open
+    stale = open(tmp_path / "state.json").read()
+    bk.settle("mkt1", 1.0)                            # settled + logged ...
+    open(tmp_path / "state.json", "w").write(stale)   # ... but killed before the save landed
+    bk2 = BinaryBook("t", data_dir=str(tmp_path))
+    assert not bk2.positions and bk2.n_trades == 1
+    assert bk2.cash == pytest.approx(bk.cash)
+    assert bk2.settle("mkt1", 1.0) is None
+    assert len(open(tmp_path / "trades.csv").read().strip().splitlines()) == 2   # header + 1
