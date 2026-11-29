@@ -10,9 +10,9 @@ real loop has nothing to trade; it exists so the plumbing can be built and
 tested while the bots collect a week of independent data. Paper only.
 ALPHA-BOOK MODE (2026-11-29): firm/feed.py reads the books of the bots the alpha book
 allocates to and publishes them, with each bot's BTC hedge, so the firm runs the alpha
-book's weights through ONE netted paper ledger. Passes run from daily_review.ps1 (twice a
-day); firm/run_firm_alpha.ps1 is the wrapper for an hourly scheduled task (not registered
-yet: the user decides). Still paper only.
+book's weights through ONE netted paper ledger, hourly (Windows task CryptoBotsLab-FirmAlpha
+-> firm/run_firm_alpha.ps1, at :20; registered 2026-11-29 at the user's request) and once per
+daily_review.ps1. Still paper only.
 """
 import argparse
 import json
@@ -76,6 +76,9 @@ def main():
     ap.add_argument("--interval", type=int, default=60)
     ap.add_argument("--alpha-book", action="store_true")
     a = ap.parse_args()
+    if a.once:                                   # a scheduled pass must never hang its task
+        import faulthandler
+        faulthandler.dump_traceback_later(600, exit=True)
     from core.paths import data_root
     data = (os.path.join(os.path.expanduser("~"), ".cryptobotslab", "firm_alpha") if a.alpha_book
             else os.path.join(data_root(), "_firm_demo" if a.demo else "_firm"))
