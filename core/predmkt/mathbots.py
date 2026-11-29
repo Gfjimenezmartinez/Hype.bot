@@ -22,14 +22,21 @@ def reprice(fv, m, model):
     """Same inputs as the lognormal fair value (spot, strike, variance, time), other law."""
     if fv is None:
         return None
+    if fv.get("touched"):
+        return fv                                         # already touched: YES worth 1 in any model
     S, K, s2, tau, tw = fv["S"], fv["K"], fv["s2"], fv["tau"], m.get("twap_s", 0.0)
     if model == "student_t":
         p = pricing.prob_touch_t(S, K, s2, tau) if m["kind"] == "touch" else pricing.prob_above_t(S, K, s2, tau, tw)
     elif model == "merton":
         jp = feeds.jump_params(m["coin"])
-        if not jp:
+        if not jp or jp["lam"] <= 0:
             return None
-        sd2, lam, sj = s2 * jp["diff_share"], jp["lam"], jp.get("rms_j") or jp["sig_j"]
+        # Same TOTAL variance as the lognormal/t models (live s2), split by the 25h sample's
+        # jump share: diffusion s2*share, jumps lam*sig_j^2 = s2*(1-share). Scaling only the
+        # diffusion to live vol mixed a live and a 25h-average level (audit 2026-11-29).
+        lam = jp["lam"]
+        sd2 = s2 * jp["diff_share"]
+        sj = math.sqrt(s2 * (1.0 - jp["diff_share"]) / lam)
         # jump mean set to 0: one day's average jump is mostly that day's trend, not a law
         p = (pricing.prob_touch_merton(S, K, sd2, lam, 0.0, sj, tau) if m["kind"] == "touch"
              else pricing.prob_above_merton(S, K, sd2, lam, 0.0, sj, tau, tw))
@@ -90,8 +97,11 @@ def kelly_scenarios(book, venue, cand, n, seed):
     rng = np.random.default_rng(seed)
     legs = [(p["coin"], p["end"], float(p["K"]), p["side"], p["shares"])
             for p in book.positions.values() if p.get("K") and p["kind"] in ("above", "updown")]
-    other = sum(p["shares"] * 0.5 for p in book.positions.values()
-                if not (p.get("K") and p["kind"] in ("above", "updown")))      # unmodelled legs: half value
+    other = 0.0                                       # unmodelled legs (touch): at their current bid
+    for k, p in book.positions.items():
+        if not (p.get("K") and p["kind"] in ("above", "updown")):
+            bid = (book.marks.get(k.rsplit("|", 1)[0]) or {}).get(p["side"])
+            other += p["shares"] * (bid if bid is not None else p["cost"] / p["shares"])
     coins = sorted({c for c, *_ in legs} | {cand["coin"]})
     if venue == "polymarket":
         feeds.refresh_spot_pm(coins)

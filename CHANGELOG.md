@@ -333,3 +333,19 @@ Any parameter change goes in a new bot folder instead.
   are migrated on load (b64-b71 unchanged in behaviour).
 - Hyperliquid markets carry a settlement-price reference so ladders only pair markets
   settling on the same price; Polymarket ladders need a 3bp strike gap (strikes estimated).
+
+## 2026-11-29 — prediction-market math audit (bug fixes, no rule changes)
+- Merton touch Monte Carlo looked at the path only at grid points (one look per ~9 min on a
+  31h market) and under-stated touches by 10-30%. Added the Brownian-bridge crossing
+  correction; now matches the exact formula within noise (100 steps, 10,000 paths, 0.3 s).
+- Touch markets: once the price is past the target the touch has happened (YES = 1) even
+  before settlement; the distance formula priced it as untouched. The runner now records
+  which side the price started on and prices a crossed target at 1 in every model.
+- Merton bots: jump variance now scaled to live volatility (total variance = the lognormal
+  model's, split by the 25h jump share) instead of mixing live and 25h-average levels.
+- Joint Kelly: touch legs valued at their current bid instead of a flat 50c.
+- Ledger: a position filled in several pieces (AS maker) records share-weighted fair/edge.
+- Verified: every formula re-derived (digital, TWAP variance, Student-t scale, Merton
+  compensator, reflection, Kelly fee terms, arbitrage payoffs, A-S signs); 400 random
+  scenarios x 3 models -- all prices in [0,1], decreasing in strike; every recorded trade of
+  b64-b84 consistent with its rules (edges, sides, fees, payouts 0/1, R).

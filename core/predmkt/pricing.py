@@ -120,7 +120,7 @@ def prob_above_merton(S, K, sd2, lam, mu_j, sig_j, tau, twap_s=0.0, n_max=40):
 _touch_cache = {}
 
 
-def prob_touch_merton(S, K, sd2, lam, mu_j, sig_j, tau, n=4000, steps=200, seed=7):
+def prob_touch_merton(S, K, sd2, lam, mu_j, sig_j, tau, n=10000, steps=100, seed=7):
     """P(path touches K before tau), Monte Carlo; cached ~1 min per (S, K, tau) bucket."""
     import numpy as np
     if not (S and K and S > 0 and K > 0) or tau <= 0:
@@ -136,10 +136,18 @@ def prob_touch_merton(S, K, sd2, lam, mu_j, sig_j, tau, n=4000, steps=200, seed=
     nj = rng.poisson(lam * dt, (steps, n))
     # the sum of nj N(mu_j, sig_j^2) jumps is N(nj mu_j, nj sig_j^2)
     inc += np.where(nj > 0, mu_j * nj + sig_j * np.sqrt(nj) * rng.standard_normal((steps, n)), 0.0)
-    path = np.cumsum(inc, axis=0)
+    path = np.vstack([np.zeros(n), np.cumsum(inc, axis=0)])
     b = math.log(K / S)
-    touched = (path.max(axis=0) >= b) if b > 0 else (path.min(axis=0) <= b)
-    p = float(touched.mean())
+    if b < 0:                                  # touch from above: mirror so the barrier is above
+        path, b = -path, -b
+    hit = path.max(axis=0) >= b
+    # Brownian-bridge correction: between two grid points that are both below the barrier the
+    # path still crosses with prob exp(-2 (b - x0)(b - x1) / (sd2 dt)). Without it, 200 steps
+    # over a 31h market (one look per 9 min) under-stated touches by 10-30% (audit 2026-11-29).
+    gap0, gap1 = b - path[:-1], b - path[1:]
+    p_cross = np.where((gap0 > 0) & (gap1 > 0), np.exp(-2.0 * gap0 * gap1 / max(sd2 * dt, 1e-300)), 0.0)
+    survive = np.prod(1.0 - p_cross, axis=0)
+    p = float(np.where(hit, 1.0, 1.0 - survive).mean())
     if len(_touch_cache) > 5000:
         _touch_cache.clear()
     _touch_cache[key] = p

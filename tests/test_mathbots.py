@@ -148,3 +148,50 @@ def test_kelly_bets_less_when_already_long_the_same_risk(tmp_path, monkeypatch):
     mathbots.kelly(m, snap, fv, loaded, KELLY)
     stake_loaded = loaded.pending[0]["usd"] if loaded.pending else 0.0
     assert 10 <= stake_flat < 500 and stake_loaded < 0.5 * stake_flat
+
+
+def test_touch_already_crossed_is_worth_one():
+    fv = {"fair": 1.0, "tau": 3600.0, "S": 101.0, "K": 100.0, "s2": S2, "elapsed": 0.5, "touched": True}
+    m = _m(kind="touch")
+    for model in ("student_t", "merton"):
+        assert mathbots.reprice(fv, m, model)["fair"] == 1.0
+
+
+def test_merton_keeps_the_live_total_variance(monkeypatch):
+    monkeypatch.setattr(feeds, "jump_params", lambda c: {"lam": 3e-4, "diff_share": 0.5, "rms_j": 0.05, "sig_j": 0.05})
+    seen = {}
+    def spy(S, K, sd2, lam, mu_j, sig_j, tau, tw=0.0):
+        seen.update(sd2=sd2, jump_var=lam * sig_j ** 2)
+        return 0.5
+    monkeypatch.setattr(pricing, "prob_above_merton", spy)
+    mathbots.reprice(_fv(0.5), _m(kind="above"), "merton")
+    assert seen["sd2"] + seen["jump_var"] == pytest.approx(S2)     # not the 25h sample's rms_j
+
+
+def test_added_fills_average_fair_and_edge(tmp_path):
+    bk, m = BinaryBook("t", data_dir=str(tmp_path), allow_both=True), _m()
+    bk.quote(m, "yes", 0.40, 40, {"fair": 0.45, "edge": 0.05}, True)
+    bk.on_snapshot(m, _snap(0.38, 0.40, 0.58, 0.60))
+    bk.quote(m, "yes", 0.60, 60, {"fair": 0.64, "edge": 0.04}, True)
+    bk.on_snapshot(m, _snap(0.58, 0.60, 0.38, 0.40))
+    p = bk.positions["m1|yes"]
+    assert p["cost"] / p["shares"] == pytest.approx(0.5)            # 100 + 100 shares
+    assert p["info"]["fair"] == pytest.approx(0.545) and p["info"]["fair"] > p["cost"] / p["shares"]
+
+
+def test_touch_direction_is_remembered():
+    import run_predmkt
+    r = run_predmkt.Runner.__new__(run_predmkt.Runner)
+    r.venue, r.strikes = "hyperliquid", {}
+    m = {"K": 105.0, "kind": "touch", "start": 0, "end": 1e12, "dur": 86400, "twap_s": 0, "coin": "BTC"}
+    prices = iter([100.0, 106.0])
+    feeds_spot = feeds.spot_hl
+    try:
+        feeds.spot_hl = lambda c: next(prices)
+        feeds_var = feeds.var_per_s
+        feeds.var_per_s = lambda c: S2
+        first = r.fair("k", m, 1.0)
+        second = r.fair("k", m, 2.0)
+    finally:
+        feeds.spot_hl, feeds.var_per_s = feeds_spot, feeds_var
+    assert not first["touched"] and first["fair"] < 1 and second["touched"] and second["fair"] == 1.0

@@ -172,10 +172,19 @@ class Runner:
         tau = m["end"] - now
         if not (S and s2 and K):
             return None
-        p = pricing.prob_touch(S, K, s2, tau) if m["kind"] == "touch" else pricing.prob_above(S, K, s2, tau, m["twap_s"])
+        touched = False
+        if m["kind"] == "touch":
+            # Which side the price started on. Once it is on the other side the touch has
+            # happened (YES is worth 1) even if the market has not settled yet; the distance
+            # formula alone would price it as if still untouched (audit 2026-11-29).
+            d = m.setdefault("touch_dir", 1 if K > S else -1)
+            touched = (S >= K) if d > 0 else (S <= K)
+            p = 1.0 if touched else pricing.prob_touch(S, K, s2, tau)
+        else:
+            p = pricing.prob_above(S, K, s2, tau, m["twap_s"])
         if p is None:
             return None
-        return {"fair": p, "tau": tau, "S": S, "K": K, "s2": s2,
+        return {"fair": p, "tau": tau, "S": S, "K": K, "s2": s2, "touched": touched,
                 "elapsed": min(1.0, max(0.0, (now - m["start"]) / m["dur"]))}
 
     # ------------------------------------------------------------ one snapshot

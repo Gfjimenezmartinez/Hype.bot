@@ -138,6 +138,11 @@ class BinaryBook:
         key = pkey(m["id"], side)
         p = self.positions.get(key)
         if p:
+            old = p["shares"]
+            pi, ni = p.get("info") or {}, info or {}
+            for k in ("fair", "edge"):          # share-weighted over fills, so the trade row's
+                if isinstance(pi.get(k), (int, float)) and isinstance(ni.get(k), (int, float)):   # fair/edge match avg_px
+                    pi[k] = round((pi[k] * old + ni[k] * shares) / (old + shares), 4)
             p["shares"] += shares
             p["cost"] += cost
             p["fee"] += fee
