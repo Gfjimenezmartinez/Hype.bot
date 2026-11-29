@@ -1,0 +1,4 @@
+,ann_ret_%,ann_vol_%,sharpe,maxdd_%,half1_sharpe,half2_sharpe
+risk_parity (b120),14.133,31.52,0.448,-40.631,0.827,0.075
+equal_weight_1x,19.337,62.635,0.309,-79.291,,
+BTC_hold,17.896,50.421,0.355,-66.737,,

@@ -357,3 +357,38 @@ Any parameter change goes in a new bot folder instead.
   b13 -> +0.1bp Binance / -14.6bp HL; b5 -> +3.9bp / +11.2bp; b29 -> -8.0bp (68% wins), no HL replay.
   A mirror only wins when the parent's loss is its signal, not its costs.
 - Twins vs their parents in firm/promotion.TWINS.
+
+## 2026-11-29 — b88–b96: CryptoCartel guidebook technical-analysis bots (new bots only)
+- Source: the user's `cryptobible.pdf` (CryptoCartel guidebook 2018, 97 pages, read in full).
+  Rules fixed from the book before any test; page references in each bot's docstring.
+- `core/ta.py`: Guppy MMA (trader 3-15 / investor 30-60 EMAs), Countback Line trailing stop,
+  fractal swings / market structure, order blocks ("magic rectangles"), shared scan loop.
+- b88 Guppy flip, b89 Guppy pullback, b90 Guppy squeeze breakout + volume, b91 Guppy bubble
+  fade (daily, short only), b92 order-block retest, b93 breaker, b94 13EMA x 30MA cross + break
+  of resistance, b95 golden/death cross (daily 50/200), b96 higher-high/higher-low continuation.
+
+## 2026-11-29 — predbots b104–b111 (new inputs), b115–b119 (anti-bots); Binance mirror (fix)
+- FIX: api.binance.com / fapi.binance.com answer HTTP 451 "restricted location" from this
+  machine since ~12:00 PST (3,184 of 3,535 requests failed; Polymarket bots had no fair
+  value 12:00-13:43 PST and sat out). All prediction-market Binance requests now go to
+  data-api.binance.vision (Binance's public market-data mirror; spot, max 1,000 bars).
+- b104/b105 GARCH(1,1)-t vol, b106/b107 Deribit DVOL implied vol (BTC/ETH), b108/b109
+  Hawkes-intensity jumps, b110/b111 Guppy direction -- each on both venues; the first three
+  change one input of fair_value (b64/b65) and keep its rules. Reuses the main bot's GARCH
+  setup (non-converged fits rejected) and its Hawkes fit (51_hawkes_cascade_model.py).
+- b115-b119: anti-bots of b80, b71, b79, b81, b68 (user's request): buy the opposite outcome
+  of every new parent fill at its own ask (core/predmkt/anti.py).
+
+## 2026-11-29 — ports of the main bot's uncovered methods (b97-b103), anti-bots b112-b114, b120-b123
+- Audit of the main bot (134 modules) against the lab: every traded strategy already had a bot; the
+  uncovered methods are now ported with a replay each (research/ports/): Kalman cointegration pairs
+  (b97), chart patterns (b98), confidence-gated ML (b99), implied-vol timing with Deribit DVOL (b100),
+  Hawkes cascades (b101), GARCH quiet test (b102, twin of b73), HMM regimes (b103, twin of b14),
+  risk parity with PAXG (b120), compression+crowding squeeze (b121), support/resistance bounce (b122),
+  Wald SPRT trend detection (b123). Not ported (failed in the main bot or not tradable here): critical
+  transitions, LPPL, spectral cycles, Kalman/MRAC forecast, LST arb, options pricing, copula, OBLTR.
+- Replays: no port has a significant positive edge. b122 is strongly NEGATIVE (-0.179R, t -4.5): tested
+  levels usually break. b97 -0.46%/package. b120 improves risk (Sharpe 0.45, maxDD -41% vs BTC -67%).
+- Anti-bots via core/anti.py: b112 (anti-b98), b113 (anti-b7); b114 mirrors b97's packages (spread
+  continuation). The prediction-market anti-bots b115-b119 are the other session's.
+- Twins: b102 vs b73, b103 vs b14 (firm/promotion.TWINS).

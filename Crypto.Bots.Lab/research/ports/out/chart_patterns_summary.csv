@@ -1,0 +1,10 @@
+pattern,side,n,mean_R,t_R,edge_vs_random,t_edge,R_half1,R_half2,win%
+ascending_triangle,LONG,2168,-0.104,-4.797,0.013,-1.329,-0.087,-0.122,34.963
+base_reclaim,LONG,68,0.215,0.567,0.177,0.608,-0.169,0.577,52.941
+descending_triangle,SHORT,2120,-0.026,-2.406,-0.043,-2.831,0.044,-0.095,39.34
+falling_wedge,LONG,3869,-0.091,-2.323,0.017,1.258,-0.11,-0.072,34.867
+head_shoulders,SHORT,548,-0.048,-1.379,-0.008,-0.399,0.105,-0.2,36.679
+inv_head_shoulders,LONG,552,-0.053,-0.816,0.027,0.475,-0.165,0.058,36.775
+rising_wedge,SHORT,3379,-0.01,1.589,0.041,2.982,-0.033,0.013,38.088
+symmetric_triangle,SHORT,1382,0.034,0.105,0.03,0.089,-0.094,0.162,38.929
+symmetric_triangle,LONG,1347,-0.058,-2.384,0.054,0.343,-0.022,-0.094,34.892

@@ -19,8 +19,14 @@ import requests
 
 from core import hl
 
-BN_SPOT = "https://api.binance.com/api/v3"
-BN_FUT = "https://fapi.binance.com/fapi/v1"
+# Binance's own API (api.binance.com, fapi.binance.com) answers HTTP 451 "restricted location"
+# from this machine since 2026-11-29 (3,184 of 3,535 requests failed before this was found).
+# data-api.binance.vision is Binance's public market-data mirror: spot klines (1s..1d, max
+# 1,000 bars), book tickers. Spot replaces futures for volatility/jumps (same prices).
+BN_DATA = "https://data-api.binance.vision/api/v3"
+BN_SPOT = BN_DATA
+BN_FUT = BN_DATA
+BN_MAX_BARS = 1000
 _s = requests.Session()
 _lock = threading.Lock()
 _bars = {}        # coin -> (fetched_at, [(open_ms, close)])
@@ -116,7 +122,7 @@ _jumps = {}       # coin -> (fetched_at, params)
 
 
 def jump_params(coin, ttl=1800):
-    """Merton jump parameters from the last ~25h of 1m Binance futures returns.
+    """Merton jump parameters from the last ~16.7h of 1m Binance returns.
 
     A jump is a 1m return beyond 3x the trailing 60-bar std (the rule of
     Crypto.Quant.AI.Bot.Auto/51_hawkes_cascade_model.py detect_jump_events). Returns
@@ -126,7 +132,7 @@ def jump_params(coin, ttl=1800):
     hit = _jumps.get(coin)
     if hit and time.time() - hit[0] < ttl:
         return hit[1]
-    d = _get(f"{BN_FUT}/klines", {"symbol": f"{coin}USDT", "interval": "1m", "limit": 1500})
+    d = _get(f"{BN_FUT}/klines", {"symbol": f"{coin}USDT", "interval": "1m", "limit": BN_MAX_BARS})
     closes = [float(k[4]) for k in d] if d else []
     params = None
     if len(closes) > 200:
