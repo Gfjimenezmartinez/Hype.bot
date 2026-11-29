@@ -15,7 +15,19 @@ short profits were entirely BTC falling (alpha -0.002R/trade, t -0.05, beta ~1).
   * trade bots: trade R regressed on BTC's move over the same holding window, in the trade's
     R units (side x BTC return / stop distance), day-clustered SEs; intercept t > 1.65
   * portfolio bots: daily return on BTC's daily return, Newey-West SEs; intercept t > 1.65
+AND (added 2026-11-29): the edge must survive having tried ~60 bots. Each bot's hedged-alpha
+t gives a one-sided p (a bot without one counts as p = 1: it was still a try), and the whole
+lab is one Benjamini-Hochberg family at false discovery rate Q_FDR = 0.10. A bot that passes
+every rule on its own but not the family test is UNCONFIRMED: at t > 1.65 each, about 3 of 64
+bots with no edge at all would pass by luck.
 Everything else is PROMISING (positive point estimate, not significant) or NOT YET.
+
+TWINS (added 2026-11-29): a bot built as a one-rule change of another (b48 = b8 with EVT
+stops, ...) is also compared HEAD TO HEAD with its parent: the daily return difference of the
+two books over the same days, Newey-West t, on the main books and on the shadow books (a
+shadow book takes every signal, so it isolates rules that act per trade; an ML gate acts on
+the main book only). A verdict needs TWIN_MIN_DAYS overlapping days. Twins never promote a
+bot; they say whether the change helped.
 
 Only PROVEN bots go into the allocator's weights (run_firm.PROMOTED).
 """
@@ -31,7 +43,15 @@ sys.path.insert(0, ROOT)
 
 MIN_TRADES, MIN_DAYS, MIN_SHARPE, MAX_DD = 50, 60, 1.0, -0.25
 ALPHA_T = 1.65
+Q_FDR = 0.10
 BASELINE = "b0_random_baseline"
+TWIN_MIN_DAYS, TWIN_T = 60, 1.65
+TWINS = {"b33_momentum_short_v2": "b7_momentum", "b44_donchian_pyramid": "b1_trend_donchian",
+         "b45_donchian_calm": "b1_trend_donchian", "b49_donchian_calm_pyramid": "b1_trend_donchian",
+         "b61_donchian_long_only": "b1_trend_donchian", "b48_meanrevert_evt": "b8_meanrevert",
+         "b50_td_sequential_mlgate": "b31_td_sequential", "b51_spike_continuation_mlsize": "b19_spike_continuation",
+         "b59_weekly_rsi_short_mlgate": "b21_weekly_rsi_short", "b60_pullback_mlgate": "b2_pullback_in_trend",
+         "b62_drift_reversal_calm": "b17_drift_reversal"}
 
 
 def _r(trades):
@@ -100,11 +120,15 @@ def grade_trades(r, base_r, alpha=(np.nan, np.nan)):
     return ("PROMISING" if m > 0 else "NOT YET"), detail
 
 
+def _daily(eq):
+    daily = eq.set_index("time")["equity"].astype(float).resample("1D").last().dropna()
+    return daily, daily.pct_change().dropna()
+
+
 def grade_equity(eq, btc=None):
     if eq.empty:
         return "NOT YET", "no equity history"
-    daily = eq.set_index("time")["equity"].astype(float).resample("1D").last().dropna()
-    rets = daily.pct_change().dropna()
+    daily, rets = _daily(eq)
     days = len(rets)
     if days < 2:
         return "NOT YET", f"{days} days (need {MIN_DAYS})"
@@ -118,6 +142,76 @@ def grade_equity(eq, btc=None):
     if days >= MIN_DAYS and sharpe > MIN_SHARPE and lo > 0 and dd >= MAX_DD:
         return ("PROVEN", detail) if at == at and at > ALPHA_T else ("BETA", detail)
     return ("PROMISING" if sharpe > 0 else "NOT YET"), detail
+
+
+def family_gate(graded, q=Q_FDR):
+    """graded: {bot: (grade, detail, alpha_t)} -> {bot: (grade, detail)}. One BH family over
+    every bot; PROVEN without a family discovery becomes UNCONFIRMED. alpha_t is nan (p = 1)
+    until a bot has its minimum sample: a 10-trade t from 6 day-clusters is not evidence."""
+    from scipy import stats
+    from core.validation import benjamini_hochberg
+    bots = sorted(graded)
+    p = np.array([float(stats.norm.sf(graded[b][2])) if graded[b][2] == graded[b][2] else 1.0 for b in bots])
+    keep = benjamini_hochberg(p, q)
+    out = {}
+    for b, k, pb in zip(bots, keep, p):
+        g, d, _ = graded[b]
+        if g == "PROVEN" and not k:
+            g = "UNCONFIRMED"
+        out[b] = (g, f"{d} | family p={pb:.3f} {'passes' if k else 'fails'} BH q={q} of {len(bots)}")
+    return out
+
+
+def daily_returns(bot, shadow=False):
+    """Daily returns of a bot's main or shadow book; a main book is cut at its circuit-breaker
+    halt (afterwards it is flat by rule, not by strategy). None if there is no history."""
+    from core.paths import bot_data_dir
+    import json
+    d = os.path.join(bot_data_dir(bot), "shadow") if shadow else bot_data_dir(bot)
+    p = os.path.join(d, "equity.csv")
+    if not os.path.exists(p):
+        return None
+    eq = pd.read_csv(p, parse_dates=["time"])
+    if eq.empty:
+        return None
+    _, r = _daily(eq)
+    sp = os.path.join(d, "state.json")
+    halted = json.load(open(sp)).get("halted") if os.path.exists(sp) else None
+    if halted and not shadow:
+        try:
+            r = r[r.index <= pd.Timestamp(str(halted)[:10])]
+        except ValueError:
+            pass
+    return r
+
+
+def twin_compare(new_r, parent_r, min_days=TWIN_MIN_DAYS):
+    """Head-to-head on the same days: mean daily return difference (new - parent), NW t."""
+    import statsmodels.api as sm
+    if new_r is None or parent_r is None:
+        return {"days": 0, "diff_bp": np.nan, "t": np.nan, "verdict": "NO DATA"}
+    j = pd.concat([new_r.rename("a"), parent_r.rename("b")], axis=1, join="inner").dropna()
+    n = len(j)
+    dif = j["a"] - j["b"]
+    if n < 10 or dif.std() == 0:
+        return {"days": n, "diff_bp": round(float(dif.mean() * 1e4), 2) if n else np.nan, "t": np.nan, "verdict": "TOO EARLY"}
+    m = sm.OLS(dif.values, np.ones(n)).fit(cov_type="HAC", cov_kwds={"maxlags": 5})
+    t = float(m.tvalues[0])
+    v = ("TOO EARLY" if n < min_days else "NEW BETTER" if t > TWIN_T else "NEW WORSE" if t < -TWIN_T
+         else "NO DIFFERENCE")
+    return {"days": n, "diff_bp": round(float(dif.mean() * 1e4), 2), "t": round(t, 2), "verdict": v}
+
+
+def twins():
+    """One row per (twin, parent, book) for every twin whose folder exists."""
+    rows = []
+    for new, parent in TWINS.items():
+        if not os.path.exists(os.path.join(ROOT, "bots", new)):
+            continue
+        for shadow in (False, True):
+            c = twin_compare(daily_returns(new, shadow), daily_returns(parent, shadow))
+            rows.append({"bot": new, "parent": parent, "book": "shadow" if shadow else "main", **c})
+    return pd.DataFrame(rows)
 
 
 def grade_all():
@@ -138,11 +232,15 @@ def grade_all():
         if mod.CONFIG.get("score_by", "trade") == "trade":
             p = os.path.join(d, "trades.csv")
             tr = pd.read_csv(p) if os.path.exists(p) else pd.DataFrame()
-            out[name] = grade_trades(_r(tr), base_r, trade_alpha(tr, btc) if len(tr) else (np.nan, np.nan))
+            a = trade_alpha(tr, btc) if len(tr) else (np.nan, np.nan)
+            out[name] = (*grade_trades(_r(tr), base_r, a), a[1] if len(_r(tr)) >= MIN_TRADES else np.nan)
         else:
             p = os.path.join(d, "equity.csv")
-            out[name] = grade_equity(pd.read_csv(p, parse_dates=["time"]) if os.path.exists(p) else pd.DataFrame(), btc)
-    return out
+            eq = pd.read_csv(p, parse_dates=["time"]) if os.path.exists(p) else pd.DataFrame()
+            rets = _daily(eq)[1] if not eq.empty else pd.Series(dtype=float)
+            at = equity_alpha(rets, btc)[1] if len(rets) >= MIN_DAYS else np.nan
+            out[name] = (*grade_equity(eq, btc), at)
+    return family_gate(out)
 
 
 def promoted():
@@ -150,6 +248,11 @@ def promoted():
 
 
 if __name__ == "__main__":
-    for b, (g, d) in grade_all().items():
-        print(f"{g:10s} {b:26s} {d}")
-    print("promoted:", promoted() or "none")
+    G = grade_all()
+    for b, (g, d) in G.items():
+        print(f"{g:11s} {b:30s} {d}")
+    print("promoted:", sorted(b for b, (g, _) in G.items() if g == "PROVEN") or "none")
+    tw = twins()
+    if len(tw):
+        print(f"\nTwins (new rule vs its parent, same days; verdict needs {TWIN_MIN_DAYS} days):")
+        print(tw.to_string(index=False))

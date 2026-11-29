@@ -239,3 +239,19 @@ Any parameter change goes in a new bot folder instead.
 - research/evt/evt_stops.py: b21's and b8's replayed shadow trades re-walked with POT/GPD stops
   (re-walk matches replay R at corr >= 0.99). b21: worse (-0.087R/trade, t -2.2; its ATR stops are
   already wide) -> no twin. b8: better per unit of tail risk on both venues -> new bot b48.
+
+## 2026-11-29 — whole-lab promotion test; the firm runs the alpha book (paper); two studies, no new bots
+- firm/promotion.py: one Benjamini-Hochberg family (q 0.10) over every bot's BTC-hedged alpha;
+  PROVEN without a family discovery -> UNCONFIRMED. A bot's p enters only once it has 50 trades /
+  60 days (b5's 10-trade t of 6.0 came from 6 day-clusters). Twin table (new rule vs parent, daily
+  return difference, NW t, 60-day minimum) for b33, b44, b45, b48, b49, b50, b51, b59, b60, b61, b62.
+- firm/feed.py + run_firm --alpha-book: bot books -> bus -> allocator (alpha-book weights) -> risk ->
+  one netted paper ledger. First pass: b19's WIF/XAI longs, b8's WIF long, -$655 BTC hedge.
+  The first version hedged by the full beta even when a bot was flat (a flat b21 put +$1.2k BTC on
+  the firm); fixed by scaling with gross exposure now / replay-year average.
+- research/hedge/kalman_beta.py: Kalman (random-walk) beta vs b47's 168h OLS for the next-24h hedge,
+  80 alts. Delta chosen on Binance 2022-25 (0.995): hedge MSE -0.76% (t -3.6) on Binance 2025-26,
+  -0.47% (t -1.2) on Hyperliquid. Real but far too small to tell apart live -> no b47 twin.
+- research/ou/ou_hold.py: b8's hold set from each coin's OU half-life (~6 days) vs fixed 72h, on b8's
+  replayed shadow trades (re-walk corr 0.99). Half-life and 2x half-life both worse on both venues
+  (-0.003R / -0.009R); fixed 48h better on Binance (t 1.75) but worse on HL -> no b8 twin.

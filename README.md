@@ -123,6 +123,12 @@ These rules are set now, so the results can't be used to move the goalposts:
 3. Portfolio bots (b4, b6) are judged on daily-equity Sharpe and max drawdown,
    and on their correlation to BTC, not on win rate.
 4. Going live needs a separate decision with its own risk caps, made only after a bot is *proven*.
+5. **The whole lab is one test (added 2026-11-29).** With ~60 bots, about 3 with no edge would pass a
+   t > 1.65 bar by luck. `firm/promotion.py` puts every bot's BTC-hedged alpha p-value into one
+   Benjamini-Hochberg family (q = 0.10; a bot without its minimum sample counts as p = 1); a bot that
+   passes alone but not the family is UNCONFIRMED, not PROVEN. One-rule twins (b48 vs b8, b33 vs b7,
+   the ML-gate bots vs their parents, ...) are also compared head to head on the same days (daily
+   return difference, Newey-West t; a verdict needs 60 days), on main and shadow books.
 
 ## Running
 
@@ -168,6 +174,13 @@ per-bot virtual ledgers and implementation shortfall for attribution).
 No bot publishes to the bus yet (user: let them run on their own for data first), and
 `PROMOTED` in `firm/run_firm.py` is empty. `python -m firm.run_firm --demo --once` runs the
 whole pipeline on three synthetic bots. There is no live order code.
+
+**Alpha-book mode (2026-11-29).** `firm/feed.py` reads the books of the bots the alpha book
+allocates to (shadow book if any, as the alpha book scores) and publishes them to the bus with each
+bot's BTC hedge (-beta x equity, scaled by the bot's gross now vs its replay-year average, so a flat
+bot carries no hedge). `python -m firm.run_firm --alpha-book --once` then runs the alpha book's
+weights through one netted, risk-checked paper ledger in `~/.cryptobotslab/firm_alpha/`
+(`daily_review.ps1` runs a pass each review; `firm/run_firm_alpha.ps1` is ready for an hourly task).
 
 ## Edge research (`docs/EDGE_RESEARCH_PLAN.md`) -- collectors running; bots b24-b28 are the forward tests
 `run_collectors.py` (via `start_collectors.ps1`, kept alive by `keepalive.ps1`) records the

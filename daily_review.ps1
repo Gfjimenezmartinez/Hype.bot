@@ -42,6 +42,7 @@ $a = Section "Audit (independent recomputation)" "python audit.py"
 $s = Section "Scoreboard" "python scoreboard.py"
 $p = Section "Promotion status" "python firm\promotion.py"
 Section "Alpha book (paper CVaR allocator on BTC-hedged bot returns)" "python firm\alpha_book.py" | Out-Null
+Section "Firm on the alpha book (one netted paper ledger, a pass per review)" "python -m firm.run_firm --alpha-book --once && python -m firm.feed" | Out-Null
 
 # Edge studies (docs/EDGE_RESEARCH_PLAN.md) once a day, on the evening run only: the
 # execution study must see every signal within HL's ~3.5 days of 1m bars; the others
