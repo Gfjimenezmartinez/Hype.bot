@@ -378,3 +378,17 @@ Any parameter change goes in a new bot folder instead.
   setup (non-converged fits rejected) and its Hawkes fit (51_hawkes_cascade_model.py).
 - b115-b119: anti-bots of b80, b71, b79, b81, b68 (user's request): buy the opposite outcome
   of every new parent fill at its own ask (core/predmkt/anti.py).
+
+## 2026-11-29 — ports of the main bot's uncovered methods (b97-b103), anti-bots b112-b114, b120-b123
+- Audit of the main bot (134 modules) against the lab: every traded strategy already had a bot; the
+  uncovered methods are now ported with a replay each (research/ports/): Kalman cointegration pairs
+  (b97), chart patterns (b98), confidence-gated ML (b99), implied-vol timing with Deribit DVOL (b100),
+  Hawkes cascades (b101), GARCH quiet test (b102, twin of b73), HMM regimes (b103, twin of b14),
+  risk parity with PAXG (b120), compression+crowding squeeze (b121), support/resistance bounce (b122),
+  Wald SPRT trend detection (b123). Not ported (failed in the main bot or not tradable here): critical
+  transitions, LPPL, spectral cycles, Kalman/MRAC forecast, LST arb, options pricing, copula, OBLTR.
+- Replays: no port has a significant positive edge. b122 is strongly NEGATIVE (-0.179R, t -4.5): tested
+  levels usually break. b97 -0.46%/package. b120 improves risk (Sharpe 0.45, maxDD -41% vs BTC -67%).
+- Anti-bots via core/anti.py: b112 (anti-b98), b113 (anti-b7); b114 mirrors b97's packages (spread
+  continuation). The prediction-market anti-bots b115-b119 are the other session's.
+- Twins: b102 vs b73, b103 vs b14 (firm/promotion.TWINS).
