@@ -320,3 +320,16 @@ Any parameter change goes in a new bot folder instead.
   instead of failing it as "not flat-sized".
 - Checked and fine: Polymarket strike estimate and spot (final S >= K matched 37/38
   settled results, the miss an exact tie), Hyperliquid 13/13; predbot accounting; tests.
+
+## 2026-11-29 — prediction-market bots b75–b84: five math approaches (new bots only)
+- `core/predmkt/mathbots.py`: no-arbitrage (b75/b76), Student-t fat tails (b77/b78),
+  Avellaneda-Stoikov maker (b79/b80), joint quarter-Kelly sizing (b81/b82), Merton
+  jump-diffusion (b83/b84). Each on both venues with identical parameters; the fat-tail,
+  Kelly and jump bots copy b64/b65's entry rules so they differ only in the math.
+- Reused from Crypto.Quant.AI.Bot.Auto (read only): Merton paths
+  (3_montecarlo_options_pricing.py), the 3-sigma jump rule (51_hawkes_cascade_model.py).
+- Ledger (`core/predmkt/book.py`): positions keyed market|side; arb and AS-maker books may
+  hold both sides of one market; share-sized takes for matched arb legs. Existing states
+  are migrated on load (b64-b71 unchanged in behaviour).
+- Hyperliquid markets carry a settlement-price reference so ladders only pair markets
+  settling on the same price; Polymarket ladders need a 3bp strike gap (strikes estimated).

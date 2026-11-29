@@ -173,6 +173,16 @@ strategies on each so the venues compare like for like:
 | momentum | b68 | b69 | early in the window, bet a >= 1-sigma move continues (ML data source) |
 | maker | b70 | b71 | rest bids 3c under fair on both sides, no taker fee |
 
+Five more, each a different piece of math (`core/predmkt/mathbots.py`), same pairing:
+
+| approach | Polymarket | Hyperliquid | control | math |
+|---|---|---|---|---|
+| no-arbitrage | b75 | b76 | -- | riskless YES+NO / strike-ladder combinations (payoff >= $1 in every outcome) |
+| fat tails | b77 | b78 | b64/b65 | fair_value priced with a Student-t (nu = 4) |
+| Avellaneda-Stoikov | b79 | b80 | b70/b71 | inventory-skewed reservation price, spread from payoff variance f(1-f) |
+| joint Kelly | b81 | b82 | b64/b65 | quarter-Kelly stakes over correlated scenarios of every open bet |
+| jump-diffusion | b83 | b84 | b64/b65 | Merton (3-sigma jump calibration from 1m returns; touches by Monte Carlo) |
+
 - **Polymarket:** BTC/ETH/SOL/XRP Up or Down, 5m/15m/1h/4h/daily, resolved on Chainlink's
   60s TWAP (end >= start). Taker fee shares*rate*p*(1-p): rate 0.05 on 5m/15m, 0.01 otherwise.
 - **Hyperliquid HIP-4:** daily recurring BTC/ETH/SOL/HYPE binaries (06:00 UTC, mark >= target),

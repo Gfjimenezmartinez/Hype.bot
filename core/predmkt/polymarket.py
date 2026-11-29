@@ -50,6 +50,7 @@ def parse_market(e, m, coin, dur):
     fs = m.get("feeSchedule") or {}
     cmc = m.get("cryptoMarketConfig") or {}
     return {"venue": "polymarket", "id": m["slug"], "coin": coin, "kind": "updown", "K": None,
+            "ref": f"chainlink-twap{int(float(cmc.get('twapLookbackSeconds') or 60))}",
             "start": start, "end": end, "dur": dur, "twap_s": float(cmc.get("twapLookbackSeconds") or 60),
             "fee_rate": float(fs.get("rate") or 0.0) if m.get("feesEnabled", True) else 0.0,
             "settle_fee": 0.0, "tick": float(m.get("orderPriceMinTickSize") or 0.01),

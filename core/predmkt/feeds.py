@@ -110,3 +110,59 @@ def twap_binance(coin, t0_s, t1_s):
                                    "startTime": int(t0_s * 1000), "endTime": int(t1_s * 1000) - 1, "limit": 1000})
     closes = [float(k[4]) for k in d or []]
     return sum(closes) / len(closes) if closes else None
+
+
+_jumps = {}       # coin -> (fetched_at, params)
+
+
+def jump_params(coin, ttl=1800):
+    """Merton jump parameters from the last ~25h of 1m Binance futures returns.
+
+    A jump is a 1m return beyond 3x the trailing 60-bar std (the rule of
+    Crypto.Quant.AI.Bot.Auto/51_hawkes_cascade_model.py detect_jump_events). Returns
+    lam (jumps per second), mu_j / sig_j (jump size mean / std, log) and diff_share (the
+    non-jump part of the variance, used to split the live variance into diffusion + jumps).
+    """
+    hit = _jumps.get(coin)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    d = _get(f"{BN_FUT}/klines", {"symbol": f"{coin}USDT", "interval": "1m", "limit": 1500})
+    closes = [float(k[4]) for k in d] if d else []
+    params = None
+    if len(closes) > 200:
+        lr = [math.log(closes[i] / closes[i - 1]) for i in range(1, len(closes)) if closes[i] > 0 and closes[i - 1] > 0]
+        jumps, rest = [], []
+        for i, r in enumerate(lr):
+            w = lr[max(0, i - 60):i]
+            if len(w) >= 20:
+                sd = math.sqrt(sum(x * x for x in w) / len(w))
+                (jumps if sd > 0 and abs(r) > 3 * sd else rest).append(r)
+        if rest:
+            n = len(jumps) + len(rest)
+            var_all = sum(x * x for x in jumps + rest) / n
+            var_rest = sum(x * x for x in rest) / len(rest) * len(rest) / n
+            mu = sum(jumps) / len(jumps) if jumps else 0.0
+            sj = math.sqrt(sum((x - mu) ** 2 for x in jumps) / len(jumps)) if len(jumps) > 1 else (abs(mu) or 0.0)
+            params = {"lam": len(jumps) / (n * 60.0), "mu_j": mu, "sig_j": max(sj, 1e-6),
+                      "rms_j": math.sqrt(sum(x * x for x in jumps) / len(jumps)) if jumps else 0.0,
+                      "diff_share": min(1.0, max(0.2, var_rest / var_all)) if var_all > 0 else 1.0, "n_jumps": len(jumps)}
+    _jumps[coin] = (time.time(), params)
+    return params
+
+
+def corr(coins):
+    """Correlation of 1m log returns (last ~4h, Binance futures) between coins."""
+    import numpy as np
+    series = {}
+    for c in coins:
+        bars = _bars_of(c)
+        series[c] = {t: v for t, v in bars[:-1]}
+    common = sorted(set.intersection(*(set(s) for s in series.values()))) if series else []
+    if len(coins) == 1 or len(common) < 31:
+        return np.eye(len(coins))
+    m = np.array([[series[c][t] for t in common] for c in coins])
+    r = np.diff(np.log(m), axis=1)
+    out = np.corrcoef(r)
+    out = np.nan_to_num(out, nan=0.0)
+    np.fill_diagonal(out, 1.0)
+    return out

@@ -55,3 +55,92 @@ def prob_touch(S, K, s2, tau):
     if v <= 1e-14:
         return 0.0
     return min(1.0, 2.0 * (1.0 - ncdf(abs(math.log(K / S)) / math.sqrt(v))))
+
+
+# ------------------------------------------------------------------ fat tails: Student-t
+# Same variance as the lognormal model, Student-t shape (nu = 4, fixed before any result:
+# crypto 5m-1h returns have kurtosis well above 3). Heavier tails -> far strikes and touches
+# priced higher than the lognormal model, near-the-money slightly lower.
+T_NU = 4.0
+
+
+def _tcdf(x, nu=T_NU):
+    from scipy.stats import t as student_t
+    return float(student_t.cdf(x, nu))
+
+
+def prob_above_t(S, K, s2, tau, twap_s=0.0, nu=T_NU):
+    if not (S and K and S > 0 and K > 0):
+        return None
+    v = eff_var(s2, tau, twap_s)
+    if v <= 1e-14:
+        return 1.0 if S >= K else 0.0
+    scale = math.sqrt(v * (nu - 2.0) / nu)            # t with this scale has variance v
+    return _tcdf((math.log(S / K) - v / 2.0) / scale, nu)
+
+
+def prob_touch_t(S, K, s2, tau, nu=T_NU):
+    if not (S and K and S > 0 and K > 0):
+        return None
+    if tau <= 0:
+        return 0.0
+    v = s2 * tau
+    if v <= 1e-14:
+        return 0.0
+    scale = math.sqrt(v * (nu - 2.0) / nu)
+    return min(1.0, 2.0 * _tcdf(-abs(math.log(K / S)) / scale, nu))
+
+
+# ------------------------------------------------------------------ Merton jump-diffusion
+# dlnS = diffusion (variance sd2 per second) + compound Poisson jumps (rate lam per second,
+# size ~ N(mu_j, sig_j^2)), martingale-compensated. Parameters from feeds.jump_params (the
+# 3-sigma jump rule of Crypto.Quant.AI.Bot.Auto/51_hawkes_cascade_model.py on 1m Binance
+# returns). "above": exact Poisson mixture of normals. "touch": Monte Carlo on a time grid,
+# as in Crypto.Quant.AI.Bot.Auto/3_montecarlo_options_pricing.py merton_paths.
+def prob_above_merton(S, K, sd2, lam, mu_j, sig_j, tau, twap_s=0.0, n_max=40):
+    if not (S and K and S > 0 and K > 0):
+        return None
+    vd = eff_var(sd2, tau, twap_s)
+    lt = lam * max(0.0, tau - (2.0 * twap_s / 3.0 if tau >= twap_s > 1 else 0.0))
+    if vd <= 1e-14 and lt <= 1e-9:
+        return 1.0 if S >= K else 0.0
+    kappa = math.exp(mu_j + 0.5 * sig_j ** 2) - 1.0
+    x0 = math.log(S / K) - vd / 2.0 - lt * kappa
+    p, w = 0.0, math.exp(-lt)
+    for n in range(n_max + 1):
+        if n:
+            w *= lt / n
+        var = vd + n * sig_j ** 2
+        p += w * (ncdf((x0 + n * mu_j) / math.sqrt(var)) if var > 1e-14 else (1.0 if x0 + n * mu_j >= 0 else 0.0))
+        if n > lt and w < 1e-10:
+            break
+    return min(1.0, max(0.0, p))
+
+
+_touch_cache = {}
+
+
+def prob_touch_merton(S, K, sd2, lam, mu_j, sig_j, tau, n=4000, steps=200, seed=7):
+    """P(path touches K before tau), Monte Carlo; cached ~1 min per (S, K, tau) bucket."""
+    import numpy as np
+    if not (S and K and S > 0 and K > 0) or tau <= 0:
+        return None if not (S and K) else 0.0
+    key = (round(math.log(K / S), 4), round(tau / 60), round(sd2, 12), round(lam, 8))
+    hit = _touch_cache.get(key)
+    if hit is not None:
+        return hit
+    rng = np.random.default_rng(seed)
+    dt = tau / steps
+    kappa = math.exp(mu_j + 0.5 * sig_j ** 2) - 1.0
+    inc = (-0.5 * sd2 - lam * kappa) * dt + math.sqrt(sd2 * dt) * rng.standard_normal((steps, n))
+    nj = rng.poisson(lam * dt, (steps, n))
+    # the sum of nj N(mu_j, sig_j^2) jumps is N(nj mu_j, nj sig_j^2)
+    inc += np.where(nj > 0, mu_j * nj + sig_j * np.sqrt(nj) * rng.standard_normal((steps, n)), 0.0)
+    path = np.cumsum(inc, axis=0)
+    b = math.log(K / S)
+    touched = (path.max(axis=0) >= b) if b > 0 else (path.min(axis=0) <= b)
+    p = float(touched.mean())
+    if len(_touch_cache) > 5000:
+        _touch_cache.clear()
+    _touch_cache[key] = p
+    return p

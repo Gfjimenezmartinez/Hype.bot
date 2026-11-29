@@ -73,7 +73,10 @@ def parse_outcome(o, perps):
     except (TypeError, ValueError):
         return None
     oid = int(o["outcome"])
-    return {"venue": "hyperliquid", "id": str(oid), "coin": coin, "kind": kind, "K": K,
+    # settlement price reference: two markets ladder-compare only if they settle on the SAME price
+    ref = "recurring-mark" if name == "Recurring" else \
+        f"{name}|{d.get('priceDescription', '')}|{d.get('seconds', '')}|{o.get('venue', '')}"
+    return {"venue": "hyperliquid", "id": str(oid), "coin": coin, "kind": kind, "K": K, "ref": ref,
             "start": end - dur, "end": end, "dur": dur, "twap_s": twap, "fee_rate": 0.0,
             "settle_fee": fee, "tick": 0.00001, "min_size": 1.0, "hl_coin": f"#{10 * oid}",
             "label": f"{coin} {'>=' if kind == 'above' else 'touch'} {K:g} @ {datetime.fromtimestamp(end, timezone.utc):%m-%d %H:%M}"}
