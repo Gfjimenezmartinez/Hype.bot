@@ -180,7 +180,7 @@ allocates to (shadow book if any, as the alpha book scores) and publishes them t
 bot's BTC hedge (-beta x equity, scaled by the bot's gross now vs its replay-year average, so a flat
 bot carries no hedge). `python -m firm.run_firm --alpha-book --once` then runs the alpha book's
 weights through one netted, risk-checked paper ledger in `~/.cryptobotslab/firm_alpha/`
-(`daily_review.ps1` runs a pass each review; `firm/run_firm_alpha.ps1` is ready for an hourly task).
+(hourly at :20 via the Windows task `CryptoBotsLab-FirmAlpha` -> `firm/run_firm_alpha.ps1`, and once per `daily_review.ps1`).
 
 ## Edge research (`docs/EDGE_RESEARCH_PLAN.md`) -- collectors running; bots b24-b28 are the forward tests
 `run_collectors.py` (via `start_collectors.ps1`, kept alive by `keepalive.ps1`) records the
