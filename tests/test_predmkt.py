@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from core.predmkt import hlout, mathbots, polymarket, pricing, strategies
+from core.predmkt import hlout, mathbots, mathbots2, polymarket, pricing, strategies
 from core.predmkt.book import BinaryBook
 
 LAB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -158,8 +158,11 @@ def test_every_predbot_config_is_valid():
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         cfg = mod.CONFIG
-        assert cfg["strategy"] in {**strategies.STRATEGIES, **mathbots.MATH_STRATEGIES} and cfg["venue"] in ("polymarket", "hyperliquid")
-        pairs.setdefault((cfg["strategy"], cfg.get("model")), {})[cfg["venue"]] = {k: v for k, v in cfg.items() if k != "venue"}
+        if cfg["strategy"] == "anti":                      # anti-bots mirror one parent, one venue
+            assert os.path.exists(os.path.join(d, cfg["anti_of"], "bot.py")), name
+            continue
+        assert cfg["strategy"] in {**strategies.STRATEGIES, **mathbots.MATH_STRATEGIES, **mathbots2.MATH2_STRATEGIES} and cfg["venue"] in ("polymarket", "hyperliquid")
+        pairs.setdefault((cfg["strategy"], cfg.get("model"), cfg.get("vol_model")), {})[cfg["venue"]] = {k: v for k, v in cfg.items() if k != "venue"}
     for strat, v in pairs.items():         # same strategy, same parameters on both venues
         assert v["polymarket"] == v["hyperliquid"], strat
 

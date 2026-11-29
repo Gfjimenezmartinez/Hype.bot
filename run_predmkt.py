@@ -38,11 +38,13 @@ from core.paths import atomic_write, data_root               # noqa: E402
 from core.predmkt import feeds, hlout, polymarket, pricing   # noqa: E402
 from core.predmkt.book import BinaryBook, mid_of             # noqa: E402
 from core.predmkt.mathbots import ALLOW_BOTH, GROUP_STRATEGIES, MATH_STRATEGIES  # noqa: E402
+from core.predmkt.mathbots2 import MATH2_STRATEGIES  # noqa: E402
+from core.predmkt.anti import anti as anti_strategy  # noqa: E402
 from core.predmkt.strategies import STRATEGIES as BASE_STRATEGIES  # noqa: E402
 from collectors.store import Stream                          # noqa: E402
 
 hl.WEIGHT_BUDGET_PER_MIN = 100
-STRATEGIES = {**BASE_STRATEGIES, **MATH_STRATEGIES}
+STRATEGIES = {**BASE_STRATEGIES, **MATH_STRATEGIES, **MATH2_STRATEGIES}
 SNAP_COLS = ["ts", "venue", "market", "coin", "kind", "K", "start", "end", "dur", "twap_s", "tau", "S", "s2", "fair",
              "yes_bid", "yes_bid_sz", "yes_ask", "yes_ask_sz", "no_bid", "no_bid_sz", "no_ask", "no_ask_sz",
              "fee_rate", "settle_fee"]
@@ -74,10 +76,16 @@ def load_bots(root):
         cfg = dict(mod.CONFIG)
         if not cfg.get("enabled", True):
             continue
-        out.append({"name": name, "cfg": cfg, "fn": STRATEGIES[cfg["strategy"]],
+        is_anti = cfg["strategy"] == "anti"
+        out.append({"name": name, "cfg": cfg, "fn": None if is_anti else STRATEGIES[cfg["strategy"]],
                     "group": cfg["strategy"] in GROUP_STRATEGIES,
                     "book": BinaryBook(name, cfg.get("start_equity", 10_000),
-                                       allow_both=cfg["strategy"] in ALLOW_BOTH)})
+                                       allow_both=is_anti or cfg["strategy"] in ALLOW_BOTH)})
+    books = {b["name"]: b["book"] for b in out}
+    for b in out:                    # anti-bots (core/predmkt/anti.py) watch their parent's book
+        if b["cfg"]["strategy"] == "anti":
+            parent = books.get(b["cfg"]["anti_of"])
+            b["fn"] = (lambda m, s, fv, bk, cfg, parent=parent: anti_strategy(m, s, fv, bk, cfg, parent))
     return out
 
 

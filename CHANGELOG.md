@@ -366,3 +366,15 @@ Any parameter change goes in a new bot folder instead.
 - b88 Guppy flip, b89 Guppy pullback, b90 Guppy squeeze breakout + volume, b91 Guppy bubble
   fade (daily, short only), b92 order-block retest, b93 breaker, b94 13EMA x 30MA cross + break
   of resistance, b95 golden/death cross (daily 50/200), b96 higher-high/higher-low continuation.
+
+## 2026-11-29 — predbots b104–b111 (new inputs), b115–b119 (anti-bots); Binance mirror (fix)
+- FIX: api.binance.com / fapi.binance.com answer HTTP 451 "restricted location" from this
+  machine since ~12:00 PST (3,184 of 3,535 requests failed; Polymarket bots had no fair
+  value 12:00-13:43 PST and sat out). All prediction-market Binance requests now go to
+  data-api.binance.vision (Binance's public market-data mirror; spot, max 1,000 bars).
+- b104/b105 GARCH(1,1)-t vol, b106/b107 Deribit DVOL implied vol (BTC/ETH), b108/b109
+  Hawkes-intensity jumps, b110/b111 Guppy direction -- each on both venues; the first three
+  change one input of fair_value (b64/b65) and keep its rules. Reuses the main bot's GARCH
+  setup (non-converged fits rejected) and its Hawkes fit (51_hawkes_cascade_model.py).
+- b115-b119: anti-bots of b80, b71, b79, b81, b68 (user's request): buy the opposite outcome
+  of every new parent fill at its own ask (core/predmkt/anti.py).
