@@ -349,3 +349,11 @@ Any parameter change goes in a new bot folder instead.
   compensator, reflection, Kelly fee terms, arbitrage payoffs, A-S signs); 400 random
   scenarios x 3 models -- all prices in [0,1], decreasing in strike; every recorded trade of
   b64-b84 consistent with its rules (edges, sides, fees, payouts 0/1, R).
+
+## 2026-11-29 — anti-bots b85-b87 (the three worst bots, mirrored)
+- core/anti.py runs a parent's own on_cycle with emit() mirrored: side flipped, stop at the parent's
+  target, target at the parent's stop (no target -> same distance, other side); parent manage() not run.
+- Replay of the parents' shadow trades, mirrored, per trade net of 13bp round-trip costs:
+  b13 -> +0.1bp Binance / -14.6bp HL; b5 -> +3.9bp / +11.2bp; b29 -> -8.0bp (68% wins), no HL replay.
+  A mirror only wins when the parent's loss is its signal, not its costs.
+- Twins vs their parents in firm/promotion.TWINS.
