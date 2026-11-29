@@ -283,3 +283,15 @@ Any parameter change goes in a new bot folder instead.
   scores the bots and checks calibration; `health.py` checks the runner.
 - Hyperliquid weight budget 100/min for this process, one thread per venue: the smoke
   test hit an IP-wide 429 whose back-off froze both venues for ~11 min.
+
+## 2026-11-29 — two gap-filling bots for the firm: b72 (FOMC follow) and b73 (quiet breakout)
+- research/macro/macro_events_study.py: 12 pre-registered tests (NFP / CPI / FOMC x pre-drift, day,
+  first-move follow 6h / 24h) on BTC+ETH 1h bars 2022-26 vs the same rule on ordinary days; BH
+  across the 12. Only FOMC FOLLOW6 passed (+0.50%/meeting net, q 0.025, both halves, BTC and ETH,
+  every neighbouring setting positive) -> b72. Fading by year; without the 3 best meetings +0.23%.
+  Release dates: research/macro/data/ (BLS archive for NFP, the main repo's BLS/Fed date files).
+- research/volbreak/vol_breakout.py: 30-bar 4h breakout with vs without a relative-quiet filter.
+  Quiet: +0.113R (t 1.69) vs control +0.044R on Binance, +0.84R vs +0.14R on HL, hedged alpha > 0
+  on both, and +1.23R on trades before a >10% BTC move -> b73. The gain over the control is all in
+  the second half of the Binance sample.
+- Numbered b72/b73: b64-b71 are the prediction-market bots in predbots/ (another session).
