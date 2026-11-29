@@ -357,3 +357,12 @@ Any parameter change goes in a new bot folder instead.
   b13 -> +0.1bp Binance / -14.6bp HL; b5 -> +3.9bp / +11.2bp; b29 -> -8.0bp (68% wins), no HL replay.
   A mirror only wins when the parent's loss is its signal, not its costs.
 - Twins vs their parents in firm/promotion.TWINS.
+
+## 2026-11-29 — b88–b96: CryptoCartel guidebook technical-analysis bots (new bots only)
+- Source: the user's `cryptobible.pdf` (CryptoCartel guidebook 2018, 97 pages, read in full).
+  Rules fixed from the book before any test; page references in each bot's docstring.
+- `core/ta.py`: Guppy MMA (trader 3-15 / investor 30-60 EMAs), Countback Line trailing stop,
+  fractal swings / market structure, order blocks ("magic rectangles"), shared scan loop.
+- b88 Guppy flip, b89 Guppy pullback, b90 Guppy squeeze breakout + volume, b91 Guppy bubble
+  fade (daily, short only), b92 order-block retest, b93 breaker, b94 13EMA x 30MA cross + break
+  of resistance, b95 golden/death cross (daily 50/200), b96 higher-high/higher-low continuation.
