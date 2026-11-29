@@ -11,7 +11,7 @@ import time
 from core.predmkt.feeds import BN_FUT, BN_MAX_BARS, _get, _s
 
 _kl, _garch, _dvol, _hawkes = {}, {}, {}, {}
-IV_STEP_S = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}
+IV_STEP_S = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1d": 86400}
 
 
 def klines(coin, interval, n=200, ttl=None):
