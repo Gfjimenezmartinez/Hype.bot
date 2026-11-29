@@ -236,3 +236,6 @@ Any parameter change goes in a new bot folder instead.
   replay gets no capital until it has 90 live days (b18 won on Binance-2025 only, -138%/yr on HL).
   By-year hedged alpha (Binance): b21 positive every year 2022-26 (t 2.75 overall, HL t 1.87),
   b8 4 of 5 years, b20 every year; b17 and b31 decayed to negative in 2025-26.
+- research/evt/evt_stops.py: b21's and b8's replayed shadow trades re-walked with POT/GPD stops
+  (re-walk matches replay R at corr >= 0.99). b21: worse (-0.087R/trade, t -2.2; its ATR stops are
+  already wide) -> no twin. b8: better per unit of tail risk on both venues -> new bot b48.
