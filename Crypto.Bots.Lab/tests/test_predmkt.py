@@ -4,7 +4,7 @@ import os
 
 import pytest
 
-from core.predmkt import hlout, polymarket, pricing, strategies
+from core.predmkt import hlout, mathbots, polymarket, pricing, strategies
 from core.predmkt.book import BinaryBook
 
 LAB = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -55,7 +55,7 @@ def test_take_fills_on_next_snapshot_only_if_still_cheap(tmp_path):
     assert not bk.positions and not bk.pending                 # cancelled
     bk.take(m, "yes", 0.40, 100, {"fair": 0.5})
     bk.on_snapshot(m, _snap(0.38, 0.40, 0.59, 0.61))
-    p = bk.positions["mkt1"]
+    p = bk.positions["mkt1|yes"]
     assert p["shares"] == pytest.approx(250) and p["cost"] == pytest.approx(100)
     assert p["fee"] == pytest.approx(250 * 0.05 * 0.4 * 0.6)    # Polymarket taker fee
 
@@ -66,7 +66,7 @@ def test_maker_fills_only_when_a_seller_reaches_the_bid(tmp_path):
     bk.on_snapshot(m, _snap(0.44, 0.46, 0.54, 0.56))
     assert not bk.positions
     bk.on_snapshot(m, _snap(0.43, 0.45, 0.55, 0.57))           # ask came down to 0.45
-    p = bk.positions["mkt1"]
+    p = bk.positions["mkt1|yes"]
     assert p["shares"] == pytest.approx(200) and p["fee"] == 0 and p["how"] == "make"
 
 
@@ -76,7 +76,7 @@ def test_maker_behind_queue_needs_trade_through(tmp_path):
     bk.on_snapshot(m, _snap(0.44, 0.45, 0.55, 0.56))
     assert not bk.positions
     bk.on_snapshot(m, _snap(0.40, 0.44, 0.56, 0.60))
-    assert bk.positions["mkt1"]["cost"] == pytest.approx(90)
+    assert bk.positions["mkt1|yes"]["cost"] == pytest.approx(90)
 
 
 def test_settlement_pays_side_and_charges_hl_fee(tmp_path):
@@ -98,7 +98,7 @@ def test_never_both_sides(tmp_path):
     bk.on_snapshot(m, _snap(0.48, 0.50, 0.50, 0.52))
     bk.quote(m, "no", 0.49, 50, {}, True)
     bk.on_snapshot(m, _snap(0.48, 0.50, 0.47, 0.48))
-    assert bk.positions["mkt1"]["side"] == "yes" and not bk.resting
+    assert bk.positions["mkt1|yes"]["side"] == "yes" and not bk.resting
 
 
 def test_state_survives_restart(tmp_path):
@@ -158,7 +158,22 @@ def test_every_predbot_config_is_valid():
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         cfg = mod.CONFIG
-        assert cfg["strategy"] in strategies.STRATEGIES and cfg["venue"] in ("polymarket", "hyperliquid")
-        pairs.setdefault(cfg["strategy"], {})[cfg["venue"]] = {k: v for k, v in cfg.items() if k != "venue"}
+        assert cfg["strategy"] in {**strategies.STRATEGIES, **mathbots.MATH_STRATEGIES} and cfg["venue"] in ("polymarket", "hyperliquid")
+        pairs.setdefault((cfg["strategy"], cfg.get("model")), {})[cfg["venue"]] = {k: v for k, v in cfg.items() if k != "venue"}
     for strat, v in pairs.items():         # same strategy, same parameters on both venues
         assert v["polymarket"] == v["hyperliquid"], strat
+
+
+def test_restart_after_unsaved_settlement_does_not_settle_twice(tmp_path):
+    bk, m = BinaryBook("t", data_dir=str(tmp_path)), _m(min_size=1)
+    bk.take(m, "yes", 0.5, 50, {})
+    bk.on_snapshot(m, _snap(0.48, 0.50, 0.50, 0.52))
+    bk.save()                                         # last periodic save: position open
+    stale = open(tmp_path / "state.json").read()
+    bk.settle("mkt1", 1.0)                            # settled + logged ...
+    open(tmp_path / "state.json", "w").write(stale)   # ... but killed before the save landed
+    bk2 = BinaryBook("t", data_dir=str(tmp_path))
+    assert not bk2.positions and bk2.n_trades == 1
+    assert bk2.cash == pytest.approx(bk.cash)
+    assert bk2.settle("mkt1", 1.0) is None
+    assert len(open(tmp_path / "trades.csv").read().strip().splitlines()) == 2   # header + 1

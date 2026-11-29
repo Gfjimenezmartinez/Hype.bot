@@ -36,11 +36,13 @@ sys.path.insert(0, ROOT)
 from core import hl                                          # noqa: E402
 from core.paths import atomic_write, data_root               # noqa: E402
 from core.predmkt import feeds, hlout, polymarket, pricing   # noqa: E402
-from core.predmkt.book import BinaryBook                     # noqa: E402
-from core.predmkt.strategies import STRATEGIES               # noqa: E402
+from core.predmkt.book import BinaryBook, mid_of             # noqa: E402
+from core.predmkt.mathbots import ALLOW_BOTH, GROUP_STRATEGIES, MATH_STRATEGIES  # noqa: E402
+from core.predmkt.strategies import STRATEGIES as BASE_STRATEGIES  # noqa: E402
 from collectors.store import Stream                          # noqa: E402
 
 hl.WEIGHT_BUDGET_PER_MIN = 100
+STRATEGIES = {**BASE_STRATEGIES, **MATH_STRATEGIES}
 SNAP_COLS = ["ts", "venue", "market", "coin", "kind", "K", "start", "end", "dur", "twap_s", "tau", "S", "s2", "fair",
              "yes_bid", "yes_bid_sz", "yes_ask", "yes_ask_sz", "no_bid", "no_bid_sz", "no_ask", "no_ask_sz",
              "fee_rate", "settle_fee"]
@@ -73,7 +75,9 @@ def load_bots(root):
         if not cfg.get("enabled", True):
             continue
         out.append({"name": name, "cfg": cfg, "fn": STRATEGIES[cfg["strategy"]],
-                    "book": BinaryBook(name, cfg.get("start_equity", 10_000))})
+                    "group": cfg["strategy"] in GROUP_STRATEGIES,
+                    "book": BinaryBook(name, cfg.get("start_equity", 10_000),
+                                       allow_both=cfg["strategy"] in ALLOW_BOTH)})
     return out
 
 
@@ -85,10 +89,12 @@ class Runner:
         self.bots = [b for b in bots if b["cfg"]["venue"] == venue]
         self.markets, self.due, self.ended = {}, {}, {}
         self.strikes, self.last_rec = {}, {}
+        self.latest = {}                     # key -> (market, snap, time, fv): group strategies (arb)
         self.snaps, self.settles = snaps, settles
         self.stats = {"polls": 0, "errors": {}, "settled": 0, "last_loop": time.time()}
         for b in self.bots:                  # positions from before a restart still need their result
-            for mid, p in b["book"].positions.items():
+            for k, p in b["book"].positions.items():
+                mid = mid_of(k)
                 self.ended.setdefault(f"{venue}|{mid}", {"venue": venue, "id": mid, "coin": p["coin"], "kind": p["kind"],
                                                          "K": None, "start": None, "end": p["end"], "dur": None,
                                                          "label": p["label"], "first_check": 0})
@@ -114,6 +120,7 @@ class Runner:
             if now >= m["end"]:
                 self.markets.pop(key)
                 self.due.pop(key, None)
+                self.latest.pop(key, None)
                 for b in self.bots:
                     b["book"].expire(m["id"])
                 self.ended[key] = dict(m, first_check=m["end"] + (30 if self.venue == "hyperliquid" else 60))
@@ -165,19 +172,30 @@ class Runner:
         tau = m["end"] - now
         if not (S and s2 and K):
             return None
-        p = pricing.prob_touch(S, K, s2, tau) if m["kind"] == "touch" else pricing.prob_above(S, K, s2, tau, m["twap_s"])
+        touched = False
+        if m["kind"] == "touch":
+            # Which side the price started on. Once it is on the other side the touch has
+            # happened (YES is worth 1) even if the market has not settled yet; the distance
+            # formula alone would price it as if still untouched (audit 2026-11-29).
+            d = m.setdefault("touch_dir", 1 if K > S else -1)
+            touched = (S >= K) if d > 0 else (S <= K)
+            p = 1.0 if touched else pricing.prob_touch(S, K, s2, tau)
+        else:
+            p = pricing.prob_above(S, K, s2, tau, m["twap_s"])
         if p is None:
             return None
-        return {"fair": p, "tau": tau, "S": S, "K": K, "s2": s2,
+        return {"fair": p, "tau": tau, "S": S, "K": K, "s2": s2, "touched": touched,
                 "elapsed": min(1.0, max(0.0, (now - m["start"]) / m["dur"]))}
 
     # ------------------------------------------------------------ one snapshot
     def handle(self, key, m, snap, now):
         fv = self.fair(key, m, now)
+        self.latest[key] = (m, snap, now, fv)
         for b in self.bots:
             try:
                 b["book"].on_snapshot(m, snap)
-                b["fn"](m, snap, fv, b["book"], b["cfg"])
+                if not b["group"]:
+                    b["fn"](m, snap, fv, b["book"], b["cfg"])
             except Exception as e:
                 self.err(f"bot_{b['name']}", e)
         if now - self.last_rec.get(key, 0) >= 5:
@@ -254,6 +272,12 @@ class Runner:
                     log(f"{self.venue}: {self.stats['polls']} polls, {len(self.markets)} live, "
                         f"{len(self.ended)} awaiting result, {self.stats['settled']} settled")
                 self.poll()
+                for b in self.bots:
+                    if b["group"]:
+                        try:
+                            b["fn"](self.latest, b["book"], b["cfg"], time.time())
+                        except Exception as e:
+                            self.err(f"bot_{b['name']}", e)
                 if now - last_save >= 30:
                     last_save = now
                     eq = now - last_eq >= 300

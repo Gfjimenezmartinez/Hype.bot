@@ -305,3 +305,55 @@ Any parameter change goes in a new bot folder instead.
   also loses on bear days (-0.29R, 191 trades). No bear bot.
 - New bot b74 (b44 with no new entries on bear days): b44's bear-day entries -0.078R vs +0.214R,
   negative 4 of 5 years (positive in 2026). Twin of b44 in firm/promotion.TWINS.
+
+## 2026-11-29 — debugging pass (bug fixes only, no rule changes)
+- Lab: the hourly funding snapshot is saved to `~/.cryptobotslab/funding_snapshots.json`
+  and reloaded at start. Before, a restart between the :59 snapshot and the booking pass
+  sent every open position to fundingHistory (~6,300 weight, ~20 min of budget; stops
+  unchecked up to 80 min after the 10:10 restart). Takes effect at the next lab restart.
+- predbots: a restart between a settlement and the next state save settled the position
+  twice (5 duplicate b64 rows, 3 b70). Cash was right; the trade log was not. Settlements
+  now save state at once, and a loaded position already in trades.csv is booked from it.
+  The duplicate rows were removed (backups: trades.csv.bak_2026-11-29_dups); both books
+  reconcile to the cent.
+- audit.py: b51's shadow book is ML-sized on purpose; check its size is within 0.5x-1.5x
+  instead of failing it as "not flat-sized".
+- Checked and fine: Polymarket strike estimate and spot (final S >= K matched 37/38
+  settled results, the miss an exact tie), Hyperliquid 13/13; predbot accounting; tests.
+
+## 2026-11-29 — prediction-market bots b75–b84: five math approaches (new bots only)
+- `core/predmkt/mathbots.py`: no-arbitrage (b75/b76), Student-t fat tails (b77/b78),
+  Avellaneda-Stoikov maker (b79/b80), joint quarter-Kelly sizing (b81/b82), Merton
+  jump-diffusion (b83/b84). Each on both venues with identical parameters; the fat-tail,
+  Kelly and jump bots copy b64/b65's entry rules so they differ only in the math.
+- Reused from Crypto.Quant.AI.Bot.Auto (read only): Merton paths
+  (3_montecarlo_options_pricing.py), the 3-sigma jump rule (51_hawkes_cascade_model.py).
+- Ledger (`core/predmkt/book.py`): positions keyed market|side; arb and AS-maker books may
+  hold both sides of one market; share-sized takes for matched arb legs. Existing states
+  are migrated on load (b64-b71 unchanged in behaviour).
+- Hyperliquid markets carry a settlement-price reference so ladders only pair markets
+  settling on the same price; Polymarket ladders need a 3bp strike gap (strikes estimated).
+
+## 2026-11-29 — prediction-market math audit (bug fixes, no rule changes)
+- Merton touch Monte Carlo looked at the path only at grid points (one look per ~9 min on a
+  31h market) and under-stated touches by 10-30%. Added the Brownian-bridge crossing
+  correction; now matches the exact formula within noise (100 steps, 10,000 paths, 0.3 s).
+- Touch markets: once the price is past the target the touch has happened (YES = 1) even
+  before settlement; the distance formula priced it as untouched. The runner now records
+  which side the price started on and prices a crossed target at 1 in every model.
+- Merton bots: jump variance now scaled to live volatility (total variance = the lognormal
+  model's, split by the 25h jump share) instead of mixing live and 25h-average levels.
+- Joint Kelly: touch legs valued at their current bid instead of a flat 50c.
+- Ledger: a position filled in several pieces (AS maker) records share-weighted fair/edge.
+- Verified: every formula re-derived (digital, TWAP variance, Student-t scale, Merton
+  compensator, reflection, Kelly fee terms, arbitrage payoffs, A-S signs); 400 random
+  scenarios x 3 models -- all prices in [0,1], decreasing in strike; every recorded trade of
+  b64-b84 consistent with its rules (edges, sides, fees, payouts 0/1, R).
+
+## 2026-11-29 — anti-bots b85-b87 (the three worst bots, mirrored)
+- core/anti.py runs a parent's own on_cycle with emit() mirrored: side flipped, stop at the parent's
+  target, target at the parent's stop (no target -> same distance, other side); parent manage() not run.
+- Replay of the parents' shadow trades, mirrored, per trade net of 13bp round-trip costs:
+  b13 -> +0.1bp Binance / -14.6bp HL; b5 -> +3.9bp / +11.2bp; b29 -> -8.0bp (68% wins), no HL replay.
+  A mirror only wins when the parent's loss is its signal, not its costs.
+- Twins vs their parents in firm/promotion.TWINS.

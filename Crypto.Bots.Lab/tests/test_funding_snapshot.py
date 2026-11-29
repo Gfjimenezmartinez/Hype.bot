@@ -63,3 +63,23 @@ def test_mixed_sources_never_book_an_hour_twice(book, monkeypatch):
     _at(monkeypatch, T0 + H + 100_000)
     b.accrue_funding(None)
     assert p.funding == pytest.approx(-(0.0001 + 0.0002) * 100.0)
+
+
+def test_snapshots_survive_a_restart(tmp_path, monkeypatch):
+    """Saved at each snapshot, reloaded at start: a restart between :59 and the booking pass
+    must not send every position to fundingHistory (the 2026-11-29 10:10 restart did)."""
+    path = str(tmp_path / "snaps.json")
+    monkeypatch.setattr(hl, "_fund_snap", {T0 // H - 1: (T0 - 20_000, {"BTC": 0.0001})})
+    monkeypatch.setattr(hl, "_snap_path", path)
+    hl._save_snaps()
+    monkeypatch.setattr(hl, "_fund_snap", {})                 # the new process
+    assert hl.load_snaps(path) == 1
+    assert hl.settled_funding("BTC", T0) == pytest.approx(0.0001)
+    assert hl.load_snaps(str(tmp_path / "missing.json")) == 0
+
+
+def test_no_disk_writes_without_the_live_thread(tmp_path, monkeypatch):
+    monkeypatch.setattr(hl, "_snap_path", None)
+    monkeypatch.setattr(hl, "_fund_snap", {1: (0, {"BTC": 0.0})})
+    hl._save_snaps()                                           # replay / tests: no file anywhere
+    assert not list(tmp_path.iterdir())

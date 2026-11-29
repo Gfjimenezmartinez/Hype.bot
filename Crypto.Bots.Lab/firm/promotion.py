@@ -51,7 +51,9 @@ TWINS = {"b33_momentum_short_v2": "b7_momentum", "b44_donchian_pyramid": "b1_tre
          "b61_donchian_long_only": "b1_trend_donchian", "b48_meanrevert_evt": "b8_meanrevert",
          "b50_td_sequential_mlgate": "b31_td_sequential", "b51_spike_continuation_mlsize": "b19_spike_continuation",
          "b59_weekly_rsi_short_mlgate": "b21_weekly_rsi_short", "b60_pullback_mlgate": "b2_pullback_in_trend",
-         "b62_drift_reversal_calm": "b17_drift_reversal", "b74_donchian_pyramid_bear_off": "b44_donchian_pyramid"}
+         "b62_drift_reversal_calm": "b17_drift_reversal", "b74_donchian_pyramid_bear_off": "b44_donchian_pyramid",
+         "b85_anti_capitulation": "b13_capitulation_reversal", "b86_anti_zfade": "b5_xsec_zfade",
+         "b87_anti_mayne": "b29_mayne_monday_range"}
 
 
 def _r(trades):

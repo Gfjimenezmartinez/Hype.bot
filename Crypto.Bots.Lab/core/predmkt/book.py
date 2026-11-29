@@ -4,7 +4,8 @@ Fill model (kept deliberately pessimistic):
   take  decided on one book snapshot, executed on the NEXT snapshot of that market (a few
         seconds later, like a real round trip): fills at that snapshot's best ask if it is
         still <= the limit, size capped by the size shown at the best ask; else cancelled.
-        Polymarket taker fee: shares * rate * p * (1 - p).
+        Polymarket taker fee: shares * rate * p * (1 - p). Size is dollars (`usd`) or, for
+        arbitrage legs that must match, shares (`shares`).
   make  a resting bid at px. Filled (at px, no fee) only when a LATER snapshot shows the
         side's best ask at or below px -- a seller came down to our price -- and strictly
         below px if we were not alone at the top of the book when we posted (queue).
@@ -12,6 +13,8 @@ Fill model (kept deliberately pessimistic):
         stops re-quoting them or the market ends.
   settle shares * payout (YES: settleFraction, NO: 1 - settleFraction), minus the venue's
         settlement fee (Hyperliquid) on the payout.
+Positions are keyed "<market>|<side>". A normal book never holds both sides of one market;
+allow_both=True (arbitrage, Avellaneda-Stoikov maker) can, and can add to a position.
 R per trade = net PnL / cost (return on the money put in).
 Data: ~/.cryptobotslab/data/<bot>/ state.json, trades.csv, equity.csv, heartbeat.json.
 """
@@ -35,14 +38,22 @@ def taker_fee(m, shares, p):
     return shares * m.get("fee_rate", 0.0) * p * (1 - p)
 
 
+def pkey(mid, side):
+    return f"{mid}|{side}"
+
+
+def mid_of(key):
+    return key.rsplit("|", 1)[0]
+
+
 class BinaryBook:
-    def __init__(self, name, start_equity=10_000.0, data_dir=None):
-        self.name = name
+    def __init__(self, name, start_equity=10_000.0, data_dir=None, allow_both=False):
+        self.name, self.allow_both = name, allow_both
         self.dir = data_dir or bot_data_dir(name)
         os.makedirs(self.dir, exist_ok=True)
         self.path = os.path.join(self.dir, "state.json")
         self.cash, self.start_equity = float(start_equity), float(start_equity)
-        self.positions = {}          # market id -> position dict
+        self.positions = {}          # "mid|side" -> position dict
         self.pending = []            # taker orders waiting for the next snapshot
         self.resting = {}            # "mid|side" -> maker bid
         self.n_trades, self.realized = 0, 0.0
@@ -50,23 +61,54 @@ class BinaryBook:
         if os.path.exists(self.path):
             s = json.load(open(self.path))
             self.cash, self.start_equity = s["cash"], s["start_equity"]
-            self.positions, self.resting = s.get("positions", {}), s.get("resting", {})
+            self.resting = s.get("resting", {})
             self.n_trades, self.realized = s.get("n_trades", 0), s.get("realized", 0.0)
+            for k, p in s.get("positions", {}).items():          # pre-2026-11-29 states keyed by market id
+                self.positions[k if "|" in k else pkey(k, p["side"])] = p
+            self._reconcile()
+
+    def _reconcile(self):
+        """A position whose settlement is already in trades.csv was settled after the last
+        state save (process killed in between): book that settlement instead of settling it
+        again. Found 2026-11-29: a restart duplicated 5 b64 and 3 b70 trade rows."""
+        path = os.path.join(self.dir, "trades.csv")
+        if not self.positions or not os.path.exists(path):
+            return
+        with open(path, newline="", encoding="utf-8") as f:
+            done = {(r["market"], r["entry_time"], r["side"]): r for r in csv.DictReader(f)}
+        for k, p in list(self.positions.items()):
+            r = done.get((mid_of(k), _iso(p["t"]), p["side"]))
+            if r:
+                self.positions.pop(k)
+                self.cash += float(r["payout"])
+                self.realized += float(r["net"])
+                self.n_trades += 1
+
+    # ---------------------------------------------------------------- queries
+    def held(self, mid, side=None):
+        if side is not None:
+            return pkey(mid, side) in self.positions
+        return pkey(mid, "yes") in self.positions or pkey(mid, "no") in self.positions
+
+    def shares(self, mid, side):
+        p = self.positions.get(pkey(mid, side))
+        return p["shares"] if p else 0.0
+
+    def markets_open(self):
+        return {mid_of(k) for k in self.positions}
 
     # ---------------------------------------------------------------- orders
-    def held(self, mid, side=None):
-        p = self.positions.get(mid)
-        return bool(p) and (side is None or p["side"] == side)
-
-    def take(self, m, side, limit, usd, info):
-        if any(o["mid"] == m["id"] for o in self.pending):
+    def take(self, m, side, limit, usd=None, info=None, shares=None):
+        if any(o["mid"] == m["id"] and o["side"] == side for o in self.pending):
             return
-        self.pending.append({"mid": m["id"], "side": side, "limit": float(limit), "usd": float(usd),
-                             "t": time.time(), "info": info})
+        self.pending.append({"mid": m["id"], "side": side, "limit": float(limit),
+                             "usd": None if usd is None else float(usd),
+                             "shares": None if shares is None else float(shares),
+                             "t": time.time(), "info": info or {}})
 
     def quote(self, m, side, px, usd, info, alone_at_top):
         """(Re)place this bot's resting bid on one side of one market."""
-        key = f"{m['id']}|{side}"
+        key = pkey(m["id"], side)
         old = self.resting.get(key)
         if old and abs(old["px"] - px) < 1e-9:
             old["seen"] = time.time()
@@ -79,6 +121,10 @@ class BinaryBook:
             del self.resting[k]
 
     # ---------------------------------------------------------------- fills
+    def _blocked(self, mid, side):
+        """A normal book never takes the second side of a market it already holds."""
+        return not self.allow_both and self.held(mid) and not self.held(mid, side)
+
     def _fill(self, m, side, shares, px, fee, how, info):
         if shares <= 0 or px <= 0:
             return
@@ -89,16 +135,24 @@ class BinaryBook:
             if shares < m.get("min_size", 1):
                 return
         self.cash -= cost + fee
-        p = self.positions.get(m["id"])
+        key = pkey(m["id"], side)
+        p = self.positions.get(key)
         if p:
+            old = p["shares"]
+            pi, ni = p.get("info") or {}, info or {}
+            for k in ("fair", "edge"):          # share-weighted over fills, so the trade row's
+                if isinstance(pi.get(k), (int, float)) and isinstance(ni.get(k), (int, float)):   # fair/edge match avg_px
+                    pi[k] = round((pi[k] * old + ni[k] * shares) / (old + shares), 4)
             p["shares"] += shares
             p["cost"] += cost
             p["fee"] += fee
+            p["fills"] = p.get("fills", 1) + 1
         else:
-            self.positions[m["id"]] = {"side": side, "shares": shares, "cost": cost, "fee": fee, "how": how,
-                                       "t": time.time(), "venue": m["venue"], "coin": m["coin"], "kind": m["kind"],
-                                       "label": m["label"], "end": m["end"], "settle_fee": m.get("settle_fee", 0.0),
-                                       "info": info}
+            self.positions[key] = {"side": side, "shares": shares, "cost": cost, "fee": fee, "how": how,
+                                   "t": time.time(), "venue": m["venue"], "coin": m["coin"], "kind": m["kind"],
+                                   "label": m["label"], "end": m["end"], "settle_fee": m.get("settle_fee", 0.0),
+                                   "K": m.get("K") if m.get("K") is not None else (info or {}).get("K"),
+                                   "info": info}
 
     def on_snapshot(self, m, snap):
         """Execute pending takes and check resting bids against a fresh snapshot."""
@@ -109,21 +163,22 @@ class BinaryBook:
             if o["mid"] != mid:
                 keep.append(o)
                 continue
-            if self.held(mid) and not self.held(mid, o["side"]):
-                continue                                   # never hold both sides
+            if self._blocked(mid, o["side"]):
+                continue
             q = snap[o["side"]]
             if q["ask"] is not None and q["ask"] <= o["limit"] + 1e-12 and q["ask_sz"] > 0:
-                shares = min(o["usd"] / q["ask"], q["ask_sz"])
+                want = o["shares"] if o.get("shares") is not None else o["usd"] / q["ask"]
+                shares = min(want, q["ask_sz"])
                 if shares >= m.get("min_size", 1):
                     self._fill(m, o["side"], shares, q["ask"], taker_fee(m, shares, q["ask"]), "take", o["info"])
         self.pending = keep
         for k, o in list(self.resting.items()):
             if o["mid"] != mid:
                 continue
-            q = snap[o["side"]]
-            if self.held(mid) and not self.held(mid, o["side"]):
+            if self._blocked(mid, o["side"]):
                 del self.resting[k]
                 continue
+            q = snap[o["side"]]
             hit = q["ask"] is not None and (q["ask"] <= o["px"] if o["alone"] else q["ask"] < o["px"] - 1e-12)
             if hit and q["ask_sz"] > 0:
                 shares = min(o["usd"] / o["px"], q["ask_sz"])
@@ -137,11 +192,19 @@ class BinaryBook:
 
     # ---------------------------------------------------------------- settlement
     def settle(self, mid, yes_fraction):
-        p = self.positions.pop(mid, None)
+        """Settle every position (one or both sides) in market `mid`; returns the last row."""
         self.marks.pop(mid, None)
         self.expire(mid)
-        if not p:
-            return None
+        row = None
+        for side in ("yes", "no"):
+            p = self.positions.pop(pkey(mid, side), None)
+            if p:
+                row = self._settle_one(mid, p, yes_fraction)
+        if row:
+            self.save()                   # the trade rows and the state change land together
+        return row
+
+    def _settle_one(self, mid, p, yes_fraction):
         pay_per = yes_fraction if p["side"] == "yes" else 1.0 - yes_fraction
         gross = p["shares"] * pay_per
         sfee = gross * p.get("settle_fee", 0.0)
@@ -171,8 +234,8 @@ class BinaryBook:
     # ---------------------------------------------------------------- state
     def equity(self):
         val = 0.0
-        for mid, p in self.positions.items():
-            bid = (self.marks.get(mid) or {}).get(p["side"])
+        for k, p in self.positions.items():
+            bid = (self.marks.get(mid_of(k)) or {}).get(p["side"])
             val += p["shares"] * (bid if bid is not None else p["cost"] / p["shares"])
         return self.cash + val
 

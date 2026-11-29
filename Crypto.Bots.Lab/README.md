@@ -71,6 +71,9 @@ fills; it has no keys and cannot place a real order.
 | `b72_fomc_follow` | **FOMC first-move follow** (macro-event bot): at 16:00 NY on a scheduled FOMC decision day, take the side of BTC's and ETH's move since the 14:00 statement (press conference digested); dates in its fomc_dates.csv | 1h | 6h time stop; 4% disaster stop (wider than any historical path) | 1% risk, BTC + ETH | new: research/macro/macro_events_study.py, the only one of 12 NFP/CPI/FOMC tests to pass (+0.50%/meeting net, q 0.025, 39 meetings) -- but fading: 2025 +0.06%, 2026 -0.65% |
 | `b73_quiet_breakout` | **Quiet-range breakout, both ways**: on 4h bars, a close beyond the prior 30-bar range while the coin's 5-day realised vol is in its own bottom 10% (180-day history) -- the firm's crash/squeeze payoff | 4h | range-side stop 1-15%, to entry at +1R, 120h time stop | 1% x control, max 6 (quietest first), 40 perps | new: research/volbreak/vol_breakout.py (Binance +0.113R t 1.69 vs every breakout +0.044R; HL +0.84R; +1.23R when BTC then moved >10%) |
 | `b74_donchian_pyramid_bear_off` | **b44, standing aside in bear markets**: b44's code unchanged, but no new entries while BTC's daily close is > 10% below its close 30 days earlier (open trades managed as b44) | 1d | as b44 | as b44 | new: research/bear/bear_study.py + firm_map (b44 bear-day entries -0.078R vs +0.214R, negative 4 of 5 years, positive 2026; gate found by looking -- forward test) |
+| `b85_anti_capitulation` | **Anti-b13**: every b13 trade mirrored (side flipped, stop at b13's target, target at b13's stop; core/anti.py) | 1h | b13's exits swapped | as b13 | data collection: replay mirror +0.1bp/trade Binance, -14.6bp HL (b13 loses to signal AND costs) |
+| `b86_anti_zfade` | **Anti-b5 = relative-strength momentum**: follow a coin's >= 2.5 sd move vs the market instead of fading it | 1h | 24h time stop, 3 x ATR stop | as b5 | replay mirror +3.9bp/trade Binance (11,514), +11.2bp HL (725) -- positive on both venues |
+| `b87_anti_mayne` | **Anti-b29**: Trader Mayne's Monday-range trades mirrored (b29's break-even move not mirrored) | 1h | b29's exits swapped | as b29 | data collection: replay mirror wins 68% but -8.0bp/trade |
 
 ### By strategy family
 
@@ -172,6 +175,16 @@ strategies on each so the venues compare like for like:
 | late | b66 | b67 | last 20% of the window, likely winner only, >= 1.5c below fair |
 | momentum | b68 | b69 | early in the window, bet a >= 1-sigma move continues (ML data source) |
 | maker | b70 | b71 | rest bids 3c under fair on both sides, no taker fee |
+
+Five more, each a different piece of math (`core/predmkt/mathbots.py`), same pairing:
+
+| approach | Polymarket | Hyperliquid | control | math |
+|---|---|---|---|---|
+| no-arbitrage | b75 | b76 | -- | riskless YES+NO / strike-ladder combinations (payoff >= $1 in every outcome) |
+| fat tails | b77 | b78 | b64/b65 | fair_value priced with a Student-t (nu = 4) |
+| Avellaneda-Stoikov | b79 | b80 | b70/b71 | inventory-skewed reservation price, spread from payoff variance f(1-f) |
+| joint Kelly | b81 | b82 | b64/b65 | quarter-Kelly stakes over correlated scenarios of every open bet |
+| jump-diffusion | b83 | b84 | b64/b65 | Merton (3-sigma jump calibration from 1m returns; touches by Monte Carlo) |
 
 - **Polymarket:** BTC/ETH/SOL/XRP Up or Down, 5m/15m/1h/4h/daily, resolved on Chainlink's
   60s TWAP (end >= start). Taker fee shares*rate*p*(1-p): rate 0.05 on 5m/15m, 0.01 otherwise.
