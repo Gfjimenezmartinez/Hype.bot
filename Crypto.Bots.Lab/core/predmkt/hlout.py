@@ -58,6 +58,11 @@ def parse_outcome(o, perps):
     if name == "Recurring" and d.get("class") == "priceBinary":
         coin, K, end = d.get("underlying"), d.get("targetPrice"), _t(d.get("expiry"))
         kind, twap, fee, dur = "above", 0.0, SETTLE_FEE["recurring"], _guess_dur("", d.get("period"))
+    elif name == "template:binaryPriceExternal" and "twap-60s" in d.get("feed", "") and d.get("shortName"):
+        # settles on Chainlink's 60s TWAP stream -- the same price as Polymarket's Up/Down
+        # markets (cross-venue arbitrage, b136). YES iff that TWAP >= threshold at `time`.
+        coin, end, K = d.get("shortName"), _t(d.get("time")), d.get("threshold")
+        kind, twap, fee, dur = "above", float(d.get("seconds") or 60), SETTLE_FEE["deployer"], 900
     elif name in ("template:binaryPrice", "template:priceTouch"):
         coin, end = d.get("perp"), _t(d.get("time"))
         K = d.get("threshold") if name.endswith("binaryPrice") else d.get("target")
@@ -74,8 +79,12 @@ def parse_outcome(o, perps):
         return None
     oid = int(o["outcome"])
     # settlement price reference: two markets ladder-compare only if they settle on the SAME price
-    ref = "recurring-mark" if name == "Recurring" else \
-        f"{name}|{d.get('priceDescription', '')}|{d.get('seconds', '')}|{o.get('venue', '')}"
+    if name == "template:binaryPriceExternal":
+        ref = f"chainlink-twap{int(twap)}"            # same reference string as Polymarket's markets
+    elif name == "Recurring":
+        ref = "recurring-mark"
+    else:
+        ref = f"{name}|{d.get('priceDescription', '')}|{d.get('seconds', '')}|{o.get('venue', '')}"
     return {"venue": "hyperliquid", "id": str(oid), "coin": coin, "kind": kind, "K": K, "ref": ref,
             "start": end - dur, "end": end, "dur": dur, "twap_s": twap, "fee_rate": 0.0,
             "settle_fee": fee, "tick": 0.00001, "min_size": 1.0, "hl_coin": f"#{10 * oid}",

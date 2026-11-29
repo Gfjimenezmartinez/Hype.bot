@@ -21,6 +21,7 @@ PAPER ONLY: no keys, nothing here can place an order.
   python run_predmkt.py --minutes 5   (smoke test)
 """
 import argparse
+import contextlib
 import importlib.util
 import json
 import os
@@ -40,17 +41,20 @@ from core.predmkt.book import BinaryBook, mid_of             # noqa: E402
 from core.predmkt.mathbots import ALLOW_BOTH, GROUP_STRATEGIES, MATH_STRATEGIES  # noqa: E402
 from core.predmkt.mathbots2 import MATH2_STRATEGIES  # noqa: E402
 from core.predmkt.anti import anti as anti_strategy  # noqa: E402
+from core.predmkt.mathbots3 import CROSS_STRATEGIES, MATH3_STRATEGIES  # noqa: E402
 from core.predmkt.strategies import STRATEGIES as BASE_STRATEGIES  # noqa: E402
 from collectors.store import Stream                          # noqa: E402
 
 hl.WEIGHT_BUDGET_PER_MIN = 100
-STRATEGIES = {**BASE_STRATEGIES, **MATH_STRATEGIES, **MATH2_STRATEGIES}
+STRATEGIES = {**BASE_STRATEGIES, **MATH_STRATEGIES, **MATH2_STRATEGIES, **MATH3_STRATEGIES}
+SHARED = {}          # every venue's latest snapshots, for cross-venue bots (venue "both")
 SNAP_COLS = ["ts", "venue", "market", "coin", "kind", "K", "start", "end", "dur", "twap_s", "tau", "S", "s2", "fair",
              "yes_bid", "yes_bid_sz", "yes_ask", "yes_ask_sz", "no_bid", "no_bid_sz", "no_ask", "no_ask_sz",
              "fee_rate", "settle_fee"]
 SETTLE_COLS = ["ts", "venue", "market", "coin", "kind", "K", "start", "end", "dur", "yes_fraction", "label"]
 HL_BOOKS_PER_LOOP = 6
 SETTLE_GIVE_UP_S = 12 * 3600
+_NOLOCK = contextlib.nullcontext()
 
 
 def log(msg):
@@ -78,7 +82,8 @@ def load_bots(root):
             continue
         is_anti = cfg["strategy"] == "anti"
         out.append({"name": name, "cfg": cfg, "fn": None if is_anti else STRATEGIES[cfg["strategy"]],
-                    "group": cfg["strategy"] in GROUP_STRATEGIES,
+                    "group": cfg["strategy"] in GROUP_STRATEGIES or cfg["strategy"] in CROSS_STRATEGIES,
+                    "lock": threading.Lock() if cfg["venue"] == "both" else None,
                     "book": BinaryBook(name, cfg.get("start_equity", 10_000),
                                        allow_both=is_anti or cfg["strategy"] in ALLOW_BOTH)})
     books = {b["name"]: b["book"] for b in out}
@@ -94,7 +99,7 @@ class Runner:
 
     def __init__(self, venue, bots, snaps, settles):
         self.venue = venue
-        self.bots = [b for b in bots if b["cfg"]["venue"] == venue]
+        self.bots = [b for b in bots if b["cfg"]["venue"] in (venue, "both")]   # "both": cross-venue bots
         self.markets, self.due, self.ended = {}, {}, {}
         self.strikes, self.last_rec = {}, {}
         self.latest = {}                     # key -> (market, snap, time, fv): group strategies (arb)
@@ -102,6 +107,8 @@ class Runner:
         self.stats = {"polls": 0, "errors": {}, "settled": 0, "last_loop": time.time()}
         for b in self.bots:                  # positions from before a restart still need their result
             for k, p in b["book"].positions.items():
+                if p.get("venue", venue) != venue:
+                    continue
                 mid = mid_of(k)
                 self.ended.setdefault(f"{venue}|{mid}", {"venue": venue, "id": mid, "coin": p["coin"], "kind": p["kind"],
                                                          "K": None, "start": None, "end": p["end"], "dur": None,
@@ -129,6 +136,7 @@ class Runner:
                 self.markets.pop(key)
                 self.due.pop(key, None)
                 self.latest.pop(key, None)
+                SHARED.pop(key, None)
                 for b in self.bots:
                     b["book"].expire(m["id"])
                 self.ended[key] = dict(m, first_check=m["end"] + (30 if self.venue == "hyperliquid" else 60))
@@ -153,7 +161,8 @@ class Runner:
                               "K": m.get("K") or self.strikes.get(key), "start": m.get("start"), "end": m["end"],
                               "dur": m.get("dur"), "yes_fraction": f, "label": m.get("label")})
             for b in self.bots:
-                row = b["book"].settle(m["id"], f)
+                with b["lock"] or _NOLOCK:
+                    row = b["book"].settle(m["id"], f)
                 if row:
                     log(f"{b['name']}: SETTLED {row['label']} {row['side']} {row['how']} "
                         f"net {row['net']:+.2f} (R {row['R']:+.3f})")
@@ -198,12 +207,13 @@ class Runner:
     # ------------------------------------------------------------ one snapshot
     def handle(self, key, m, snap, now):
         fv = self.fair(key, m, now)
-        self.latest[key] = (m, snap, now, fv)
+        self.latest[key] = SHARED[key] = (m, snap, now, fv)
         for b in self.bots:
             try:
-                b["book"].on_snapshot(m, snap)
-                if not b["group"]:
-                    b["fn"](m, snap, fv, b["book"], b["cfg"])
+                with b["lock"] or _NOLOCK:
+                    b["book"].on_snapshot(m, snap)
+                    if not b["group"]:
+                        b["fn"](m, snap, fv, b["book"], b["cfg"])
             except Exception as e:
                 self.err(f"bot_{b['name']}", e)
         if now - self.last_rec.get(key, 0) >= 5:
@@ -259,11 +269,14 @@ class Runner:
     # ------------------------------------------------------------ loop
     def save(self, equity_row=False):
         for b in self.bots:
+            if b["cfg"]["venue"] == "both" and self.venue != "polymarket":
+                continue                              # one thread saves a cross-venue bot
             try:
-                b["book"].save()
-                b["book"].heartbeat(extra={"venue": b["cfg"]["venue"], "strategy": b["cfg"]["strategy"]})
-                if equity_row:
-                    b["book"].log_equity()
+                with b["lock"] or _NOLOCK:
+                    b["book"].save()
+                    b["book"].heartbeat(extra={"venue": b["cfg"]["venue"], "strategy": b["cfg"]["strategy"]})
+                    if equity_row:
+                        b["book"].log_equity()
             except OSError as e:
                 self.err("save", e)
 
@@ -282,8 +295,12 @@ class Runner:
                 self.poll()
                 for b in self.bots:
                     if b["group"]:
+                        if b["cfg"]["venue"] == "both" and self.venue != "polymarket":
+                            continue                  # cross-venue bots decide once per loop, in one thread
                         try:
-                            b["fn"](self.latest, b["book"], b["cfg"], time.time())
+                            with b["lock"] or _NOLOCK:
+                                b["fn"](SHARED if b["cfg"]["venue"] == "both" else self.latest,
+                                        b["book"], b["cfg"], time.time())
                         except Exception as e:
                             self.err(f"bot_{b['name']}", e)
                 if now - last_save >= 30:

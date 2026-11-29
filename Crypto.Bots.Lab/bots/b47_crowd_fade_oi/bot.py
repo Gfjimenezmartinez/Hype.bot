@@ -80,7 +80,14 @@ def on_cycle(ctx):
     if hour.hour != cfg["rebalance_hour"] or st.get("last_rebalance") == hour.isoformat():
         return
     import datetime as dt
-    old = snaps.get((hour - dt.timedelta(hours=cfg["lookback_h"])).isoformat())
+    want = hour - dt.timedelta(hours=cfg["lookback_h"])
+    old = snaps.get(want.isoformat())
+    if not old:                       # fix 2026-11-29: one missed hourly cycle (a stalled pass or a
+        for k in (1, -1, 2, -2):      # restart) used to skip the whole day; take the nearest within 2h
+            old = snaps.get((want + dt.timedelta(hours=k)).isoformat())
+            if old:
+                ctx.log.info("24h-ago snapshot missing; using the one %+dh from it", k)
+                break
     if not old:
         ctx.log.info("no snapshot from 24h ago yet; waiting")
         return

@@ -392,3 +392,28 @@ Any parameter change goes in a new bot folder instead.
 - Anti-bots via core/anti.py: b112 (anti-b98), b113 (anti-b7); b114 mirrors b97's packages (spread
   continuation). The prediction-market anti-bots b115-b119 are the other session's.
 - Twins: b102 vs b73, b103 vs b14 (firm/promotion.TWINS).
+
+## 2026-11-29 - predbots b124-b136: seven concepts from the quant folder (new bots only)
+- core/predmkt/empirical.py: filtered historical simulation (b126/b127) and FHS with
+  Generalized-Pareto tails (EVT, b124/b125). Returns are de-meaned first: the unit test
+  showed the window's own trend shifting a 0.63 contract to 0.56.
+- core/predmkt/models3.py: 2-state Gaussian HMM variance mixture (b128/b129; closed-form
+  expected variance; fixing the HMM means at 0 made hmmlearn's variances explode, so the default
+  fit is used), hour-of-day/weekend vol profile (b130/b131), Binance order-book imbalance
+  direction (b132/b133), logistic calibration on our own settled snapshots, active only while it
+  beats the market's Brier score on the newest 20% of markets (b134/b135).
+- b136 cross-venue arbitrage (venue "both"): Hyperliquid binaryPriceExternal contracts settle on
+  Chainlink's BTC/USD 60s TWAP like Polymarket's Up/Down windows; YES(lower strike) + NO(higher
+  strike) across venues. The runner shares every venue's snapshots and locks the bot's ledger.
+- Sources (read only): Crypto.Quant.AI.Bot.Auto scripts 1, 2, 15/36/56-57, 25/31-32, 58 and the
+  main bot's order-book imbalance study.
+
+## 2026-11-29 — debug pass over the day's new bots (bug fixes only)
+- All 46 bots added since Nov 28 checked live: fresh heartbeats, no errors since the 14:23 restart;
+  open positions' stops/targets on the right side (incl. the mirrored anti-bots); event bots dry-run
+  on real past data with a fake context (b72 on the Oct 28 FOMC, b100 on Nov 24, b47 at the current
+  hour) -- all produce the intended orders; b97/b114 gates verified on live pairs.
+- b47: the daily rebalance needed the snapshot from EXACTLY 24h earlier; one missed hourly cycle (a
+  stalled pass, a restart) skipped the day. Now takes the nearest snapshot within 2h. Rule unchanged.
+- b100: the 168h hold expired at the same minute as the next Tuesday's decision, so the old position
+  could block the new week's signal. Hold 166h.

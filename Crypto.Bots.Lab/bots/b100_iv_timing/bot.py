@@ -7,7 +7,7 @@ Weekly, at Monday's daily close (00:xx UTC Tuesday), per coin:
   tercile   of the spread against its previous 365 days (causal)
   trade     top tercile (implied vol rich vs realised) -> LONG; bottom tercile -> SHORT; middle ->
             nothing. The sign was chosen on the first half of the replay and judged on the second.
-  exit      7-day time stop; disaster stop 3 x ATR(14, daily); 1% risk x control.
+  exit      7-day time stop (166h, so it is closed before the next Tuesday's decision); disaster stop 3 x ATR(14, daily); 1% risk x control.
 Evidence (research/ports/iv_timing_replay.py, Binance daily + Deribit DVOL 2021+, 331 weekly
 trades): +0.01% per trade after costs (t 0.02); second half +0.08% (t 0.12). No edge -- a
 data-collection bot, kept because nothing else in the lab uses implied volatility.
@@ -20,7 +20,7 @@ import pandas as pd
 TAG = "iv_timing"
 URL = "https://www.deribit.com/api/v2/public/get_volatility_index_data"
 CONFIG = {"start_equity": 10_000, "cycle": "1d", "cycle_offset_s": 840, "coins": ["BTC", "ETH"],
-          "history_d": 700, "terc_window": 365, "terc_min": 180, "hold_h": 168, "atr_mult": 3.0,
+          "history_d": 700, "terc_window": 365, "terc_min": 180, "hold_h": 166, "atr_mult": 3.0,
           "risk_pct": 0.01}
 
 
