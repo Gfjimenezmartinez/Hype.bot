@@ -6,6 +6,7 @@ after the first fetch only the newest bars are requested. A weight-based
 rate limiter keeps the whole lab well under Hyperliquid's per-IP budget
 (1200 weight/min), leaving room for the old bot on the same machine.
 """
+import json
 import os
 import pickle
 import threading
@@ -236,6 +237,40 @@ def spot_markets(ttl_s=300):
 # (lab was down at :59, a new listing, and always in the replay, which never starts the thread).
 _fund_snap = {}             # hour index -> (sample_ms, {coin: hourly rate settling at the next hour})
 SNAP_MAX_AGE_MS = 120_000   # a snapshot taken more than 2 min before the settlement is not used
+# The live lab also saves the snapshots to disk and reloads them at start: a restart (new bots
+# are loaded that way) between the :59 snapshot and the pass that books the hour otherwise
+# sent EVERY open position to fundingHistory -- the 10:10 restart on 2026-11-29 spent ~6,300
+# weight (20 min of budget) on it and left stops unchecked for up to 80 min.
+SNAP_DISK_HOURS = 6
+_snap_path = None           # set by start_funding_snapshots (live lab only; replays/tests never touch disk)
+
+
+def _save_snaps():
+    if not _snap_path:
+        return
+    keep = {str(h): v for h, v in _fund_snap.items() if h >= max(_fund_snap) - SNAP_DISK_HOURS}
+    try:
+        tmp = _snap_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(keep, f)
+        os.replace(tmp, _snap_path)
+    except OSError:
+        pass
+
+
+def load_snaps(path):
+    """Reload saved snapshots (hours not already in memory)."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError):
+        return 0
+    n = 0
+    for h, (t, rates) in raw.items():
+        if int(h) not in _fund_snap:
+            _fund_snap[int(h)] = (int(t), {k: float(v) for k, v in rates.items()})
+            n += 1
+    return n
 
 
 def snapshot_funding():
@@ -256,6 +291,7 @@ def snapshot_funding():
     _fund_snap[h] = (t0, rates)
     for k in [k for k in _fund_snap if k < h - 48]:
         del _fund_snap[k]
+    _save_snaps()
     return h
 
 
@@ -268,8 +304,13 @@ def settled_funding(coin, settle_ms):
     return snap[1].get(coin)
 
 
-def start_funding_snapshots():
-    """Live lab only (run_all.py): background thread, snapshots at :59:00 and :59:40."""
+def start_funding_snapshots(path=None):
+    """Live lab only (run_all.py): background thread, snapshots at :59:00 and :59:40, saved to
+    `path` (default ~/.cryptobotslab/funding_snapshots.json) and reloaded from it now."""
+    global _snap_path
+    _snap_path = path or os.path.join(os.path.expanduser("~"), ".cryptobotslab", "funding_snapshots.json")
+    load_snaps(_snap_path)
+
     def loop():
         while True:
             t = time.time()
