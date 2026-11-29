@@ -60,6 +60,16 @@ fills; it has no keys and cannot place a real order.
 | `b46_imitate_leaders` | **Trade like the copy leaders**: a frozen model of when b34–b43's leaders open positions (a year of their fills, 4,491 entries); each hour, enter a coin whose P(leader long/short) clears the 99.5th percentile of training scores | 1h | 24h time stop; stop 3× 24h vol (5–25%) | 1% risk, flat (controller off); shadow book | imitation ML: research/copytrade/imitate_study.py (AUC 0.66, test trades not better than random) |
 | `b47_crowd_fade_oi` | **Crowd fade on open interest, BTC-hedged**: daily, crowd = 24h change in ln OI × sign of the 24h move; short the top quintile, long the bottom, BTC hedge to zero net beta | 1h snapshots, daily rebalance | 25% disaster stop, 30% band | 1.5x gross | new: research/alpha/oi_flow.py (IC −0.088, t −3.0, BH pass, both halves; only 10 days). Pre-registered kill rule in bot.py |
 | `b48_meanrevert_evt` | **b8 with extreme-value stops**: same signal, filters, target and ratchet as b8; stop at the GPD-fitted 95th percentile of the coin's worst 3-day move against the side (730 days, peaks over the 90th pct), 1-35% | 1d | POT/GPD stop, b8's target (>= 0.5R), ratchet, 3d | 1% x control, max 5 | new: research/evt/evt_stops.py (Sharpe 0.78 -> 1.11 Binance, 2.64 -> 3.37 HL; CVaR per day ~halved; gain P<=0: 0.17 / 0.01) |
+| `b52_listing_fade` | **New-listing fade, BTC-hedged**: when a new perp appears, short it vs long BTC (equal notional) at the close of its first full day; a missed 24h window is skipped | 1h | 30% stop per leg, 30-day hold | 10% equity per leg, max 8 packages | new: research/onchain/listing_drift.py (149 HL listings since 2023-09: median -18.6% vs BTC over 30d, 70% negative; but unstopped shorts lose on the 5-9x tail -- with the 30% stop +2.9%/trade, t ~1.0, 2024-25 only) |
+| `b53_pca_statarb` | **PCA statistical arbitrage** (Avellaneda & Lee 2010): top-3 eigenportfolios of 30 liquid perps (720 h); OU fit on each coin's cumulative residual (240 h, half-life <= 48 h); short s > 1.25, long s < -1.25, close at -0.5 / +0.75; BTC leg hedges beta | 1h | 15% disaster stop; exits on s | 10% equity per name, max 10 | new: textbook equity stat-arb; residual keeps its drift (scratch sim: SNR 3.4 vs 2.0 for the intercept form) |
+| `b54_variance_ratio` | **Variance-ratio regime switch** (Lo & MacKinlay 1988): per coin, VR(5) on 180 daily returns, robust z*; z* > 1.645 follow the 20d trend, z* < -1.645 fade the 5d move, else flat | 1d | 25% disaster stop | 10% annualised risk per name (cap 50%) | new |
+| `b55_meanvar_trend` | **Mean-variance trend** (Markowitz + Ledoit-Wolf 2004 shrinkage): trend signals (20/60/120d signs) on 20 liquid perps, w = Sigma^-1 mu, 20% ex-ante vol, +-50% per coin, 2x gross | 1d | 30% disaster stop | joint, risk-budgeted | new: b10's idea sized jointly across correlated coins |
+| `b56_max_lottery` | **MAX lottery factor** (Bali, Cakici & Whitelaw 2011): weekly, short the 5 highest MAX5 (mean of 5 biggest daily gains in 30d), long the 5 lowest, inverse-vol, 1.5x gross | 1d (Mon) | 30% disaster stop | inverse-vol | new: right-tail only, vs b11's total vol |
+| `b57_btc_leadlag` | **BTC lead-lag catch-up**: after a > 2.5-sigma BTC 15m move, buy/sell the 3 alts lagging their beta-implied move most (gap > 1.5 residual sigma) in BTC's direction | 15m | 6 sigma stop, 1 h time stop | 0.5% risk, max 6 | new |
+| `b58_hour_seasonality` | **Hour-of-day seasonality**, re-estimated hourly on 6 majors' last 3,000 1h bars: trade the hour now opening only if \|t\| >= 2.5 and both sample halves agree | 1h | 4 sigma stop, 1 h time stop | 0.5% risk | new; at launch no coin-hour qualified (logs t-stats each hour) |
+| `b63_fade_hot_vaults` | **Fade the hot vaults**: every 28 days pick the 10 Hyperliquid vaults with the best last month (stats-data, TVL >= $50k, >= 120 d, no HLP); hold the INVERSE of their combined book (mean notional / vault equity), coins >= 1% of equity | 1h | 25% disaster stop on the mid | lab caps 1x/coin, 3x gross | new: research/onchain/vault_rotation.py (727 vaults, 25 periods: top-10 trailing-4w vaults -6.8% next 4w, t -1.8, vs all -1.6%; rank IC ~0) |
+| `b72_fomc_follow` | **FOMC first-move follow** (macro-event bot): at 16:00 NY on a scheduled FOMC decision day, take the side of BTC's and ETH's move since the 14:00 statement (press conference digested); dates in its fomc_dates.csv | 1h | 6h time stop; 4% disaster stop (wider than any historical path) | 1% risk, BTC + ETH | new: research/macro/macro_events_study.py, the only one of 12 NFP/CPI/FOMC tests to pass (+0.50%/meeting net, q 0.025, 39 meetings) -- but fading: 2025 +0.06%, 2026 -0.65% |
+| `b73_quiet_breakout` | **Quiet-range breakout, both ways**: on 4h bars, a close beyond the prior 30-bar range while the coin's 5-day realised vol is in its own bottom 10% (180-day history) -- the firm's crash/squeeze payoff | 4h | range-side stop 1-15%, to entry at +1R, 120h time stop | 1% x control, max 6 (quietest first), 40 perps | new: research/volbreak/vol_breakout.py (Binance +0.113R t 1.69 vs every breakout +0.044R; HL +0.84R; +1.23R when BTC then moved >10%) |
 
 ### By strategy family
 
@@ -70,7 +80,7 @@ fills; it has no keys and cannot place a real order.
 | Squeeze / crowding | b9 (parent's crowded-short squeeze), b18 (funding-crowding fade) | squeeze long only vs fade either crowded side |
 | Carry | b6 (spot-perp hedged), b12 (cross-sectional perps), b28 (HL vs CEX funding spread) | hedged by its own spot vs by the other side of the book vs relative to other venues |
 | Factor / regime | b11 (low-vol), b14 (regime switching) | cross-sectional anomaly vs time-series regime |
-| Structure / events | b20 (support-break short), b21 (weekly RSI short), b22 (token-unlock pre-fade) | price levels vs indicator regime vs known supply events |
+| Structure / events | b20 (support-break short), b21 (weekly RSI short), b22 (token-unlock pre-fade), b52 (new-listing fade) | price levels vs indicator regime vs known supply events |
 | Positioning (HL census) | b25 (liquidation magnet), b26 (crowding fade), b27 (smart-money flow) | where forced orders sit vs who is crowded vs who is informed |
 | Execution | b24 (= b7 + maker-first fills) | compare to b7 directly: same signals, different fills |
 | Momentum v2 | b33 (= b7 shorts-only, fixed stop/target/slot order) | compare to b7 directly: same signal, corrected statistics |
@@ -149,6 +159,29 @@ positions, survives restarts), `heartbeat.json` and `bot.log`.
 
 The first loop after a start takes ~6 min while history loads (rate-limited to
 leave API room for the parent bot); later ticks take seconds.
+
+## Prediction markets (`predbots/`, `run_predmkt.py`) -- b64-b71, paper only
+
+Binary "will the price be up / above X at time T" contracts on two venues, same four
+strategies on each so the venues compare like for like:
+
+| strategy | Polymarket | Hyperliquid | idea |
+|---|---|---|---|
+| fair_value | b64 | b65 | buy any side >= 4c (after fees) below the model's fair value |
+| late | b66 | b67 | last 20% of the window, likely winner only, >= 1.5c below fair |
+| momentum | b68 | b69 | early in the window, bet a >= 1-sigma move continues (ML data source) |
+| maker | b70 | b71 | rest bids 3c under fair on both sides, no taker fee |
+
+- **Polymarket:** BTC/ETH/SOL/XRP Up or Down, 5m/15m/1h/4h/daily, resolved on Chainlink's
+  60s TWAP (end >= start). Taker fee shares*rate*p*(1-p): rate 0.05 on 5m/15m, 0.01 otherwise.
+- **Hyperliquid HIP-4:** daily recurring BTC/ETH/SOL/HYPE binaries (06:00 UTC, mark >= target),
+  deployer threshold markets (5m to weekly) and touch markets. No fee to open.
+- Fair value: `core/predmkt/pricing.py` (lognormal, Binance 1m volatility, TWAP-aware), capped
+  at 97% confidence. Fills: `core/predmkt/book.py` (next-snapshot takes, conservative maker fills).
+- Data: `~/.cryptobotslab/collect/predmkt/` (every book + model value), `predmkt_settle/`
+  (results). Score: `python predmkt_board.py`. Health: `python health.py` (predmkt lines).
+- Going live later needs a venue key (Polymarket API key / Hyperliquid agent wallet) and
+  a separate, reviewed executor -- nothing in this folder can place an order.
 
 ## Layout
 

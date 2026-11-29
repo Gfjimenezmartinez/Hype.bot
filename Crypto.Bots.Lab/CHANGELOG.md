@@ -240,6 +240,17 @@ Any parameter change goes in a new bot folder instead.
   (re-walk matches replay R at corr >= 0.99). b21: worse (-0.087R/trade, t -2.2; its ATR stops are
   already wide) -> no twin. b8: better per unit of tail risk on both venues -> new bot b48.
 
+## 2026-11-28 — on-chain studies, b52
+- research/onchain/listing_drift.py: every HL perp listing since 2023-09 (delisted included), coin vs BTC from the
+  first full day's close. Medians negative at every horizon; means only from 2025. Shorts must be stopped: the
+  unstopped average short loses ~10% to a few 5-9x listings. New bot b52_listing_fade (see README).
+- research/onchain/vault_rotation.py: vault performance does NOT persist. Top-10 vaults by trailing 4w return
+  made -6.8% the next 4w (t -1.82, 25 periods), all vaults -1.6%, bottom-10 +2.1% (t 0.3, two outliers); rank IC ~0.
+  Re-picking copy leaders by recent returns would lose; the frozen b34-b43 leaders were picked on whole-history
+  consistency instead (not tested here). New bot b63_fade_hot_vaults takes the other side of the hot vaults.
+- New quant bots b53-b58 (see README): PCA stat-arb, variance-ratio regime switch, Ledoit-Wolf
+  mean-variance trend, MAX lottery factor, BTC lead-lag catch-up, hour-of-day seasonality.
+
 ## 2026-11-29 — whole-lab promotion test; the firm runs the alpha book (paper); two studies, no new bots
 - firm/promotion.py: one Benjamini-Hochberg family (q 0.10) over every bot's BTC-hedged alpha;
   PROVEN without a family discovery -> UNCONFIRMED. A bot's p enters only once it has 50 trades /
@@ -255,3 +266,32 @@ Any parameter change goes in a new bot folder instead.
 - research/ou/ou_hold.py: b8's hold set from each coin's OU half-life (~6 days) vs fixed 72h, on b8's
   replayed shadow trades (re-walk corr 0.99). Half-life and 2x half-life both worse on both venues
   (-0.003R / -0.009R); fixed 48h better on Binance (t 1.75) but worse on HL -> no b8 twin.
+
+## 2026-11-29 — prediction-market bots b64–b71 (new process, nothing else changed)
+- New folder `predbots/` and process `run_predmkt.py` (wrapper `start_predmkt.ps1`, added
+  to `keepalive.ps1`). The lab's `run_all.py` does not load these bots; no lab restart.
+- Four strategies (`core/predmkt/strategies.py`: fair_value, late, momentum, maker), each
+  run as two bots with identical parameters: Polymarket Up/Down (b64/b66/b68/b70) and
+  Hyperliquid HIP-4 outcomes (b65/b67/b69/b71).
+- Pessimistic paper fills (`core/predmkt/book.py`): takes execute on the next book
+  snapshot; maker bids fill only when a seller reaches them. Polymarket taker fee
+  rate*p*(1-p) read per market; Hyperliquid settlement fee assumed 0.07%/0.14%.
+- Model confidence capped at 97% (99% for `late`) after the smoke test showed the
+  lognormal model far too sure about far-away touches.
+- Every book snapshot + model fair value recorded to `collect/predmkt/`, results to
+  `collect/predmkt_settle/` (calibration and ML training data). `predmkt_board.py`
+  scores the bots and checks calibration; `health.py` checks the runner.
+- Hyperliquid weight budget 100/min for this process, one thread per venue: the smoke
+  test hit an IP-wide 429 whose back-off froze both venues for ~11 min.
+
+## 2026-11-29 — two gap-filling bots for the firm: b72 (FOMC follow) and b73 (quiet breakout)
+- research/macro/macro_events_study.py: 12 pre-registered tests (NFP / CPI / FOMC x pre-drift, day,
+  first-move follow 6h / 24h) on BTC+ETH 1h bars 2022-26 vs the same rule on ordinary days; BH
+  across the 12. Only FOMC FOLLOW6 passed (+0.50%/meeting net, q 0.025, both halves, BTC and ETH,
+  every neighbouring setting positive) -> b72. Fading by year; without the 3 best meetings +0.23%.
+  Release dates: research/macro/data/ (BLS archive for NFP, the main repo's BLS/Fed date files).
+- research/volbreak/vol_breakout.py: 30-bar 4h breakout with vs without a relative-quiet filter.
+  Quiet: +0.113R (t 1.69) vs control +0.044R on Binance, +0.84R vs +0.14R on HL, hedged alpha > 0
+  on both, and +1.23R on trades before a >10% BTC move -> b73. The gain over the control is all in
+  the second half of the Binance sample.
+- Numbered b72/b73: b64-b71 are the prediction-market bots in predbots/ (another session).
