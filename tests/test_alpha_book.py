@@ -71,3 +71,19 @@ def test_promotion_grades_btc_exposure_as_beta_not_proven():
     assert pr.grade_trades(r, base, (0.01, 0.2))[0] == "BETA"        # profitable, but not after the hedge
     assert pr.grade_trades(r, base, (0.35, 3.0))[0] == "PROVEN"
     assert pr.grade_trades(r, base, (np.nan, np.nan))[0] == "BETA"   # no hedged evidence -> not proven
+
+
+def test_venue_check_flags_negative_alpha_on_the_traded_venue(tmp_path, monkeypatch):
+    run = tmp_path / "replay" / "runs" / "r1"
+    hist = tmp_path / "replay" / "hist"
+    hist.mkdir(parents=True)
+    days = pd.date_range("2026-01-01", periods=120, freq="D")
+    rng = np.random.default_rng(3)
+    btc = pd.DataFrame({"c": 30_000 * np.cumprod(1 + rng.normal(0, 0.02, 120))}, index=days)
+    btc.to_pickle(str(hist / "BTC_1d.pkl"))
+    for bot, drift in (("bGood", 0.004), ("bBad", -0.004)):
+        eq = 10_000 * np.cumprod(1 + rng.normal(drift, 0.005, 120))
+        write_eq(str(run / bot / "shadow" / "equity.csv"), 120, eq)
+    monkeypatch.setattr(ab, "HL_REPLAY", str(run))
+    t = ab.venue_check(["bGood", "bBad", "bMissing"])
+    assert t["bGood"] > 2 and t["bBad"] < -2 and "bMissing" not in t
