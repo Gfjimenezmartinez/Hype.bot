@@ -36,7 +36,7 @@ def bot_rows():
                     "R_95ci": f"[{r.mean() - 1.96 * se:+.2f}, {r.mean() + 1.96 * se:+.2f}]" if n > 1 else "",
                     "net_$": round(t["net"].sum(), 2) if n else 0.0, "fees_$": round(t["fee"].sum(), 2) if n else 0.0,
                     "edge_at_entry": round(t["edge_at_entry"].astype(float).mean(), 3) if n else None,
-                    "equity": hb.get("equity")})
+                    "equity": hb.get("equity"), "ml": hb.get("ml_status"), "ml_n": hb.get("ml_labeled")})
     return pd.DataFrame(out)
 
 

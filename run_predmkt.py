@@ -39,6 +39,7 @@ from core.paths import atomic_write, data_root               # noqa: E402
 from core.predmkt import feeds, hlout, polymarket, pricing   # noqa: E402
 from core.predmkt.book import BinaryBook, mid_of             # noqa: E402
 from core.predmkt.mathbots import ALLOW_BOTH, GROUP_STRATEGIES, MATH_STRATEGIES  # noqa: E402
+from core.predmkt.ml import PredML  # noqa: E402
 from core.predmkt.mathbots2 import MATH2_STRATEGIES  # noqa: E402
 from core.predmkt.anti import anti as anti_strategy  # noqa: E402
 from core.predmkt.mathbots3 import CROSS_STRATEGIES, MATH3_STRATEGIES  # noqa: E402
@@ -88,6 +89,8 @@ def load_bots(root):
                     "lock": threading.Lock() if cfg["venue"] == "both" else None,
                     "book": BinaryBook(name, cfg.get("start_equity", 10_000),
                                        allow_both=is_anti or cfg["strategy"] in ALLOW_BOTH)})
+    for b in out:                    # every predbot gets its own shadow ML (logs only, never trades)
+        b["book"].ml = PredML(b["book"].dir)
     books = {b["name"]: b["book"] for b in out}
     for b in out:                    # anti-bots (core/predmkt/anti.py) watch their parent's book
         if b["cfg"]["strategy"] == "anti":
@@ -281,7 +284,10 @@ class Runner:
             try:
                 with b["lock"] or _NOLOCK:
                     b["book"].save()
-                    b["book"].heartbeat(extra={"venue": b["cfg"]["venue"], "strategy": b["cfg"]["strategy"]})
+                    b["book"].heartbeat(extra={
+                        "venue": b["cfg"]["venue"], "strategy": b["cfg"]["strategy"],
+                        "ml_status": b["book"].ml.report.get("status"),
+                        "ml_labeled": b["book"].ml.report.get("n_labeled"), "ml_error": b["book"].ml.last_error})
                     if equity_row:
                         b["book"].log_equity()
             except OSError as e:
@@ -346,6 +352,15 @@ def write_heartbeat(runners, snaps, settles, started):
         pass
 
 
+def retrain_one(bots):
+    """Daily ML retrain, at most one bot per call. Runs in the main thread, never in a venue
+    loop, and not in bgfit (its one worker belongs to the pricing models)."""
+    now_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    for b in bots:
+        if b["book"].ml.maybe_retrain(now_iso):
+            return
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--minutes", type=float, default=0)
@@ -362,6 +377,7 @@ def main():
         t.start()
     while any(t.is_alive() for t in threads):
         write_heartbeat(runners, snaps, settles, started)
+        retrain_one(bots)
         for t in threads:
             t.join(timeout=15)
     snaps.flush()
