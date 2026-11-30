@@ -450,3 +450,29 @@ Any parameter change goes in a new bot folder instead.
 - The 1 ATR floor on the Countback Line trail (b88, b89, b90, b96) is a rule change, not a bug
   fix: the live trail matches the bots' written rules. It is being replayed in a separate copy of
   the lab (run 2026-11-29_1834). Live core/ta.py is unchanged; if it helps, it becomes new bots.
+
+## 2026-11-29 18:36 - shadow ML for every prediction-market bot (logging only, trading rules unchanged)
+- All 52 predbots now have their own shadow ML (core/predmkt/ml.py, attached in run_predmkt.load_bots).
+  Before this, none did. Bots in bots/ already get core/ml.py from core/runner.py.
+- Each new position logs the features known when its order was decided, the all-in break-even price
+  and the model's probability to signals.csv. Older trades are not used for training: their logged
+  fair/edge can be averaged over later fills.
+- It does not use core/ml.py's AUC test, because a binary's price alone predicts its win rate. The
+  break-even price is a fixed offset. SIGNAL needs better out-of-sample log loss than that offset
+  plus an intercept (one-sided sign-flip test over expiry-hour totals, p < 0.10, 12+ test hours).
+  Every bot is tested daily, so some SIGNALs will be luck.
+- Arbitrage bots: it grades each leg's outcome, not the package.
+- Retraining is daily, one bot at a time, in the main thread (not in the venue loops or bgfit).
+  ML errors are caught and shown as ml_error in the bot's heartbeat. predmkt_board.py shows ml and ml_n.
+- run_predmkt was restarted at 18:36 to load this.
+
+## 2026-11-29 — safe one-time lab restart; GARCH and HMM replay results
+- safe_restart.py stops only run_all.py (start_lab.ps1 restarts it 60s later), and only when every check
+  holds: time window and deadline, one lab process under the wrapper, required commits present and newer
+  than the running lab, no newer uncommitted lab code, expected bot count and clean imports, recent
+  funding snapshots, a finished pass. Then it verifies the new process, bot count and first pass.
+  --dry-run makes every check and stops nothing. Task CryptoBotsLab-SafeRestart runs it once, Mon Nov 30
+  1:10pm PST, giving up untouched at 3:52pm (b137-b140, b47, b100). Log: logs/safe_restart.log.
+- b102 (GARCH quiet test) replay: +0.050R (1,617 trades) vs +0.044R for every breakout (5,888) and
+  +0.113R for b73's filter (1,473). b103 (HMM) replay: Sharpe 0.66, maxDD -46% vs b14's 0.99, -37%
+  over 1,791 days. Neither beats its original; both stay as paper comparisons.
