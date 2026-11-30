@@ -433,3 +433,20 @@ Any parameter change goes in a new bot folder instead.
 - Known issue, not fixed: b136 (cross-venue arbitrage) legs fill independently. Its first 4
   settled legs were not hedged (one leg missing, or 56 vs 6.9 shares), so its P&L so far is
   unhedged directional exposure, not arbitrage.
+
+## 2026-11-29 - b88-b96 replay results; correction to the b137-b140 entry (no code change)
+- CORRECTION: the b137-b140 main-book returns above are NOT 4.8-year results. Every one hit the
+  25% circuit breaker and stopped opening trades: b139 2022-05-16, b137 2022-06-27, b140
+  2023-11-12, b138 2023-11-26. The shadow books ran the full period, but they are uncapped and can
+  hold many positions at once, so their returns are not a guide to real-money returns. The mean R
+  figures are the report's, which weight days equally, not trades.
+- b88-b96 (Binance 2022-2026, run 2026-11-29_1206): no proven edge. 7 of 9 main books hit the
+  breaker (b92 2022-03-01, b88 2022-03-16, b93 2022-04-19, b96 2022-08-30, b94 2022-09-16, b90
+  2022-09-24, b95 2025-02-25). Full-period main books: b89 +9.6% (117 trades, t 0.09) and b91
+  +3.9% (94 trades, t 1.09). Best shadow book: b90, MAYBE (+263%, max drawdown -50%, deflated
+  Sharpe 0.40; +0.075R per trade but -0.01R when days are weighted equally, t -0.3). b92's shadow
+  book loses significantly (t -3.9, passes BH 10%), in line with b122 (support/resistance
+  bounce, t -4.5). Also graded LOSES: b93's shadow book (t -2.2) and b88's main book (t -1.4).
+- The 1 ATR floor on the Countback Line trail (b88, b89, b90, b96) is a rule change, not a bug
+  fix: the live trail matches the bots' written rules. It is being replayed in a separate copy of
+  the lab (run 2026-11-29_1834). Live core/ta.py is unchanged; if it helps, it becomes new bots.
