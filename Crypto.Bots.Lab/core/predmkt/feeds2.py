@@ -8,6 +8,7 @@
 import math
 import time
 
+from core.predmkt import bgfit
 from core.predmkt.feeds import BN_FUT, BN_MAX_BARS, _get, _s
 
 _kl, _garch, _dvol, _hawkes = {}, {}, {}, {}
@@ -38,21 +39,7 @@ def garch_var_per_s(coin, horizon_s, ttl=600):
     (Crypto.Quant.AI.Bot.Auto/30_live_executor.py _btc_vol_ratio). A fit that did not converge
     is rejected (the main bot's 2026-11-27 fix): None is returned, and the bot skips."""
     import numpy as np
-    hit = _garch.get(coin)
-    if not hit or time.time() - hit[0] > ttl:
-        res = None
-        d = _get(f"{BN_FUT}/klines", {"symbol": f"{coin}USDT", "interval": "1m", "limit": BN_MAX_BARS})
-        if d and len(d) > 300:
-            c = np.array([float(k[4]) for k in d[:-1]])
-            r = np.clip(1000 * np.diff(np.log(c)), -250, 250)    # 0.1bp units: 1m returns in % are too small to fit
-            try:
-                from arch import arch_model
-                fit = arch_model(r, mean="Zero", vol="GARCH", p=1, q=1, dist="t").fit(disp="off", show_warning=False)
-                res = fit if fit.convergence_flag == 0 else None
-            except Exception:
-                res = None
-        _garch[coin] = hit = (time.time(), res)
-    res = hit[1]
+    res = bgfit.cached(("garch", coin), ttl, lambda: _garch_fit(coin))
     if res is None or horizon_s <= 0:
         return None
     steps = max(1, int(round(horizon_s / 60)))
@@ -60,6 +47,21 @@ def garch_var_per_s(coin, horizon_s, ttl=600):
     path = res.forecast(horizon=h, reindex=False).variance.values[-1]
     total = float(path.sum()) + float(path[-1]) * max(0, steps - h)    # beyond 2 days: flat
     return total / 1e6 / (steps * 60.0)
+
+
+def _garch_fit(coin):
+    import numpy as np
+    d = _get(f"{BN_FUT}/klines", {"symbol": f"{coin}USDT", "interval": "1m", "limit": BN_MAX_BARS})
+    if not d or len(d) <= 300:
+        return None
+    c = np.array([float(k[4]) for k in d[:-1]])
+    r = np.clip(1000 * np.diff(np.log(c)), -250, 250)    # 0.1bp units: 1m returns in % are too small to fit
+    try:
+        from arch import arch_model
+        fit = arch_model(r, mean="Zero", vol="GARCH", p=1, q=1, dist="t").fit(disp="off", show_warning=False)
+    except Exception:
+        return None
+    return fit if fit.convergence_flag == 0 else None
 
 
 def implied_var_per_s(coin, ttl=300):
@@ -85,7 +87,7 @@ def implied_var_per_s(coin, ttl=300):
     return (v / 100.0) ** 2 / (365.0 * 86400.0) if v else None
 
 
-def hawkes_jump_params(coin, ttl=1800):
+def _hawkes_compute(coin, ttl=0):
     """Jumps = 1m returns beyond 3x the trailing 60-bar std over the last ~16.7h (the rule of
     feeds.jump_params / 51_hawkes_cascade_model.py). A Hawkes fit gives the CURRENT jump rate,
     which relaxes back to its mean at rate beta - alpha. Rates per second. None if < 8 jumps,
@@ -117,3 +119,8 @@ def hawkes_jump_params(coin, ttl=1800):
                       "rms_j": math.sqrt(sum(x * x for x in sizes) / len(sizes)), "n_jumps": len(times)}
     _hawkes[coin] = (time.time(), params)
     return params
+
+
+def hawkes_jump_params(coin, ttl=1800):
+    """Background-fitted (core/predmkt/bgfit.py) Hawkes jump parameters; None until ready."""
+    return bgfit.cached(("hawkes", coin), ttl, lambda: _hawkes_compute(coin))

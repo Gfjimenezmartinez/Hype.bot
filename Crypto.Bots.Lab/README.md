@@ -79,8 +79,8 @@ fills; it has no keys and cannot place a real order.
 | `b99_ml_direction` | **ML direction** (main bot's 23/24/25): confidence-gated logistic regression on daily features, per-coin threshold by CV, permutation gate, monthly refit | 1d | 24h, 2 x ATR stop | 1% x control, max 6 | walk-forward replay -0.02%/trade (527), gate passes 11% of coin-months |
 | `b100_iv_timing` | **Implied-vol timing**: Deribit DVOL minus 30d realised vol, causal terciles; top -> long, bottom -> short BTC/ETH weekly | 1d (Mon) | 7 days, 3 x ATR stop | 1% x control | replay +0.01%/trade (331), no edge |
 | `b101_hawkes_cascade` | **Hawkes cascade** (main bot's 51): self-exciting jump intensity per direction, ratio >= 3 one way -> trade that way | 1d | 5 days, 2 x ATR stop | 1% x control, max 6 | replay +0.077R (656, t 1.3); up-cascade longs +0.21R |
-| `b102_garch_quiet_breakout` | **b73 with a GARCH(1,1) quiet test** (main bot's 65): one-step vol forecast in the bottom 10% of its last 30 days | 4h | as b73 | as b73 | twin of b73 (replay pending) |
-| `b103_hmm_regime` | **b14 with a hidden Markov model** instead of a Gaussian mixture (main bot's 15/56/57) | 1d | as b14 | as b14 | twin of b14; b14's same-code replay Sharpe 0.99 (HMM pending) |
+| `b102_garch_quiet_breakout` | **b73 with a GARCH(1,1) quiet test** (main bot's 65): one-step vol forecast in the bottom 10% of its last 30 days | 4h | as b73 | as b73 | twin of b73: replay +0.050R (1,617 trades) vs b73's filter +0.113R and no filter +0.044R -- the GARCH test adds nothing |
+| `b103_hmm_regime` | **b14 with a hidden Markov model** instead of a Gaussian mixture (main bot's 15/56/57) | 1d | as b14 | as b14 | twin of b14: same-code replay 20.3%/yr, Sharpe 0.66, maxDD -46% vs b14's 27.9%, 0.99, -37% -- worse |
 | `b112_anti_chart_patterns` | **Anti-b98**: every chart-pattern trade mirrored (the failed-breakout trade) | 1h | b98's exits swapped | as b98 | data collection |
 | `b113_anti_momentum` | **Anti-b7**: the momentum screener's trades mirrored | 15m | b7's exits swapped | as b7 | data collection (b7 is the worst main book live) |
 | `b114_anti_pairs_kalman` | **Anti-b97 = spread continuation**: same signal, direction flipped, stop at b97's target, target at b97's stop | 1h | 168h | as b97 | replay mirror +0.02%/package, 68% wins (about break-even) |
@@ -132,6 +132,11 @@ Every bot (except the portfolio bots b4/b6) has a second $10,000 **shadow** book
 ignoring position caps. That collects data faster, the same way the parent's shadow bot does. Every signal is logged with
 the same feature vector (`core/features.py`). Each bot trains **its own** model daily once it has 40 graded signals
 (time-ordered split, permutation test, FLAT unless significant). The model logs a win probability but never gates a trade.
+
+Prediction-market bots have their own version (`core/predmkt/ml.py`), attached to every predbot by `run_predmkt.py`, so new
+ones get it automatically. A contract's price already predicts its win rate, so that model starts from the all-in break-even
+price and must add something beyond it. Features are taken when the order is decided. The test groups results by expiry hour,
+needs at least 12 different hours, and shows WAITING or FLAT until it passes. It only logs; it never changes a trade.
 
 Every bot starts with **$10,000 paper equity**. Costs are the same as the parent's
 studies: 0.045% perp / 0.07% spot taker fee plus 0.02% slippage per side, real

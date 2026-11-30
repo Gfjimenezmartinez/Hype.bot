@@ -69,6 +69,8 @@ def test_regime_volatile_state_spreads_the_price(monkeypatch):
     monkeypatch.setattr(models3, "_hmm_fit", lambda c: fit([1.0, 0.0]))
     p_calm = models3.regime_prob(_m(kind="above"), fv)
     monkeypatch.setattr(models3, "_hmm_fit", lambda c: fit([0.0, 1.0]))
+    from core.predmkt import bgfit
+    bgfit.clear()                                        # new model: drop the cached fit
     p_wild = models3.regime_prob(_m(kind="above"), fv)
     assert p_calm < p_wild < 0.5
 

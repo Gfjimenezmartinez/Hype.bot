@@ -20,7 +20,7 @@ import time
 
 import numpy as np
 
-from core.predmkt import feeds2, pricing
+from core.predmkt import bgfit, feeds2, pricing
 
 TAIL_Q = 0.10
 VOL_BARS = 60
@@ -129,7 +129,9 @@ def prob(m, fv, evt=False):
     S, K, tau = fv["S"], fv["K"], fv["tau"]
     if not (S and K and tau > 0):
         return None
-    smp = samples(m["coin"], tau)
+    iv = _interval(tau)
+    k = max(1, _bucket(int(round(tau / feeds2.IV_STEP_S.get(iv, 86400)))))
+    smp = bgfit.cached(("fhs", m["coin"], iv, k), 900, lambda: samples(m["coin"], tau))
     if smp is None or not smp["sigma_now"] > 0:
         return None
     scale = smp["sigma_now"] * math.sqrt(smp["k"])

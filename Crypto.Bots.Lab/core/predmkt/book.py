@@ -58,6 +58,8 @@ class BinaryBook:
         self.resting = {}            # "mid|side" -> maker bid
         self.n_trades, self.realized = 0, 0.0
         self.marks = {}              # market id -> {side: bid} for equity
+        self.ml = None               # shadow ML (core/predmkt/ml.py), set by the runner; only logs
+        self.snaps = {}              # market id -> latest snapshot (kept only for the ML's features)
         if os.path.exists(self.path):
             s = json.load(open(self.path))
             self.cash, self.start_equity = s["cash"], s["start_equity"]
@@ -97,6 +99,9 @@ class BinaryBook:
     def markets_open(self):
         return {mid_of(k) for k in self.positions}
 
+    def _ml(self, m, side, px, how, info):
+        return self.ml.decide(m, self.snaps.get(m["id"]), side, px, how, info, time.time()) if self.ml else None
+
     # ---------------------------------------------------------------- orders
     def take(self, m, side, limit, usd=None, info=None, shares=None):
         if any(o["mid"] == m["id"] and o["side"] == side for o in self.pending):
@@ -104,7 +109,8 @@ class BinaryBook:
         self.pending.append({"mid": m["id"], "side": side, "limit": float(limit),
                              "usd": None if usd is None else float(usd),
                              "shares": None if shares is None else float(shares),
-                             "t": time.time(), "info": info or {}})
+                             "t": time.time(), "info": info or {},
+                             "ml": self._ml(m, side, float(limit), "take", info)})
 
     def quote(self, m, side, px, usd, info, alone_at_top):
         """(Re)place this bot's resting bid on one side of one market."""
@@ -114,7 +120,8 @@ class BinaryBook:
             old["seen"] = time.time()
             return
         self.resting[key] = {"mid": m["id"], "side": side, "px": float(px), "usd": float(usd), "t": time.time(),
-                             "seen": time.time(), "alone": bool(alone_at_top), "info": info}
+                             "seen": time.time(), "alone": bool(alone_at_top), "info": info,
+                             "ml": self._ml(m, side, float(px), "make", info)}
 
     def cancel_stale(self, mid, keep_keys):
         for k in [k for k, o in self.resting.items() if o["mid"] == mid and k not in keep_keys]:
@@ -125,7 +132,7 @@ class BinaryBook:
         """A normal book never takes the second side of a market it already holds."""
         return not self.allow_both and self.held(mid) and not self.held(mid, side)
 
-    def _fill(self, m, side, shares, px, fee, how, info):
+    def _fill(self, m, side, shares, px, fee, how, info, ml=None):
         if shares <= 0 or px <= 0:
             return
         cost = shares * px
@@ -153,10 +160,14 @@ class BinaryBook:
                                    "label": m["label"], "end": m["end"], "settle_fee": m.get("settle_fee", 0.0),
                                    "K": m.get("K") if m.get("K") is not None else (info or {}).get("K"),
                                    "info": info}
+            if self.ml:
+                self.ml.record(m, side, how, _iso(self.positions[key]["t"]), ml)
 
     def on_snapshot(self, m, snap):
         """Execute pending takes and check resting bids against a fresh snapshot."""
         mid = m["id"]
+        if self.ml:
+            self.snaps[mid] = snap
         self.marks[mid] = {s: (snap[s]["bid"] or 0.0) for s in ("yes", "no")}
         keep = []
         for o in self.pending:
@@ -170,7 +181,8 @@ class BinaryBook:
                 want = o["shares"] if o.get("shares") is not None else o["usd"] / q["ask"]
                 shares = min(want, q["ask_sz"])
                 if shares >= m.get("min_size", 1):
-                    self._fill(m, o["side"], shares, q["ask"], taker_fee(m, shares, q["ask"]), "take", o["info"])
+                    self._fill(m, o["side"], shares, q["ask"], taker_fee(m, shares, q["ask"]), "take", o["info"],
+                               o.get("ml"))
         self.pending = keep
         for k, o in list(self.resting.items()):
             if o["mid"] != mid:
@@ -183,10 +195,11 @@ class BinaryBook:
             if hit and q["ask_sz"] > 0:
                 shares = min(o["usd"] / o["px"], q["ask_sz"])
                 if shares >= m.get("min_size", 1):
-                    self._fill(m, o["side"], shares, o["px"], 0.0, "make", o["info"])
+                    self._fill(m, o["side"], shares, o["px"], 0.0, "make", o["info"], o.get("ml"))
                     del self.resting[k]
 
     def expire(self, mid):
+        self.snaps.pop(mid, None)
         self.pending = [o for o in self.pending if o["mid"] != mid]
         self.cancel_stale(mid, set())
 
