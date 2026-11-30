@@ -417,3 +417,19 @@ Any parameter change goes in a new bot folder instead.
   stalled pass, a restart) skipped the day. Now takes the nearest snapshot within 2h. Rule unchanged.
 - b100: the 168h hold expired at the same minute as the next Tuesday's decision, so the old position
   could block the new week's signal. Hold 166h.
+
+## 2026-11-29 - b137-b140 (main-bot ports), predbots b144-b151, background model fits
+- b137 Kalman local-linear-trend t-stat (scripts 20/42, forward only), b138 Gaussian-process
+  3-day forecast (37), b139 residual momentum (59), b140 random-forest direction (24).
+  Binance 2022-2026 replay (run 2026-11-29_1437): none has an edge. Shadow books: b137 -98%
+  (5,264 trades, -0.046R), b138 -93% (9,376, -0.002R), b140 -76% (1,283, -0.069R, t -1.75,
+  LOSES). Main books: b137 +9% (104 trades, t 0.65), b139 +4% (t 0.51), b138 -20%, b140 -22%.
+  Kept as data-collection bots; no parameter was changed after the replay.
+- Predbots b144/b145 Gaussian process, b146/b147 copula cross-coin, b148/b149 Kalman-fused spot
+  (late window), b150/b151 Thompson-sampling meta-bot (core/predmkt/models4.py, mathbots4.py).
+- core/predmkt/bgfit.py: GP, HMM, GARCH, Hawkes, FHS and calibration fits run in one background
+  thread; strategies use the last finished fit (none yet = no trade). Fitting inside the venue
+  loops had stalled both for 2+ minutes after a restart.
+- Known issue, not fixed: b136 (cross-venue arbitrage) legs fill independently. Its first 4
+  settled legs were not hedged (one leg missing, or 56 vs 6.9 shares), so its P&L so far is
+  unhedged directional exposure, not arbitrage.

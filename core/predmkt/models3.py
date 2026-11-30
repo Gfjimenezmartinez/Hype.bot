@@ -21,7 +21,7 @@ import time
 
 import numpy as np
 
-from core.predmkt import feeds2, pricing
+from core.predmkt import bgfit, feeds2, pricing
 
 # ---------------------------------------------------------------------- regime (HMM)
 _hmm = {}
@@ -54,7 +54,7 @@ def _hmm_fit(coin, ttl=900):
 
 
 def regime_prob(m, fv):
-    fit = _hmm_fit(m["coin"])
+    fit = bgfit.cached(("hmm", m["coin"]), 900, lambda: _hmm_fit(m["coin"]))
     if fit is None:
         return None
     S, K, tau, tw = fv["S"], fv["K"], fv["tau"], m.get("twap_s", 0.0)
@@ -205,7 +205,8 @@ def _train(venue, ttl=3600, min_markets=150):
 
 
 def calibrated(m, fv, snap):
-    st = _train(m["venue"])
+    st = bgfit.cached(("calib", m["venue"]), 3600, lambda: _train(m["venue"], ttl=0)) or \
+        {"active": False, "reason": "training in the background"}
     if not st.get("active"):
         return None, st
     y, n = snap["yes"], snap["no"]

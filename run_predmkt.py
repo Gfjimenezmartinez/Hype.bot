@@ -42,11 +42,12 @@ from core.predmkt.mathbots import ALLOW_BOTH, GROUP_STRATEGIES, MATH_STRATEGIES 
 from core.predmkt.mathbots2 import MATH2_STRATEGIES  # noqa: E402
 from core.predmkt.anti import anti as anti_strategy  # noqa: E402
 from core.predmkt.mathbots3 import CROSS_STRATEGIES, MATH3_STRATEGIES  # noqa: E402
+from core.predmkt.mathbots4 import GROUP4, MATH4_STRATEGIES, thompson  # noqa: E402
 from core.predmkt.strategies import STRATEGIES as BASE_STRATEGIES  # noqa: E402
 from collectors.store import Stream                          # noqa: E402
 
 hl.WEIGHT_BUDGET_PER_MIN = 100
-STRATEGIES = {**BASE_STRATEGIES, **MATH_STRATEGIES, **MATH2_STRATEGIES, **MATH3_STRATEGIES}
+STRATEGIES = {**BASE_STRATEGIES, **MATH_STRATEGIES, **MATH2_STRATEGIES, **MATH3_STRATEGIES, **MATH4_STRATEGIES}
 SHARED = {}          # every venue's latest snapshots, for cross-venue bots (venue "both")
 SNAP_COLS = ["ts", "venue", "market", "coin", "kind", "K", "start", "end", "dur", "twap_s", "tau", "S", "s2", "fair",
              "yes_bid", "yes_bid_sz", "yes_ask", "yes_ask_sz", "no_bid", "no_bid_sz", "no_ask", "no_ask_sz",
@@ -80,9 +81,10 @@ def load_bots(root):
         cfg = dict(mod.CONFIG)
         if not cfg.get("enabled", True):
             continue
-        is_anti = cfg["strategy"] == "anti"
+        is_anti = cfg["strategy"] in ("anti", "thompson")          # wired to other bots' books below
         out.append({"name": name, "cfg": cfg, "fn": None if is_anti else STRATEGIES[cfg["strategy"]],
-                    "group": cfg["strategy"] in GROUP_STRATEGIES or cfg["strategy"] in CROSS_STRATEGIES,
+                    "group": cfg["strategy"] in GROUP_STRATEGIES or cfg["strategy"] in CROSS_STRATEGIES
+                    or cfg["strategy"] in GROUP4,
                     "lock": threading.Lock() if cfg["venue"] == "both" else None,
                     "book": BinaryBook(name, cfg.get("start_equity", 10_000),
                                        allow_both=is_anti or cfg["strategy"] in ALLOW_BOTH)})
@@ -91,6 +93,11 @@ def load_bots(root):
         if b["cfg"]["strategy"] == "anti":
             parent = books.get(b["cfg"]["anti_of"])
             b["fn"] = (lambda m, s, fv, bk, cfg, parent=parent: anti_strategy(m, s, fv, bk, cfg, parent))
+        elif b["cfg"]["strategy"] == "thompson":   # meta-bot: every same-venue strategy bot is a candidate
+            cands = {o["name"]: o["book"] for o in out
+                     if o["cfg"]["venue"] == b["cfg"]["venue"] and o is not b
+                     and o["cfg"]["strategy"] not in ("anti", "thompson")}
+            b["fn"] = (lambda m, s, fv, bk, cfg, cands=cands: thompson(m, s, fv, bk, cfg, cands))
     return out
 
 
