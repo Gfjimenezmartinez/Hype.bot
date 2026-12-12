@@ -1,204 +1,173 @@
-# Build a Polymarket bot: the technical guide
+# Build a Polymarket bot: getting-started guide (technical)
 
-This is the path we took: a paper bot in our own lab, then a copy on a paper wallet that uses
-Polymarket's real order book (PolySimulator), then a small real-money copy on Polymarket US.
-Each stage answers one question before you risk the next dollar.
+A map of the parts every Polymarket bot needs, in the order we built them: API keys, project setup, data, a timeframe, a backtest, paper trading, position limits, then a small live start. Your own trading rule plugs into step 5. We do not share ours, and nothing here is a strategy.
 
-| Stage | Money | Question it answers |
-|---|---|---|
-| 1. Lab paper bot | none | Does the rule have an edge at real prices? |
-| 2. PolySimulator copy | paper | Do the orders actually fill on a real order book, in time? |
-| 3. Real copy, tiny size | real, capped | Does the edge survive real fills, fees and latency? |
+PDF: [Crypto_Quant_Report_2026-12-12_Polymarket_Bot_Guide_Technical_v2.pdf](Crypto_Quant_Report_2026-12-12_Polymarket_Bot_Guide_Technical_v2.pdf)
 
-Not financial advice. Check which Polymarket you are legally allowed to use where you live
-(international Polymarket and Polymarket US are different exchanges with different books and prices).
+## 0. Accounts and API keys
 
----
-
-## 0. Tools
-
-- Python 3.11+, `requests`, `pandas`, `numpy`, `scipy` (optional).
-- A price feed for the underlying (for crypto up/down markets: spot BTC/ETH/SOL/XRP from any big exchange's public API).
-- Polymarket's public APIs: the Gamma API (market list and metadata) and the CLOB API (order books, prices). Reading them needs no account.
-- Later: a PolySimulator account (paper wallet) and the official order SDK for the exchange you trade on.
-- **Claude Code** as the pair programmer (section 7). It wrote most of our code, tests and reports.
-
-Keep keys in git-ignored files outside the code (`config.*.json`, `.env`) and never print them.
-
----
-
-## 1. Pick one market type and one timeframe
-
-We trade the crypto "Up or Down" markets: will BTC (or ETH, SOL, XRP) end a 15-minute window
-above where it started? They open every 15 minutes, settle fast, and give you hundreds of bets a
-week, which is what you need to measure anything.
-
-**Lesson: one timeframe per bot.** Our first good bot traded 5m, 15m, 1h and 4h markets together.
-Split out, the 15-minute part was the one with the edge. Mixed timeframes hide which part works.
-
----
-
-## 2. The pricing model (fair value vs. the price you pay)
-
-A bet on "Up" pays $1 if the price ends above the start price, else $0. So a share's fair price is the
-probability of "Up". With spot price `S`, window start price `K`, volatility `σ` (annualized) and
-time left `τ` (in years), a no-drift lognormal model gives:
-
-```python
-from math import log, sqrt
-from statistics import NormalDist
-
-YEAR_S = 365 * 24 * 3600
-
-def fair_up(spot, start_price, sigma_annual, seconds_left):
-    """Probability the window ends above its start price (no drift)."""
-    if seconds_left <= 0:
-        return 1.0 if spot > start_price else 0.0
-    d = log(spot / start_price) / (sigma_annual * sqrt(seconds_left / YEAR_S))
-    return NormalDist().cdf(d)
-
-def edge(fair, best_ask):
-    """Expected profit per $1 share if you buy at best_ask."""
-    return fair - best_ask
+```text
+0. accounts + API keys
+   ├─ Polymarket (international) ... order API = the CLOB. Signs with a Polygon wallet
+   │                                 private key; py-clob-client derives your API key,
+   │                                 secret and passphrase from it
+   │                                 (client.create_or_derive_api_creds()).
+   │                                 Reading markets and order books needs NO key.
+   ├─ Polymarket US ................ a separate, US-regulated exchange: its own order book,
+   │                                 prices and rules. Create API keys in your account and
+   │                                 use the official Polymarket US SDK (follow its docs).
+   ├─ PolySimulator ................ paper-money wallet that trades on Polymarket's real
+   │                                 order book. Sign up, copy the API key from the
+   │                                 dashboard. The free plan caps orders per day.
+   ├─ Claude Code .................. AI coding agent for the terminal and VS Code. Install
+   │                                 it, then run `claude` inside your project folder.
+   └─ key hygiene .................. keys live in a git-ignored file (.env), are loaded only
+                                     in live mode, never printed, never logged, never pasted
+                                     into chat. Use a dedicated wallet that holds only money
+                                     you can afford to lose.
+        │
+        ▼
 ```
 
-The bot buys the side whose `edge` is above a minimum (we use about 1 cent after fees), sized by
-how much is offered at that price. Where `σ` comes from (recent realized volatility, options-implied
-volatility, a GARCH fit) is where bots differ. Our reference bot uses implied volatility.
+## 1. Project setup
 
-**Rules we learned the hard way:**
-- Price against the **ask you can actually buy at**, with the depth available, never the mid price.
-- Very cheap longshots (≤10c) and mid-priced favorites behave differently; check calibration by price band
-  before trusting one number for all bets.
-- A filter on an existing bot's bets (price band, hours, time left) is a **virtual test first**:
-  score it on the parent's logged bets. Only build a new bot if it needs data the parent never sees.
-
----
-
-## 3. Stage 1: the paper bot
-
-A paper bot runs the full loop with fake money and real prices:
-
-```
-every few seconds:
-    list open markets (Gamma API)  ->  read each book (CLOB API)
-    read spot + volatility         ->  fair value per side
-    if edge >= min_edge:           ->  "fill" at the real ask, up to the depth shown
-    at settlement:                 ->  pay $1 or $0, write the result
+```text
+1. project setup
+   ├─ python -m venv .venv
+   │  pip install requests pandas numpy py-clob-client python-dotenv
+   ├─ layout
+   │    config.json ........ settings only, NO secrets (timeframe, limits, live=false)
+   │    .env ............... secrets (git-ignored)
+   │    data_loader.py ..... markets, books, prices, results -> local cache
+   │    strategy.py ........ YOUR rule: one market in -> (side, probability) or "no bet"
+   │    backtest.py ........ replays strategy.py on cached history
+   │    paper_broker.py .... fake fills at real prices -> state.json + trades.csv
+   │    live_broker.py ..... real orders, same interface as paper_broker
+   │    risk.py ............ position limits + kill switch, used by BOTH brokers
+   │    run.py ............. the loop: data -> strategy -> risk -> broker -> log
+   ├─ .gitignore ............ .env, *.key, config.local.json, data/, logs/
+   └─ CLAUDE.md ............. rules for Claude Code: where data lives, how to run tests,
+                              never open .env or key files
+        │
+        ▼
 ```
 
-Write everything down:
-- `state.json`: open positions, cash, equity (rewritten after each fill, so other programs can read it).
-- `trades.csv`: one row per bet: time, market, side, price, shares, fair value, edge, result, PnL.
+## 2. Data
 
-How we ran it:
-- $10,000 paper wallet per bot, many variants side by side (a "lab"), each with a number (b106, b279, ...).
-- One shut-off rule only: a bot that falls below a set equity is turned off. No other early retirement.
-- Judge a bot on **forward data from the day it started**, never on its backtest. Several of our
-  bots with great replays lost live.
-- Log the ML signal (if any) for every bet, so you can later test whether it would have helped.
-
-Move on when the bot has a few hundred settled bets and the profit is clearly above zero
-(a t-statistic around 2 or a bootstrap interval that excludes zero).
-
----
-
-## 4. Stage 2: copy it to PolySimulator
-
-PolySimulator is a paper wallet that trades against Polymarket's real order book. It tells you whether
-your orders would really fill, which a lab paper bot can't.
-
-We did not rewrite the rule. A small **copier** watches the paper bot and repeats its bets:
-
-```
-every 1-2 s:
-    read the paper bot's state.json (read only)
-    for each NEW position opened < MAX_AGE seconds ago:
-        size  = bot's shares x scale (bot has $10k, sim wallet $1k -> 0.1 to 0.5)
-        skip if size < exchange minimum
-        send a limit order at the bot's own fill price, fill-and-kill
-        log: sent / filled / partial / rejected, with the price
+```text
+2. data_loader.py
+   ├─ Gamma API ....... market list: question, end time, outcomes, token IDs, status
+   ├─ CLOB API ........ order book (bids/asks with sizes), last price, price history
+   ├─ outside data .... whatever your rule needs (prices, polls, scores, weather, ...)
+   ├─ cache to disk; store every timestamp in UTC -- local-time bugs silently stretch
+   │  cache lifetimes and time windows
+   ├─ rate limits: batch reads; on HTTP 429 back off with random jitter
+   └─ outcomes: YES/NO (Up/Down) are separate token IDs -- a swapped side fails silently
+        │
+        ▼
 ```
 
-Details that mattered:
-- **Never pay more than the paper bot did.** The limit price is the bot's fill price.
-- **Freshness window.** Copies that arrived 30+ seconds late filled mostly the losing bets (the price
-  had already moved for the good ones). We keep the window around 20 seconds.
-- **Order limits.** The free plan allows a fixed number of orders per day, so we skip the smallest bets,
-  which carry little of the profit.
-- Map sides carefully: Up/Yes and Down/No are separate token IDs; a swapped side is a silent disaster.
+## 3. Timeframe
 
----
+```text
+3. pick ONE timeframe per bot
+   ├─ minutes (5m-15m markets) ... many bets a day, fast feedback; speed and fees matter most
+   ├─ hours to days .............. fewer bets, simpler setup, slower to measure
+   ├─ events (weeks-months) ...... very few bets; takes a long time to tell skill from luck
+   └─ one timeframe per bot: mixing them hides which part works
+        │
+        ▼
+```
 
-## 5. Stage 3: real money, tiny and fenced
+## 4. Backtest
 
-The real copier is the same program pointed at a real exchange, wrapped in safety switches.
-Every one of these has saved us at least once:
+```text
+4. backtest.py
+   ├─ replay history in time order; the rule sees only data from before each decision
+   ├─ fill at the ASK you could actually buy, up to its size -- never the mid price
+   ├─ subtract fees; settle at $1 / $0 from the market's real result
+   ├─ report: bets, win rate, profit per $ staked, max drawdown, bootstrap 95% interval
+   ├─ walk-forward: tune on early periods, judge only on later periods you never tuned on
+   └─ tested many variants? correct for it (Benjamini-Hochberg); the best of 50 looks
+      good by luck alone
+        │
+        ▼
+```
 
-| Switch | What it does |
-|---|---|
-| `"enabled": false` by default | The real copier only logs "would send" until you flip it yourself. |
-| Hard loss cap | Realized losses + money at risk in open bets + the new bet must stay under a cap ($30-50 for us). |
-| Kill file | If a file named e.g. `LIVE_KILL` exists, no new orders. Anyone can stop it in one second. |
-| Price check after each fill | If the fill is more than 3c off the expected price, it writes the kill file. |
-| Max price worse | Fill-or-kill limit at most a few cents above the paper bot's price. |
-| Minimum size | 1 share; scaled from the paper bot so the copy keeps the bot's proportions. |
-| Key handling | Key in a git-ignored file, loaded only in live mode, never printed or logged. |
+## 5. Your strategy
 
-Compare three books on the **same bets**: lab paper, PolySimulator, real. A daily gap report shows
-where money leaks: missed fills, worse prices, fees, or a different exchange's prices.
+```text
+5. strategy.py  (YOUR edge -- not part of this guide)
+   ├─ input ....... one market + its order book + your outside data
+   ├─ output ...... your probability p for YES, or "no bet"
+   ├─ bet only if   p - ask - fees > a minimum edge you choose
+   └─ log p, ask and edge for EVERY decision, taken or not, so you can grade it later
+        │
+        ▼
+```
 
-Sizing note: flat-sized copies of our bot lost money while the bot made money on the same bets,
-because the bot puts its big bets where the edge is. Copy proportions, not a flat amount.
+## 6. Position limits
 
----
+```text
+6. risk.py  (example starting values -- set your own for your bankroll)
+   ├─ max per bet ............. 1-2% of bankroll
+   ├─ max per market .......... one open position per market
+   ├─ max open positions ...... 5-10
+   ├─ max total exposure ...... 20-30% of bankroll at risk at once
+   ├─ daily loss limit ........ no new bets for the day after -5%
+   ├─ hard loss cap ........... the most the bot may ever lose (money you can lose)
+   ├─ kill switch ............. if a file named STOP exists, send no new orders
+   └─ minimum size ............ skip bets under the exchange's minimum order
+        │
+        ▼
+```
 
-## 6. Operations: keep it running and know when it isn't
+## 7. Paper trading
 
-Most of our real losses of time came from the bot silently not trading, not from bad bets.
+```text
+7. paper trade
+   ├─ stage A: paper_broker.py fills at the live ask -> state.json, trades.csv
+   ├─ run it on NEW data for weeks; compare with the backtest (a big gap = a bug)
+   ├─ stage B: send the same orders to PolySimulator: do they really fill, how often,
+   │  at what price?
+   └─ move on after a few hundred settled bets with profit clearly above zero
+        │
+        ▼
+```
 
-- **Watch fills, not log freshness.** One night the log kept updating while every order was refused for
-  7 hours. The watchdog now alerts when orders stop filling.
-- **Never filter errors out of alerts.** Read them.
-- **Keepalive.** A scheduled task restarts the copiers if they die, and stays quiet during the
-  exchange's maintenance window.
-- **The machine matters.** A laptop on battery throttled the bots with no error at all. Windows Update
-  rebooted the PC and killed everything. Run on power, control updates, or use a small server.
-- **Rate limits.** Too many API calls get HTTP 429. Batch reads and back off.
-- **Hours.** Look at results by hour of day. Our 15-minute bot made money at night (US time) and lost
-  in the daytime, so the real copier now runs at night only.
+## 8. Go live small
 
----
+```text
+8. go live small (live_broker.py)
+   ├─ live=false by default; a person turns it on, never the code
+   ├─ limit orders (fill-or-kill / fill-and-kill); never chase the price
+   ├─ same risk.py limits, smallest size, hard loss cap = money you are fine losing
+   ├─ compare each fill with the expected price; far off -> trip the kill switch
+   └─ every day, compare paper vs PolySimulator vs real on the same bets
+        │
+        ▼
+```
 
-## 7. How we used Claude Code
+## 9. Operations
 
-Claude Code (Anthropic's coding agent in the terminal and VS Code) was the engineer on this project.
-What worked:
+```text
+9. keep it running
+   ├─ watchdog on FILLS, not on "the log is still updating"
+   ├─ keepalive: restart on crash; pause during exchange maintenance
+   ├─ machine: plugged in, no surprise update reboots -- or a small server
+   └─ read every error; never filter errors out of alerts
+```
 
-1. **A `CLAUDE.md` file** in the repo with the rules: where data lives, how to run tests, never open key
-   files, how big files must be read. Claude reads it at the start of every session.
-2. **Memory.** Decisions ("copy proportions, not flat size", "night only", "never restart the lab
-   without an order") are saved so the next session doesn't repeat old mistakes.
-3. **Several sessions in parallel, each with a lane** (trading, prediction markets, performance, articles),
-   each writing only its own notes file, with LOCK lines before touching shared files.
-4. **Ask for evidence, not opinions.** Good prompts:
-   - "Build a paper bot for 15-minute BTC up/down markets that prices with implied vol. Log every bet. Add tests."
-   - "Replay the candidate filter on b279's logged bets and compare it to the current rule, with a confidence interval."
-   - "Write a copier that sends b279's new bets to PolySimulator at the bot's own price, dry-run by default."
-   - "Add a hard loss cap, a kill file and a post-fill price check before this goes live."
-   - "Why did the copier not fill last night? Check fills, not log timestamps."
-5. **You keep the switches.** Claude builds everything OFF and dry-run; the human turns real money on,
-   loads keys by hand, and decides on restarts.
+## 10. How we used Claude Code
 
----
+- **Start with a CLAUDE.md** in the project: where data lives, how to run tests, which files are secret. Claude Code reads it at the start of every session.
+- **Let it keep memory** of your decisions, so later sessions don't repeat old mistakes.
+- **Ask for evidence, not opinions.** Example prompts: "Set up the project layout above with a .gitignore and a .env template." "Write data_loader.py that caches Gamma and CLOB data in UTC, with tests." "Write a backtest that fills at the ask, subtracts fees and reports a bootstrap interval." "Add the position limits and a STOP-file kill switch to both brokers." "Why didn't the bot trade yesterday? Check fills, not the log time."
+- **You keep the switches.** Have it build everything with live=false. You add keys by hand, turn on real money and decide restarts.
 
-## 8. Checklist
+## Method and limits
 
-- [ ] One market type, one timeframe.
-- [ ] Fair value model priced against the real ask and depth.
-- [ ] Paper bot logging every bet; a few hundred settled bets; profit clearly above zero on forward data.
-- [ ] Copier to PolySimulator: own fill price as limit, ~20 s freshness, correct side mapping.
-- [ ] Real copier OFF by default, hard loss cap, kill file, price check, keys git-ignored.
-- [ ] Three-book gap report.
-- [ ] Watchdog on fills, keepalive, machine on power.
-- [ ] Results by hour of day and by price band before you scale.
+- A getting-started guide, not a strategy and not a performance report.
+- Polymarket (international) and Polymarket US are different exchanges and are not available everywhere. Check which one you may legally use.
+- Example limit values are starting points, not recommendations for your situation.
+- Education, not investment advice. Only trade money you can afford to lose.
